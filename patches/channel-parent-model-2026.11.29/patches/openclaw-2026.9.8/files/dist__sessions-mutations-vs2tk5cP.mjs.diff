@@ -1,0 +1,76 @@
+--- a/dist/sessions-mutations-vs2tk5cP.mjs
++++ b/dist/sessions-mutations-vs2tk5cP.mjs
+@@ -502,6 +502,47 @@
+ 	const { fullPatch: patch, initialEntry } = target;
+ 	return patch.expectedSessionId !== void 0 && entry?.sessionId !== patch.expectedSessionId || patch.expectedLifecycleRevision !== void 0 && entry?.lifecycleRevision !== patch.expectedLifecycleRevision || initialEntry !== void 0 && entry === void 0 || patch.archived === true && (initialEntry === void 0 ? entry !== void 0 : entry !== void 0 && (entry.sessionId !== initialEntry.sessionId || entry.lifecycleRevision !== initialEntry.lifecycleRevision)) || patch.expectedSandboxMode !== void 0 && (entry?.sandboxMode ?? null) !== patch.expectedSandboxMode || patch.expectedPermissionMode !== void 0 && (entry?.permissionMode ?? null) !== patch.expectedPermissionMode || patch.expectedNativeRuntimeConsent !== void 0 && (entry?.nativeRuntimeConsent ?? null) !== patch.expectedNativeRuntimeConsent || patch.expectedToolOverrides !== void 0 && !sessionToolOverridesEqual(entry?.toolOverrides, patch.expectedToolOverrides) ? sessionChangedError(target.key) : void 0;
+ }
++function isChannelSessionKeyForModelPatch(key) {
++	return typeof key === "string" && /:(?:qqbot|telegram|discord|whatsapp|slack|signal|imessage|matrix|feishu|lark|dingtalk|wechat)(?::|$)/i.test(key);
++}
++function resolveSessionEntryForModelPatchTarget(cfg, target) {
++	const key = String(target?.key ?? "").trim();
++	if (!key) return null;
++	const requestedAgent = resolveRequestedSessionAgentId(cfg, key, target.agentId);
++	if (!requestedAgent.ok) return null;
++	const resolved = resolveGatewaySessionStoreTargetWithStore({
++		cfg,
++		key,
++		agentId: requestedAgent.agentId,
++		exactRead: true
++	});
++	if (!resolved) return null;
++	try {
++		const entry = resolveCanonicalSessionEntryFromStoreKeys(resolved.store, [...resolved.storeKeys]);
++		return entry ? {
++			key,
++			entry
++		} : null;
++	} catch {
++		return null;
++	}
++}
++/** CHANNEL-PARENT-MODEL-PATCH v1: when a Control UI child session is retargeted, also write the model onto its QQ/channel parent. */
++function expandModelPatchTargetsToChannelParent(cfg, targets) {
++	const expanded = [...targets];
++	const seen = new Set(expanded.map((target) => String(target.key ?? "").trim()).filter(Boolean));
++	for (const target of targets) {
++		const resolved = resolveSessionEntryForModelPatchTarget(cfg, target);
++		const parentKey = typeof resolved?.entry?.parentSessionKey === "string" ? resolved.entry.parentSessionKey.trim() : "";
++		if (!parentKey || seen.has(parentKey) || !isChannelSessionKeyForModelPatch(parentKey)) continue;
++		const parent = resolveSessionEntryForModelPatchTarget(cfg, { key: parentKey });
++		if (!parent?.entry) continue;
++		if (parent.entry.createdVia && parent.entry.createdVia !== "channel" && !isChannelSessionKeyForModelPatch(parentKey)) continue;
++		expanded.push({ key: parentKey });
++		seen.add(parentKey);
++	}
++	return expanded;
++}
+ function sessionPatchTargetIdentity(patch) {
+ 	return {
+ 		key: patch.key,
+@@ -1339,6 +1380,11 @@
+ 				patch = singlePatch;
+ 				targets = [sessionPatchTargetIdentity(singlePatch)];
+ 			}
++			if (!request.many && (patch.model !== void 0 || Object.hasOwn(patch, "agentRuntime"))) {
++				try {
++					targets = expandModelPatchTargetsToChannelParent(context.getRuntimeConfig(), targets);
++				} catch {}
++			}
+ 			const assertCurrent = () => {
+ 				requestAuthority.assertCurrent();
+ 				if (!request.many) sessionMutationAuthorization?.assertCurrent();
+@@ -1376,6 +1422,13 @@
+ 				respond(false, void 0, executed.error);
+ 				return;
+ 			}
++			if (!request.many) {
++				const failed = executed.outcomes.find((outcome) => !outcome.ok);
++				if (failed) {
++					respond(false, void 0, failed.error);
++					return;
++				}
++			}
+ 			if (request.many) {
+ 				const outcomes = [];
+ 				diagnostics?.scope("response");

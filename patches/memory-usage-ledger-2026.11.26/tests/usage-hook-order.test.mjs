@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { recordMemoryUsage } from '../append-usage.mjs';
-import { readMemoryUsageLedger } from '../usage-memory-ledger.mjs';
+import { recordMemoryUsage } from '../lib/append-usage.mjs';
+import { readMemoryUsageLedger } from '../console/usage-memory-ledger.mjs';
 
 test('usage is kept when a later no-facts or validation error is thrown', async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'hs-hook-'));

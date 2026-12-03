@@ -2,10 +2,16 @@
 // HOSINO-TODAY-USAGE v1 (2026-11-27)
 // 只读查询当天（Asia/Singapore）实例 token / API 等价估价。不是真实账单。
 // 复用生产控制台 loadUsageEstimate（同一套 transcript + 记忆抽取账本）。
-import { pathToFileURL } from 'node:url';
+import { homedir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export const DEFAULT_CONSOLE_DIR = '/opt/hosino-console-v2026.11.4';
-export const DEFAULT_STATE_DIR = '/home/ubuntu/.openclaw';
+const scriptDir = dirname(fileURLToPath(import.meta.url));
+const patchDir = dirname(scriptDir);
+const shippedWithConsole = basename(patchDir) === 'hosino-today-usage-2026.11.27'
+  && basename(dirname(patchDir)) === 'patches';
+export const DEFAULT_CONSOLE_DIR = shippedWithConsole ? resolve(patchDir, '../..') : '/opt/hosino-console';
+export const DEFAULT_STATE_DIR = join(homedir(), '.openclaw');
 export const DEFAULT_LEDGER_DIR = '/var/lib/hosino-usage';
 export const TIMEZONE = 'Asia/Singapore';
 const SGT_OFFSET_MS = 8 * 3600e3;
@@ -205,13 +211,17 @@ export function formatReport({ today, estimate, fx } = {}) {
 
 export async function loadTodayEstimate({
   now = Date.now(),
-  stateDir = DEFAULT_STATE_DIR,
-  ledgerDir = DEFAULT_LEDGER_DIR,
-  consoleDir = DEFAULT_CONSOLE_DIR,
+  env = process.env,
+  stateDir = env.HOSINO_USAGE_STATE_DIR || env.OPENCLAW_HOME
+    || (env.OPENCLAW_CONFIG ? dirname(resolve(env.OPENCLAW_CONFIG)) : DEFAULT_STATE_DIR),
+  ledgerDir = env.HOSINO_USAGE_LEDGER_DIR || DEFAULT_LEDGER_DIR,
+  consoleDir = env.HOSINO_CONSOLE_DIR || DEFAULT_CONSOLE_DIR,
   load = null,
 } = {}) {
   const today = sgtToday(now);
-  const loader = load || (await import(`${consoleDir}/usage-estimate.mjs`)).loadUsageEstimate;
+  const loader = load || (
+    await import(pathToFileURL(resolve(consoleDir, 'usage-estimate.mjs')).href)
+  ).loadUsageEstimate;
   const estimate = await loader({
     stateDir,
     ledgerDir,

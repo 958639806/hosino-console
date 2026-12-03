@@ -1,0 +1,18 @@
+--- a/dist/.setup/event-projector-usage-03R0I2dM.mjs
++++ b/dist/.setup/event-projector-usage-03R0I2dM.mjs
+@@ -154,6 +154,7 @@
+ 	recordThread(params) {
+ 		const usage = readCodexThreadTokenUsage(params);
+ 		this.threadUsage = usage ?? this.threadUsage;
++		if (usage) this.lastRecordedUsage = usage;
+ 		if (!this.responseUsage && usage) this.contextUsage = usage.contextUsage;
+ 		return readCodexThreadContextSnapshot(params);
+ 	}
+@@ -162,6 +163,7 @@
+ 		if (!responseId || this.responseIds.has(responseId)) return;
+ 		this.responseIds.add(responseId);
+ 		const usage = isJsonObject(params.usage) ? normalizeCodexResponseTokenUsage(params.usage) : void 0;
++		if (usage) this.lastRecordedUsage = usage;
+ 		this.contextUsage = usage?.contextUsage ?? { state: "unavailable" };
+ 		this.responseUsage ??= {};
+ 		for (const field of [

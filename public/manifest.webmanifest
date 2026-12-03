@@ -1,7 +1,7 @@
 {
   "name": "星野のねこ · 控制台",
   "short_name": "星野控制台",
-  "description": "凛的 OpenClaw 控制台",
+  "description": "管理员的 OpenClaw 控制台",
   "lang": "zh-CN",
   "start_url": "/#/overview",
   "scope": "/",

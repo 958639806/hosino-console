@@ -147,7 +147,7 @@ export function makeAllowlist({ call, reloadPlan, quietLeftMs = () => 0, onAppli
     if (!obj(r) || r.ok === false) throw fail(502, "upstream", "网关未确认白名单保存成功，请重新载入核对");
     try { await onApplied(); } catch {} // A cache invalidation failure must not hide a successful config write.
     const pendingRestart = p.pendingRestart || r?.pendingRestart === true || r?.requiresRestart === true || r?.restart?.required === true || r?.restart?.scheduled === true || r?.restart?.kind === "restart";
-    return { ok: true, changed: true, diff: p.diff, apply: p.apply, pendingRestart, ...(pendingRestart ? { warning: "网关回报有配置待重启生效，请联系凛检查" } : {}) };
+    return { ok: true, changed: true, diff: p.diff, apply: p.apply, pendingRestart, ...(pendingRestart ? { warning: "网关回报有配置待重启生效，请联系管理员检查" } : {}) };
   }
   return { read, preview, apply };
 }

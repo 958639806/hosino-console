@@ -400,7 +400,7 @@ FISH_DEFAULT_EMOTION_MAP = {
 }
 TTS_CONFIG_DEFAULTS = {
     "provider": "xai",  # xai | fish | mimo
-    "fish": {"model": "s2.1-pro-free", "referenceId": "e0dea986fcf54303a0eda1d57db88e27",
+    "fish": {"model": "s2.1-pro-free", "referenceId": os.environ.get("FISH_REFERENCE_ID", "").strip(),
              "temperature": 0.5, "topP": 0.6, "timeoutSec": 30, "perSentence": True,
              "stripLeadingUm": True, "emotionTags": True, "defaultTag": "",
              "emotionMap": FISH_DEFAULT_EMOTION_MAP, "fallback": "xai"},  # xai | mimo | none (__HS_OWNER_NAME__ 2026-11-01: Fish 失败回落 Grok)

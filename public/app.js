@@ -1,6 +1,8 @@
 import { modelCollapse, modelSummary, modelBodyId } from "./model-collapse.js?v=2026.11.15.1-model-collapse";
-import { openUsageDetailPage } from "./usage-detail.js?v=2026.11.17.1-icons";
-import { api, setUnauthedHandler, notReady, mediaOf, rawReq } from "./api.js?v=2026.11.11.3";
+import { openUsageDetailPage } from "./usage-detail.js?v=2026.11.26.1-mem-usage";
+import { renderServerStatusCard } from "./server-status-card.js?v=2026.11.21.1-server-status";
+
+import { api, setUnauthedHandler, notReady, mediaOf, rawReq } from "./api.js?v=2026.11.21.1-server-status";
 import { makeCred } from "./cred-adapter.js?v=2026.11.11.3";
 const cred = makeCred(rawReq);
 import { makeMemSearch, ALL as MS_ALL, pickDefaultScope } from "./memsearch-adapter.js?v=2026.11.11.3";
@@ -51,7 +53,23 @@ function aliasFor(id) {
 const senderId = m => (m?.sender && typeof m.sender === "object" ? m.sender.id : typeof m?.sender === "string" ? m.sender : null) || m?.senderId || null;
 const senderLabel = m => { const id = senderId(m), so = m?.sender && typeof m.sender === "object" ? m.sender : null; return aliasFor(id) || so?.name || m?.senderName || (id ? shortId(id) : ""); };
 const isOpenId = id => /^[0-9a-f]{32}$/i.test(id || "");
+const canonicalQqTo = raw => {
+  // QQ-TARGET-NORMALIZE v1 (keep in sync with qq-target-normalize.cjs). Do not read session keys.
+  const OPENID_HEX = /^[0-9a-fA-F]{32}$/, OPENID_UUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/, GROUP_ID = /^[A-Za-z0-9_-]{6,80}$/;
+  if (typeof raw !== "string") return null;
+  const s = raw.trim(); if (!s || /^agent:/i.test(s) || /\|/.test(s) || /\s/.test(s)) return null;
+  const lower = s.toLowerCase();
+  if (lower.startsWith("qqbot:group:c2c:") || lower.startsWith("group:c2c:")) return null;
+  const c2c = ["qqbot:channel:c2c:","channel:c2c:","qqbot:user:c2c:","user:c2c:","user:direct:","user:dm:","qqbot:direct:","qqbot:dm:","qqbot:user:","qqbot:c2c:","direct:","dm:","user:","c2c:"];
+  for (const p of c2c) if (lower.startsWith(p)) { const id = s.slice(p.length); return (OPENID_HEX.test(id) || OPENID_UUID.test(id)) ? { to: "qqbot:c2c:" + id, kind: "c2c", id } : null; }
+  const grp = ["qqbot:group:","group:"];
+  for (const p of grp) if (lower.startsWith(p)) { const id = s.slice(p.length); return GROUP_ID.test(id) && !id.includes(":") ? { to: "qqbot:group:" + id, kind: "group", id } : null; }
+  if (OPENID_HEX.test(s) || OPENID_UUID.test(s)) return { to: "qqbot:c2c:" + s, kind: "c2c", id: s };
+  return null;
+};
+const qqDestTo = sess => sess?.deliveryContext?.to || sess?.delivery?.context?.to || sess?.origin?.to || sess?.lastTo || "";
 const qqTarget = key => { const m = /qqbot:(group|c2c|direct|dm):([^:]+)/i.exec(key || ""); return m ? { kind: m[1].toLowerCase() === "group" ? "group" : "c2c", id: m[2] } : null; };
+const qqDestResolved = sess => canonicalQqTo(qqDestTo(sess));
 const shortId = id => String(id || "").length > 14 ? String(id).slice(0, 6) + "…" + String(id).slice(-4) : String(id || "");
 const rawId = x => { const t = qqTarget(x.key); return t ? (t.kind === "group" ? "群 " : "私聊 ") + shortId(t.id) : x.key; };
 const isGroupNoName = x => !(x.alias || aliasFor(x.key)) && !x.label && qqTarget(x.key)?.kind === "group";
@@ -104,7 +122,7 @@ function replaceView() {
 
 function shell() {
   app.innerHTML = `<div class="shell">
-    <aside class="side"><div class="brand"><img src="icon.svg" alt=""><div><b>星野のねこ</b><small>凛的控制台</small></div></div>
+    <aside class="side"><div class="brand"><img src="icon.svg" alt=""><div><b>星野のねこ</b><small>管理员的控制台</small></div></div>
       <nav class="nav">${ROUTES.filter(r => !hidden(r[0])).map(([k, t, i]) => `<a href="#/${k}" data-r="${k}">${ic(i)}${t}</a>`).join("")}</nav>
       <div class="foot"><button class="iconbtn" data-act="theme" aria-label="切换深浅色">${ic("moon")}</button><button class="iconbtn" data-act="logout" aria-label="退出登录">${ic("out")}</button></div>
     </aside>
@@ -224,7 +242,7 @@ function showLogin({ preserve = true } = {}) {
   ++routeGeneration; clearTimers(); current = null;
   clearTimeout(toastT); $("#toast").textContent = ""; $("#toast").classList.remove("show");
   app.innerHTML = `<div class="login"><form class="view" autocomplete="on">
-    <img src="icon.svg" alt=""><h1>欢迎回来，凛</h1><p>星野のねこ 在等你哦</p>
+    <img src="icon.svg" alt=""><h1>欢迎回来，管理员</h1><p>星野のねこ 在等你哦</p>
     <input class="input" type="password" name="password" autocomplete="current-password" placeholder="输入密码" aria-label="密码" required autofocus>
     <button class="btn primary" type="submit">进入控制台</button><div class="err" aria-live="polite"></div></form></div>`;
   const f = $("form", app);
@@ -302,8 +320,27 @@ VIEWS.more = async v => {
 
 VIEWS.overview = async v => {
   let linkHtml = `<div class="card link"><div class="link-h"><div class="avatar">${ic("shield")}</div><div class="grow"><b>线路状态</b><div class="faint" style="font-size:13px"><span class="spin-dot"></span> 正在看看线路的情况…</div></div></div></div>`;
+  let serverHtml = `<div class="card server-status"><div class="link-h"><div class="grow"><b>服务器</b><div class="faint fs"><span class="spin-dot"></span> 正在读取服务商状态…</div></div></div></div>`;
   const loadLink = async () => { try { linkHtml = linkCard(await api.link()); } catch (x) { linkHtml = linkCard({ error: notReady(x) ? "后台还没开放这个接口" : scrub(x.message), __fail: true }); } const el = $("#linkst"); if (v.isConnected && el && current === "overview") el.innerHTML = linkHtml; };
+  let serverStatusRequest = 0;
+  const paintServer = (request, html) => {
+    if (request !== serverStatusRequest || !v.isConnected || current !== "overview") return;
+    serverHtml = html;
+    const el = v.querySelector("#servst");
+    if (el) el.innerHTML = serverHtml;
+  };
+  const serverStatusRefresh = `<div class="ss-actions"><button type="button" class="btn ss-refresh" data-ss-refresh>刷新</button></div>`;
+  const loadServer = async () => {
+    const request = ++serverStatusRequest;
+    try {
+      paintServer(request, renderServerStatusCard(await api.serverStatus(), { esc }) + serverStatusRefresh);
+    } catch (x) {
+      paintServer(request, renderServerStatusCard({ configured: true, stale: false, sampledAt: null, error: { code: "unknown", message: notReady(x) ? "后台还没开放这个接口" : (x.message || "读取失败") }, service: null, traffic: null, disk: null, rawReadings: null }, { esc }) + serverStatusRefresh);
+    }
+  };
   loadLink(); viewInterval(v, loadLink, 30000);
+  loadServer();
+  v.addEventListener("click", e => { if (e.target.closest("[data-ss-refresh]")) { e.preventDefault(); loadServer(); } });
   const load = async first => {
     const [o, ch] = await Promise.all([api.overview(), api.channels().catch(() => null)]);
     const hs = o.host || {}, m = hs.mem || {}, d = hs.disk || {};
@@ -315,7 +352,7 @@ VIEWS.overview = async v => {
     const ver = pick(o.server, "version") || pick(o.status, "runtimeVersion") || pick(o.info, "version") || "";
     const card = (title, val, unit, p, sub) => `<div class="card"><h3>${title}</h3><div class="big">${val}<small>${unit}</small></div>${p != null ? `<div class="bar ${barCls(p)}"><i style="width:${p.toFixed(1)}%"></i></div>` : ""}<div class="faint" style="font-size:12.5px;margin-top:8px">${sub}</div></div>`;
     const html = top("概览", "") + `
-      <div class="card hero"><div class="hi">${hi}，凛 <span class="hi-spark">${ic("sparkle")}</span></div><div class="muted" style="margin:4px 0 14px">${ok ? "星野のねこ 一切安好，正在认真值班。" : "网关好像不太舒服，去日志看看吧。"}</div>
+      <div class="card hero"><div class="hi">${hi}，管理员 <span class="hi-spark">${ic("sparkle")}</span></div><div class="muted" style="margin:4px 0 14px">${ok ? "星野のねこ 一切安好，正在认真值班。" : "网关好像不太舒服，去日志看看吧。"}</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">${pill(ok ? "网关运行中" : "网关异常", ok ? "ok" : "bad", ok)}${pill("QQ " + qt, qc, qc === "ok")}${ver ? pill("版本 " + ver) : ""}</div></div>
       <div class="section">主机</div>
       <div class="grid g4">
@@ -333,6 +370,8 @@ VIEWS.overview = async v => {
         <dt>CPU</dt><dd class="tnum">${o.gw?.cpu != null ? o.gw.cpu + "%" : "—"}</dd>
         ${ver ? `<dt>版本</dt><dd>${esc(ver)}</dd>` : ""}
       </dl></div>
+      <div class="section">服务器</div>
+      <div id="servst">${serverHtml}</div>
       <div class="section">线路</div>
       <div id="linkst">${linkHtml}</div>
       <div class="section">QQ</div>
@@ -376,7 +415,7 @@ VIEWS.sessions = async (v, key) => {
       <div class="msgs" id="msgs"><div class="skel"></div></div>
       <form class="composer" id="comp">
         <div class="att-tray" id="tray" hidden></div><div class="att-drop" aria-hidden="true">松手就能添加附件</div>
-        <textarea rows="1" placeholder="以凛的身份说点什么…" aria-label="消息"></textarea>
+        <textarea rows="1" placeholder="以管理员的身份说点什么…" aria-label="消息"></textarea>
         <div class="qqwarn" hidden>${ic("warn")} 现在发出的内容会<b>以星野のねこ的身份</b>直接发到 ${qqDest(sess)}</div>
         <div class="ctl"><button type="button" class="iconbtn optb" id="optb" aria-label="添加 / 发送方式" aria-haspopup="dialog">${ic("plus")}</button><div class="tgs" hidden><input type="checkbox" id="deliver" tabindex="-1" aria-hidden="true"><span class="tg-bot" hidden></span><input type="checkbox" id="asbot" tabindex="-1" aria-hidden="true"></div>
           ${attBtns()}<button type="button" class="iconbtn cx-abort" id="abort" aria-label="中止" title="中止" ${sess.hasActiveRun ? "" : "hidden"}>${ic("stop")}</button>
@@ -391,7 +430,7 @@ VIEWS.sessions = async (v, key) => {
   optb.onclick = () => composerSheet({ form, asbot, deliverC, qqOk, onChange: destTxt });
   const tray = attachTray({ scope: "chat", ensureSession: async () => key, onChange: () => { const sb = $("#sendb", root); if (sb) { sb.disabled = tray.busy(); sb.title = tray.busy() ? "附件还在上传" : ""; } } }); tray.mount($("#tray", root)); tray.bind(form, ta); loadLimits();
   api.features().then(f => { CXF = f || {}; if (f?.qqSend === true) { qqOk = true; $(".tg-bot", root).hidden = false; } }).catch(() => {});
-  asbot.onchange = () => { const on = asbot.checked; form.classList.toggle("botmode", on); $(".qqwarn", root).hidden = !on; deliverC.disabled = on; if (on) deliverC.checked = false; ta.placeholder = on ? "以星野のねこ的身份说…" : "以凛的身份说点什么…"; $("#sendb", root).setAttribute("aria-label", on ? "发到 QQ" : "发送"); destTxt(); };
+  asbot.onchange = () => { const on = asbot.checked; form.classList.toggle("botmode", on); $(".qqwarn", root).hidden = !on; deliverC.disabled = on; if (on) deliverC.checked = false; ta.placeholder = on ? "以星野のねこ的身份说…" : "以管理员的身份说点什么…"; $("#sendb", root).setAttribute("aria-label", on ? "发到 QQ" : "发送"); destTxt(); };
   deliverC.onchange = destTxt;
   msgs.addEventListener("click", e => { const im = e.target.closest("[data-full]"); if (im) lightbox(im.dataset.full, im.getAttribute("aria-label")); });
   let lastMs = [], lastSig = "", older = [], olderNext, olderMore; const openK = new Set(), revealK = new Set(), isGroup = sess.chatType === "group" || qqTarget(key)?.kind === "group";
@@ -447,7 +486,9 @@ VIEWS.sessions = async (v, key) => {
     const deliver = deliverC.checked;
     if (asbot.checked) {
       b.disabled = false;
+      if (!qqDestResolved(sess)) { toast("投递目标无法解析，已取消发送"); return; }
       if (!await confirmDialog({ title: "以星野のねこ身份发到 QQ？", body: `这条消息会<b>以机器人的身份</b>直接发出，<b>不会</b>经过星野のねこ思考，发出后无法撤回。<div class="dest">${qqDest(sess, true)}</div><div class="quote">${esc(text.slice(0, 300))}</div>`, ok: "确认发送", danger: true })) return;
+      if (!qqDestResolved(sess)) { toast("投递目标无法解析，已取消发送"); return; }
       b.disabled = true;
       try { const rr = await api.qqSend(key, text); void rr; ta.value = ""; ta.style.height = ""; toast("已以星野のねこ的身份发到 QQ"); asbot.checked = false; asbot.onchange(); lastSig = ""; await loadHist(); msgs.scrollTop = msgs.scrollHeight; }
       catch (x) { toast(x.code === "attachments_unsupported" ? "以星野のねこ身份发到 QQ 不支持附件" : notReady(x) ? "这个功能后台还没开放" : x.message); } finally { b.disabled = false; }
@@ -485,11 +526,12 @@ document.addEventListener("click", e => {
 function textOf(c) { if (typeof c === "string") return c; if (Array.isArray(c)) return c.map(p => p?.type === "text" ? p.text : p?.type === "toolCall" || p?.type === "tool_use" ? `🔧 ${p.name || ""} ${JSON.stringify(p.arguments ?? p.input ?? "").slice(0, 300)}` : p?.type === "thinking" ? "" : p?.type === "image" ? "[图片]" : typeof p === "string" ? p : "").filter(Boolean).join("\n"); return c ? JSON.stringify(c) : ""; }
 // 解析 QQ 发送目标：按 API.md v2.1，带 sessionKey 时后端取会话的 deliveryContext.to（REAL_SHAPES 另见 origin.to / lastTo）。原样展示，不做特殊命名。
 function qqDest(sess, detail) {
-  const to = sess.deliveryContext?.to || sess.origin?.to || sess.lastTo || "";
+  const raw = qqDestTo(sess);
+  const t = qqDestResolved(sess);
   const dn = sess.displayName || sess.key;
-  if (!to) return detail ? `<div class="dest-k">发送到</div><div class="dest-v">⚠️ 未能解析投递目标</div><div class="dest-s mono">${esc(sess.key)} · 会话没有 deliveryContext.to，后端会拒绝</div>` : `「<b>${esc(dn)}</b>」（投递目标未知）`;
-  const t = qqTarget(to), kind = t ? (t.kind === "group" ? "QQ 群" : "QQ 私聊") : "目标";
-  return detail ? `<div class="dest-k">发送到</div><div class="dest-v">${t?.kind === "group" ? ic("group") : ic("user")} ${kind}「${esc(dn)}」</div><div class="dest-s mono">${esc(to)}</div><div class="dest-s mono">会话 ${esc(sess.key)}</div>` : `${kind}「<b>${esc(dn)}</b>」<span class="mono">${esc(to)}</span>`;
+  if (!t) return detail ? `<div class="dest-k">发送到</div><div class="dest-v">⚠️ 未能解析投递目标</div><div class="dest-s mono">${esc(sess.key)} · 没有合法的投递目标，不会发送</div>` : `「<b>${esc(dn)}</b>」（投递目标未知）`;
+  const kind = t.kind === "group" ? "QQ 群" : "QQ 私聊";
+  return detail ? `<div class="dest-k">发送到</div><div class="dest-v">${t.kind === "group" ? ic("group") : ic("user")} ${kind}「${esc(dn)}」</div><div class="dest-s mono">${esc(t.to)}</div><div class="dest-s mono">会话 ${esc(sess.key)}</div>` : `${kind}「<b>${esc(dn)}</b>」<span class="mono">${esc(t.to)}</span>`;
 }
 function renderMedia(list, seen) {
   if (!list.length) return "";
@@ -640,7 +682,7 @@ const costText = (m, ctx) => {
   const sec = Math.round(d / 1000); if (sec < 1) return "用时不到 1 秒";
   return sec < 60 ? `用时约 ${sec} 秒` : `用时约 ${Math.floor(sec / 60)} 分${sec % 60 ? " " + (sec % 60) + " 秒" : ""}`;
 };
-// 凛的消息来源（只看网关给的标识，不再「有 senderId 就是 QQ」）：
+// 管理员的消息来源（只看网关给的标识，不再「有 senderId 就是 QQ」）：
 //  1) idempotencyKey 以 channel-user: 开头，或 senderId 是 32 位 openid → QQ；
 //  2) idempotencyKey 是 <uuid>:user → 控制台（控制台消息的 senderId 可能没有，也可能是 gateway-owner，都不影响）；
 //  保活轮 / 内部 announce / 其他不认识的来源一律不贴标签。
@@ -742,7 +784,7 @@ function renderMsg(m, ctx = { openK: new Set() }, pos = { first: true, last: tru
   const cost = costText(m, ctx), src = srcOf(m);
   const metaParts = role === "assistant" ? [m.model, cost] : role === "tool" ? [m.kind || m.role || "系统"] : [];
   const showMeta = role === "assistant" || pos.last, seen = new Set();
-  const sid = senderId(m), spk = !pos.first ? "" : role === "user" && m.owner ? `<span class="speaker me">凛${src ? `<small>${src}</small>` : ""}</span>` : !ctx.group ? "" : role === "assistant" ? `<span class="speaker bot">星野のねこ</span>` : role === "user" ? `<button type="button" class="speaker" ${isOpenId(sid) ? `data-prof="${esc(sid)}"` : "disabled"} title="${esc(sid || "")}">${esc(senderLabel(m) || (m.owner ? "凛" : "未知发言人"))}</button>` : "";
+  const sid = senderId(m), spk = !pos.first ? "" : role === "user" && m.owner ? `<span class="speaker me">管理员${src ? `<small>${src}</small>` : ""}</span>` : !ctx.group ? "" : role === "assistant" ? `<span class="speaker bot">星野のねこ</span>` : role === "user" ? `<button type="button" class="speaker" ${isOpenId(sid) ? `data-prof="${esc(sid)}"` : "disabled"} title="${esc(sid || "")}">${esc(senderLabel(m) || (m.owner ? "管理员" : "未知发言人"))}</button>` : "";
   const mact = m._i != null && role !== "tool" ? `<button type="button" class="cx-mact" data-mact aria-label="这条消息的操作">${ic("more")}</button>` : ""; const cxRc = m.id && CX_RECALLED.has(m.id) ? `<span class="cx-recalled">已在 QQ 撤回</span>` : "";
   return spk + `<div ${m._i != null ? `data-mi="${m._i}"` : ""} class="msg ${role} ${pos.first ? "gf" : ""} ${pos.last ? "gl" : ""} ${role === "user" && !m.owner ? "other" : ""} ${m.isError ? "err" : ""} ${role === "tool" ? "" : "md"}">${hasTools ? chainHtml(m, ctx) : ""}${role === "tool" ? esc(t.slice(0, 2000)) : t.trim() ? grayPaths(md(t), seen) : ""}${renderMedia(media, seen)}${atts}${showMeta ? `<span class="meta">${metaParts.filter(Boolean).map(x => `<span>${esc(x)}</span>`).join("")}<span class="tm">${HM(toMs(m.ts))}</span>${deliveryBadge(m, ctx)}</span>` : ""}${cxRc}${mact}</div>`;
 }
@@ -835,7 +877,7 @@ function chatMenu(sess, models, defaults) {
 // 两个操作都先 confirmDialog 二次确认，请求体带 confirm:true；错误按 code 映射成中文，未知 code 用通用兜底。
 let CXF = {};
 let CXF_P = null;
-// 凛已批准三项写入默认开放；/api/features 里有同名键时以它为准，这样后端仍能整块关掉。
+// 管理员已批准三项写入默认开放；/api/features 里有同名键时以它为准，这样后端仍能整块关掉。
 const CP_FLAGS = { pluginToggle: true, skillToggle: true, secretWrite: true };
 const cpOn = k => typeof CXF?.[k] === "boolean" ? CXF[k] : CP_FLAGS[k];
 const ensureFeatures = () => CXF_P ||= api.features().then(f => { CXF = f || {}; return CXF; }).catch(() => CXF);
@@ -966,38 +1008,113 @@ const SUMZH = { Granted: "赠送", "Topped up": "充值", Balance: "余额", Use
 const trSum = x => x.replace(/^(Granted|Topped up|Balance|Used|Remaining)/i, m => SUMZH[Object.keys(SUMZH).find(k => k.toLowerCase() === m.toLowerCase())] || m);
 const winLabel = l => String(l || "用量").replace(/^(\d+)\s*h$/i, "$1 小时").replace(/^week(ly)?$/i, "本周").replace(/^month(ly)?$/i, "本月").replace(/^day|daily$/i, "今日");
 // 统一的额度卡片：表头 / 主指标 / 进度条或基线 / 次要信息
-// 线路状态卡片（API.md v2.4 补充 + v2.5，接口 /api/link）。规则：不显示任何流量；连接数含探测/回落、来源 IP 数都不是在线用户；可见文字里不出现敏感词
-const scrub = t => String(t ?? "").replace(/hosino-wg-status|vpn|翻墙|代理|proxy|xray|wireguard|vless|reality|\bwg\b|wg-/gi, "线路");
-function linkCard(d) {
-  d = d || {}; const { xray: main = null, wg: bakArr, wireguard: bakOld } = d; const xr = main, cf = xr?.config || {}, svcs = Array.isArray(d.services) ? d.services : [];
+// 线路状态卡片（API.md v2.4 补充 + v2.5，接口 /api/link）。规则：无统计时不把流量显示成 0；连接数含探测/回落、来源 IP 数都不是在线用户；可见文字里不出现敏感词
+const scrub = t => String(t ?? "").replace(/hosino-wg-status|vpn|翻墙|代理|proxy|xray|wireguard|vless|reality|\bwg\b|wg-|hysteria2-temp|hysteria/gi, "线路");
+// HOSINO-LINK-REAL-STATUS v1 线路卡片渲染（可在 Node 测试；app.js 需保持同步）
+
+function dash(v) { return v === undefined || v === null || v === "" ? "—" : v; }
+
+function sessionDisplay(inst) {
+  const s = inst?.sessions || {};
+  if (inst?.transport === "udp") {
+    return { value: "不可检测", unit: "", note: s.note || "UDP 会话无法从本机 TCP 统计推断，不是 0" };
+  }
+  if (s.available === false || s.connections == null) {
+    return { value: "—", unit: "", note: s.note || "连接数未知，不是 0" };
+  }
+  return { value: String(s.connections), unit: " 条", note: s.note || "当前 TCP ESTABLISHED（含探测/回落），不等于在线用户数" };
+}
+
+function trafficDisplay(inst) {
+  const t = inst?.traffic || {};
+  if (!t.available || t.rxBytes == null) {
+    return { value: "未采集", note: t.note || "没有分线路流量统计，不是 0" };
+  }
+  return { value: "累计", note: t.note, rxBytes: t.rxBytes, txBytes: t.txBytes, source: t.source };
+}
+
+function reachabilityDisplay(r) {
+  const d = r || {};
+  if (!d.configured || d.status === "unconfigured") {
+    return { label: "未配置", tone: "warn", note: d.message || "未配置大陆探测源，无法判断国内是否可达。" };
+  }
+  return { label: d.verdict || d.status || "未知", tone: "warn", note: d.message || "" };
+}
+
+function renderLinkCard(d, h) {
+  const esc = h.esc, scrub = h.scrub, pill = h.pill, ic = h.ic, bytes = h.bytes, fmtTime = h.fmtTime;
+  d = d || {};
+  const instances = Array.isArray(d.instances) ? d.instances : null;
+  const { xray: main = null, wg: bakArr, wireguard: bakOld } = d;
+  const xr = main, cf = xr?.config || {}, svcs = Array.isArray(d.services) ? d.services : [];
   const has = v => v !== undefined && v !== null && v !== "" && !(Array.isArray(v) && !v.length);
-  // 备用线路：优先 v2.5 数组；没有就从旧字段的 interfaces 推出来
   const baks = Array.isArray(bakArr) ? bakArr : (bakOld?.interfaces || []).map(i => ({ name: i.name, port: i.listenPort, online: true, peerOnline: (i.peers || []).some(p => p.online) }));
-  const bakName = (w, i) => { const s = `${w.name || ""} ${w.unit || ""}`.toLowerCase(); return "备用线路 " + (/\bla\b|-la\b|_la\b/.test(s) ? "LA" : /phone|mobile/.test(s) ? "手机" : String.fromCharCode(65 + i)); };
   const xOn = xr ? (xr.active === true || xr.active === "active" ? true : xr.active === false || /fail|dead|inactive/.test(xr.active || "") ? false : null) : null;
-  const allDown = d.__fail || (!xr && !baks.length && !svcs.length);
-  const bakBad = baks.some(w => w.online === false);
+  const instDown = instances && instances.length ? instances.every(i => i.service && i.service.running === false) : false;
+  const allDown = d.__fail || (!xr && !baks.length && !svcs.length && !(instances && instances.length)) || instDown && !xr;
+  const bakBad = (instances || []).some(i => i.role === "backup" && i.service && i.service.running === false) || baks.some(w => w.online === false);
   const overall = allDown ? ["连不上", "bad"] : xOn === false ? ["主线路停了", "bad"] : bakBad ? ["部分异常", "warn"] : d.error ? ["部分数据缺失", "warn"] : ["运行中", "ok"];
   const errBox = d.error ? `<div class="link-err">⚠️ ${allDown ? "暂时拿不到线路状态" : "有一部分信息没取到"}：${esc(scrub(d.error))}</div>` : "";
   const head = sub => `<div class="link-h"><div class="avatar">${ic("shield")}</div><div class="grow"><b>线路状态</b><div class="faint" style="font-size:13px">${sub}</div></div>${pill(overall[0], overall[1], overall[1] === "ok")}</div>`;
-  if (allDown) return `<div class="card link">${head("先别担心，可能只是查询超时，过一会儿会自动再看")}${errBox}</div>`;
-  const up = s => { if (!has(s)) return null; const dd = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return dd ? `${dd} 天 ${h} 小时` : h ? `${h} 小时 ${m} 分` : `${m} 分钟`; };
+  if (allDown && !instances) return `<div class="card link">${head("先别担心，可能只是查询超时，过一会儿会自动再看")}${errBox}</div>`;
+  const up = s => { if (!has(s)) return null; const dd = Math.floor(s / 86400), hh = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return dd ? `${dd} 天 ${hh} 小时` : hh ? `${hh} 小时 ${m} 分` : `${m} 分钟`; };
   const kv = (k, v, mono) => has(v) ? `<dt>${k}</dt><dd${mono ? ' class="mono"' : ""}>${v}</dd>` : "";
   const list = a => Array.isArray(a) ? a.map(x => esc(scrub(typeof x === "object" ? x.tag || JSON.stringify(x) : x))).join("、") : esc(scrub(a));
-  const port = xr?.port ?? cf.port;
-  const mainHtml = xr ? `<div class="ln">
+
+  const renderInst = inst => {
+    const running = inst.service?.running === true;
+    const listenOk = inst.listen?.state === "listening";
+    const sess = sessionDisplay(inst);
+    const traf = trafficDisplay(inst);
+    const srcN = inst.sessions?.uniqueRemoteAddrs;
+    const srcHtml = inst.transport === "tcp"
+      ? `<div class="link-m"><h3>不同来源 IP（含探测）</h3><div class="big tnum">${srcN == null ? "—" : esc(String(srcN))}<small> 个</small></div><div class="faint" style="font-size:12px">只是来源地址的数量，不等于在线人数</div></div>`
+      : `<div class="link-m"><h3>会话数</h3><div class="big">${esc(sess.value)}</div><div class="faint" style="font-size:12px">${esc(sess.note)}</div></div>`;
+    const listenTxt = listenOk ? `${inst.listen.proto.toUpperCase()} ${inst.port} 在听` : inst.port ? `${inst.listen?.proto?.toUpperCase() || ""} ${inst.port} 未在听` : "监听未知";
+    const runTxt = running ? "服务在运行" : inst.service?.running === false ? "服务没在运行" : "服务状态未知";
+    const wgTxt = inst.wireguard ? (inst.wireguard.peerOnline ? "有设备握手" : inst.wireguard.online ? "在线 · 暂无设备握手" : "") : "";
+    const trafTxt = traf.value === "累计" && bytes
+      ? `收 ${bytes(traf.rxBytes)} / 发 ${bytes(traf.txBytes)}（累计，不是当前速度）`
+      : traf.value;
+    return `<div class="ln inst">
+      <div class="ln-top"><span class="link-dot big ${running && listenOk ? "on" : running ? "idle" : "off"}"></span><div class="grow"><b>${esc(inst.label)}</b><div class="faint" style="font-size:12.5px">${[runTxt, listenTxt, wgTxt].filter(Boolean).map(esc).join(" · ")}</div></div></div>
+      <div class="grid g2 ln-stats">
+        <div class="link-m"><h3>${inst.transport === "tcp" ? "当前 TCP 连接（含探测）" : "当前连接"}</h3><div class="big tnum">${esc(sess.value)}<small>${esc(sess.unit)}</small></div><div class="faint" style="font-size:12px">${esc(sess.note)}</div></div>
+        ${srcHtml}
+      </div>
+      <dl class="kv ln-kv">${kv("流量", trafTxt)}${kv("采样时间", inst.sampledAt ? esc(fmtTime(inst.sampledAt)) : null)}${has(inst.uptimeSec) ? kv("已运行", up(inst.uptimeSec)) : ""}${kv("启动于", inst.service?.since ? esc(fmtTime(inst.service.since)) : null)}</dl>
+    </div>`;
+  };
+
+  let mainHtml;
+  if (instances && instances.length) {
+    mainHtml = instances.map(renderInst).join("");
+  } else {
+    const port = xr?.port ?? cf.port;
+    mainHtml = xr ? `<div class="ln">
       <div class="ln-top"><span class="link-dot big ${xOn ? "on" : xOn === false ? "off" : ""}"></span><div class="grow"><b>主线路</b><div class="faint" style="font-size:12.5px">${[xOn ? "运行中" : xOn === false ? "没在运行" : "状态未知", xr.sub && xr.sub !== "running" ? xr.sub : "", has(port) ? "端口 " + port : "", xr.version ? "v" + String(xr.version).replace(/^v/i, "") : ""].filter(Boolean).map(esc).join(" · ")}</div></div></div>
       <div class="grid g2 ln-stats">
         <div class="link-m"><h3>当前连接（含探测）</h3><div class="big tnum">${xr.connections ?? "—"}<small> 条</small></div><div class="faint" style="font-size:12px">${esc(xr.note || "连接数含探测/回落，不等于用户数")}</div></div>
         <div class="link-m"><h3>不同来源 IP（含探测）</h3><div class="big tnum">${xr.uniqueClients ?? "—"}<small> 个</small></div><div class="faint" style="font-size:12px">只是来源地址的数量，不等于在线人数</div></div>
       </div>
-      <dl class="kv ln-kv">${kv("已运行", up(xr.uptimeSec))}${kv("重启次数", has(xr.restarts) ? xr.restarts + " 次" : null)}${kv("内存", has(xr.memoryBytes) ? bytes(xr.memoryBytes) : null)}${kv("CPU 累计", has(xr.cpuSec) ? (xr.cpuSec < 60 ? xr.cpuSec.toFixed(1) + " 秒" : (xr.cpuSec / 60).toFixed(1) + " 分钟") : null)}${kv("启动于", xr.since ? esc(fmtTime(xr.since)) : null)}${kv("监听", has(xr.listening) ? list(xr.listening) : null, 1)}</dl>
-      ${Object.keys(cf).length ? `<div class="ln-cfg"><div class="ln-cfg-h">配置</div><div class="ln-tags">${[has(cf.protocol) && "协议已配置", has(cf.network) && "传输 " + String(cf.network).toUpperCase(), has(cf.security) && "加密握手已启用"].filter(Boolean).map(t => `<span class="ln-tag">${esc(scrub(t))}</span>`).join("")}</div>
-        <dl class="kv ln-kv">${kv("伪装域名", has(cf.serverNames) ? list(cf.serverNames) : null, 1)}${kv("回落目标", has(cf.target) ? esc(scrub(cf.target)) : null, 1)}${kv("客户端", has(cf.clients) ? (Array.isArray(cf.clients) ? cf.clients.length : cf.clients) + " 个" : null)}${kv("流控", has(cf.flows) ? (Array.isArray(cf.flows) ? cf.flows.length : 1) + " 种" : null)}${kv("shortId", has(cf.shortIdCount) ? cf.shortIdCount + " 个" : null)}${kv("出站", has(cf.outbounds) ? list(cf.outbounds) : null, 1)}${kv("路由规则", has(cf.routingRules) ? (Array.isArray(cf.routingRules) ? cf.routingRules.length : cf.routingRules) + " 条" : null)}${kv("日志级别", has(cf.logLevel) ? esc(scrub(cf.logLevel)) : null, 1)}${kv("统计 API", cf.statsApi === true ? "开" : cf.statsApi === false ? "关" : null)}</dl></div>` : ""}
     </div>` : `<div class="link-m"><h3>主线路</h3><div class="big">—</div><div class="faint" style="font-size:12.5px">这次没取到主线路的数据</div></div>`;
-  const bakHtml = baks.length ? `<div class="bak-row"><span class="faint" style="font-size:12.5px">备用线路</span>${baks.map((w, i) => { const st = w.online === false ? ["off", "离线"] : w.peerOnline ? ["on", "在线"] : w.online ? ["idle", "在线 · 暂无设备握手"] : ["", "未知"]; return `<span class="bak-chip" title="${esc(bakName(w, i) + (w.port ? " · 端口 " + w.port : ""))}"><span class="link-dot ${st[0]}"></span>${esc(bakName(w, i).replace("备用线路 ", ""))}<span class="faint">${st[1]}</span></span>`; }).join("")}</div>` : "";
-  return `<div class="card link">${head(d.ts ? "更新于 " + fmtTime(d.ts) : "线路状态")}${mainHtml}${bakHtml}${errBox}</div>`;
+  }
+
+  const reach = reachabilityDisplay(d.reachability);
+  const reachHtml = `<div class="ln reach"><div class="ln-top"><span class="link-dot ${reach.tone === "ok" ? "on" : "idle"}"></span><div class="grow"><b>大陆可达性</b><div class="faint" style="font-size:12.5px">${esc(reach.label)} · ${esc(reach.note)}</div></div></div></div>`;
+
+  const leftoverBaks = instances ? [] : baks;
+  const bakHtml = leftoverBaks.length ? `<div class="bak-row"><span class="faint" style="font-size:12.5px">备用线路</span>${leftoverBaks.map((w, i) => { const st = w.online === false ? ["off", "离线"] : w.peerOnline ? ["on", "在线"] : w.online ? ["idle", "在线 · 暂无设备握手"] : ["", "未知"]; const name = w.label || (i === 0 ? "LA" : "手机"); return `<span class="bak-chip" title="${esc(name + (w.port ? " · 端口 " + w.port : ""))}"><span class="link-dot ${st[0]}"></span>${esc(name)}<span class="faint">${st[1]}</span></span>`; }).join("")}</div>` : "";
+  const sampled = d.ts ? "更新于 " + fmtTime(d.ts) : "线路状态";
+  return `<div class="card link">${head(sampled)}${mainHtml}${reachHtml}${bakHtml}${errBox}</div>`;
 }
+
+
+function linkCard(d) {
+  // HOSINO-LINK-REAL-STATUS v1：与 link-card.mjs 同步
+  return renderLinkCard(d, { esc, scrub, pill, ic, bytes, fmtTime });
+}
+
 const fmtSgtHm = t => {
   const ms = toMs(t); if (!ms || isNaN(ms)) return "";
   const opt = { timeZone: "Asia/Singapore", year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false };
@@ -1176,7 +1293,7 @@ function cxPingWire(v) {
 }
 // ---------- 模型管理（模型与用量页，模型列表最下面）----------
 // 写操作两步：plan（预览 diff）→ 确认 → apply {planId, confirm:true}。baseHash 随 plan/apply 一起发；
-// 409 stale/conflict → 「配置在别处改过，请刷新」+ 刷新按钮；409 restart_required → 独立提示（需要凛批准重启，什么都没保存）；
+// 409 stale/conflict → 「配置在别处改过，请刷新」+ 刷新按钮；409 restart_required → 独立提示（需要管理员批准重启，什么都没保存）；
 // 凭证与登录都走 cred-adapter.js。控制台没有重启按钮，只显示 pendingRestart 标记。
 const CX_APPLY = { immediate: ["立即生效", "ok"], reload: ["热更新", "ac"], restart: ["需重启", "bad"], none: ["立即生效", "ok"], hot: ["热更新", "ac"] };
 // 每条 diff 的标签：优先 reload.paths[]（path 前缀匹配），其次 diff 自带的 apply
@@ -1203,7 +1320,7 @@ function cxDiffHtml(diff, reloadPaths, blocked) {
   }).join("")}</div>`;
 }
 const CX_MERR = { plan_expired: "预览过期了（10 分钟），请重新预览", protected: "这是受保护的设置，不能改", oauth_managed: "这个模型用 OAuth 登录，不能改 key", inline_key: "key 直接写在配置里，控制台不改", quiet_window: "当前处于静默时段，暂不能修改，稍后再试。", not_whitelisted: "这一项不在可改范围内", in_use: "还有地方在用，不能删", order_locked: "这个供应商的账号顺序已锁定，不能调整。", not_ready: "当前网关不支持这个操作。", auth_unsupported: "当前网关不支持这个供应商的网页登录。", invalid_profile_order: "账号列表刚有变化，请刷新后重试。" };
-const CX_BLOCK = { restart_required: ["这个改动会让网关重启", "这个改动会让网关重启，需要<b>凛</b>批准，控制台不做。<b>这次什么都没有保存。</b>"], not_whitelisted: ["这个改动不在控制台能改的范围", "改动落在控制台白名单外（比如 gateway.*、plugins.*），控制台不做，需要的话请找<b>凛</b>。<b>这次什么都没有保存。</b>"] };
+const CX_BLOCK = { restart_required: ["这个改动会让网关重启", "这个改动会让网关重启，需要<b>管理员</b>批准，控制台不做。<b>这次什么都没有保存。</b>"], not_whitelisted: ["这个改动不在控制台能改的范围", "改动落在控制台白名单外（比如 gateway.*、plugins.*），控制台不做，需要的话请找<b>管理员</b>。<b>这次什么都没有保存。</b>"] };
 // 409 restart_required / not_whitelisted：没有 planId，只展示 diff（被拦截的路径标红），没有保存按钮
 function cxBlocked(code, data) {
   const [t, msg] = CX_BLOCK[code];
@@ -1211,7 +1328,7 @@ function cxBlocked(code, data) {
   sheet(`<h2>${t}</h2><div class="cx-rr" data-blocked="${esc(code)}">${msg}</div>${bp.length ? `<div class="cx-mmh"><b>被拦截的路径</b></div><ul class="cx-bpl">${bp.map(x => `<li class="mono">${esc(x)}</li>`).join("")}</ul>` : ""}${data?.diff?.length ? `<div class="faint">改前 → 改后（仅供查看，未保存）</div>${cxDiffHtml(data.diff, data.reload?.paths, bp)}` : ""}<button type="button" class="btn" data-close style="width:100%;margin-top:14px;min-height:44px">知道了</button>`, (el, close) => { el.querySelector("[data-close]").onclick = () => close(true); }, "cxblocked");
 }
 // 写完后网关仍报需要重启等：醒目显示
-const cxWarn = w => w && confirmDialog({ title: "⚠ 请立刻告诉凛", body: `<div class="cx-rr cx-warn">${esc(typeof w === "string" ? w : JSON.stringify(w))}</div>`, ok: "知道了", danger: true });
+const cxWarn = w => w && confirmDialog({ title: "⚠ 请立刻告诉管理员", body: `<div class="cx-rr cx-warn">${esc(typeof w === "string" ? w : JSON.stringify(w))}</div>`, ok: "知道了", danger: true });
 function cxMErr(x, reload) {
   if (CX_BLOCK[x?.code]) return cxBlocked(x.code, x.data || x);
   if (x?.status === 409 && (!x.code || ["stale", "base_hash_mismatch", "baseHash_mismatch"].includes(x.code))) return cxStale(reload);
@@ -1248,7 +1365,7 @@ function cxManage(host, models) {
     const form = host.querySelector("#cxaddf"), draft = form && ["provider", "id", "name", "contextWindow"].map(name => [name, form.querySelector(`[name="${name}"]`)?.value]);
     const prov = ov.providers || [];
     host.innerHTML = `<div class="section">模型管理</div>
-      ${ov.pendingRestart ? `<div class="cx-restart" role="status">⚠ 网关有改动在等重启，重启后才完全生效。重启要由<b>凛</b>批准，控制台不会自己重启。${ov.pendingRestartReason ? `<div class="faint">${esc(ov.pendingRestartReason)}</div>` : ""}</div>` : ""}
+      ${ov.pendingRestart ? `<div class="cx-restart" role="status">⚠ 网关有改动在等重启，重启后才完全生效。重启要由<b>管理员</b>批准，控制台不会自己重启。${ov.pendingRestartReason ? `<div class="faint">${esc(ov.pendingRestartReason)}</div>` : ""}</div>` : ""}
       <div class="card cx-mmcard"><div class="cx-mmh"><b>默认模型</b><span class="mono">${esc(ov.primary || "（未设置）")}</span></div>
         <div class="cx-mmh"><b>备用顺序</b><span class="faint">拖动或用 ↑↓ 调整，跨供应商的回退顺序</span></div>
         <ol class="cx-fb" id="cxfb">${order.map((r, i) => `<li class="cx-fbi" data-ref="${esc(r)}" draggable="true"><span class="cx-grip" aria-hidden="true">⠿</span><span class="grow mono">${esc(r)}</span><button type="button" class="btn sm cx-ud" data-up="${i}" aria-label="上移 ${esc(r)}" ${i ? "" : "disabled"}>↑</button><button type="button" class="btn sm cx-ud" data-dn="${i}" aria-label="下移 ${esc(r)}" ${i < order.length - 1 ? "" : "disabled"}>↓</button><button type="button" class="btn sm cx-ud" data-rmfb="${i}" aria-label="移出备用 ${esc(r)}">✕</button></li>`).join("") || `<li class="faint">没有备用模型</li>`}</ol>
@@ -1484,7 +1601,7 @@ async function cpPluginToggle({ id, name, enabled }) {
           const r = await rawReq("POST", "/api/plugins/toggle", { id, enabled, baseHash: pv.baseHash, confirm: true });
           close(true); fin(r);
           toast(enabled ? "已启用" : "已停用");
-          if (r?.restartRequired) await confirmDialog({ title: "已保存", body: "已保存，但网关说要重启才完全生效。重启只有凛能批准，控制台不会重启。", ok: "知道了" });
+          if (r?.restartRequired) await confirmDialog({ title: "已保存", body: "已保存，但网关说要重启才完全生效。重启只有管理员能批准，控制台不会重启。", ok: "知道了" });
         } catch (e) {
           if (cpStale(e)) { close(true); if (await confirmDialog({ title: "预览之后配置又变了", body: esc(CP_MSG.baseHash_mismatch), ok: "重新预览" })) { fin(await cpPluginToggle({ id, name, enabled })); return; } fin(false); return; }
           yes.disabled = false; toast(cpMsg(e));
@@ -1940,7 +2057,7 @@ function funSettings(v, head, d, groups) {
     root.querySelector("#ff").innerHTML = `<div class="card form">
         <label class="switchrow"><div class="grow"><b>小脾气总开关</b><div class="faint fs">关掉后三个功能都不生效</div></div>${sw(`data-top="enabled"`, P.enabled)}</label>
         ${phrase(null, "killPhrase", "一键全关的暗号")}
-        <label class="switchrow"><div class="grow"><b>只认凛说的暗号</b><div class="faint fs">关掉后谁说都算</div></div>${sw(`data-top="killOwnerOnly"`, P.killOwnerOnly)}</label>
+        <label class="switchrow"><div class="grow"><b>只认管理员说的暗号</b><div class="faint fs">关掉后谁说都算</div></div>${sw(`data-top="killOwnerOnly"`, P.killOwnerOnly)}</label>
         ${phrase(null, "optOutAllPhrase", "群友一句话退出全部的口令")}
         <div class="faint fs">所有暗号和口令都是 1–20 字，不能重复。</div>
       </div>
@@ -2013,7 +2130,7 @@ async function funGags(v, head, groups) {
 const HL_FEAT = { followup: "追问近况", opinion: "有主见", dontKnow: "老实说不知道", proactive: "主动搭话", quirk: "口癖", mood: "察觉情绪", protect: "护短", morning: "抢早安沙发", robotBit: "被叫人机就破防", mbti: "盲猜 MBTI" };
 // [字段, 标签, 类型, 参数…]  类型：b 开关 / n 数字(min,max,单位,步长) / p 概率 / ph 口令 / tags(上限,每条字数) / seg(选项) / hr 小时
 const HL_SEC = [
-  ["techMode", "技术模式", "聊代码、日志、报错时，所有拟人效果全关（包括分条发）", [["enabled", "开启技术模式", "b"], ["stickyMin", "最后一条技术消息后保持", "n", 0, 240, "分钟"], ["keywords", "触发关键词", "tags", 50, 40], ["ownerPhraseOn", "凛强制切到技术模式的口令", "ph"], ["ownerPhraseOff", "凛切回聊天模式的口令", "ph"], ["allowPersonaLine", "技术回答首尾可以带一句人设话", "b"]]],
+  ["techMode", "技术模式", "聊代码、日志、报错时，所有拟人效果全关（包括分条发）", [["enabled", "开启技术模式", "b"], ["stickyMin", "最后一条技术消息后保持", "n", 0, 240, "分钟"], ["keywords", "触发关键词", "tags", 50, 40], ["ownerPhraseOn", "管理员强制切到技术模式的口令", "ph"], ["ownerPhraseOff", "管理员切回聊天模式的口令", "ph"], ["allowPersonaLine", "技术回答首尾可以带一句人设话", "b"]]],
   ["followup", "追问近况", "过几天问问群友之前说的事后来怎么样了", [["enabled", "开启", "b"], ["perPersonDailyCap", "每人每天最多追问", "n", 0, 5, "次"], ["onceOnly", "每件事只追问一次", "b"], ["minWaitHours", "事件到期后至少等", "n", 0, 168, "小时再问"], ["maxAgeDays", "超过多少天就不问了", "n", 1, 90, "天"]]],
   ["opinion", "有主见", "不再什么都附和", [["enabled", "开启", "b"], ["strength", "坚持程度", "seg", [["gentle", "温和"], ["firm", "坚定"]]], ["yieldWhenCares", "对方真在意时让步", "b"], ["techDisagree", "技术方案有问题时直说", "b"]]],
   ["dontKnow", "老实说不知道", "拿不准就说拿不准", [["enabled", "开启", "b"], ["maxHedgePerReply", "每条回复最多几个「不确定」用语", "n", 1, 3, "个"], ["inTechMode", "技术模式下也保留", "b"]]],
@@ -2046,7 +2163,7 @@ const C2C_RANGE = {
   c2cProactive: { quietThresholdMin: [30, 1440], minIntervalMin: [60, 1440], dailyCap: [1, 5], quietHoursStart: [0, 23], quietHoursEnd: [0, 23], checkEveryMin: [10, 240], pauseAfterUnanswered: [1, 10] },
 };
 const C2C_MS = new Set(["minMs", "maxMs", "totalMs"]);
-const C2C_TITLE = { c2c: "只对凛的私聊拟人", c2cMerge: "连发合并", c2cClosing: "收尾不复读", c2cTyping: "打字节奏", c2cContinuity: "群里的话私聊接得上", c2cFollowup: "私聊里也追问近况", c2cProactive: "私聊主动找我" };
+const C2C_TITLE = { c2c: "只对管理员的私聊拟人", c2cMerge: "连发合并", c2cClosing: "收尾不复读", c2cTyping: "打字节奏", c2cContinuity: "群里的话私聊接得上", c2cFollowup: "私聊里也追问近况", c2cProactive: "私聊主动找我" };
 const c2cMsView = ms => Math.round(Number(ms) / 1000 * 10) / 10;
 const c2cMsToApi = s => Math.round(Number(s) * 1000);
 const c2cEnsure = H => { for (const k of C2C_KEYS) H[k] = { ...C2C_DEF[k], ...(H[k] && typeof H[k] === "object" ? H[k] : {}) }; return H; };
@@ -2128,11 +2245,11 @@ VIEWS.humanlike = async (v, sub) => {
   const c2cReset = sec => `<div class="fun-reset"><button type="button" class="btn sm" data-c2c-reset="${sec}">↺ 恢复默认…</button></div>`;
   const c2cHtml = () => {
     if (only || tab === "followups") return "";
-    if (!RT) return `<div class="section" id="c2c-sec">私聊（只对凛）</div><div class="card empty" id="c2c" data-c2c="unavailable"><b>🛠</b>功能还没开放<div class="faint fs" style="margin-top:8px">过一会儿再试一次，或者看看后台是不是还没上这个功能。</div><div style="margin-top:12px"><button type="button" class="btn" data-c2cretry>再试一次</button></div></div>`;
-    const localOpt = Object.entries(H.optOut || {}).some(([id, a]) => (a || []).includes("all") && funName(id) === "凛");
+    if (!RT) return `<div class="section" id="c2c-sec">私聊（只对管理员）</div><div class="card empty" id="c2c" data-c2c="unavailable"><b>🛠</b>功能还没开放<div class="faint fs" style="margin-top:8px">过一会儿再试一次，或者看看后台是不是还没上这个功能。</div><div style="margin-top:12px"><button type="button" class="btn" data-c2cretry>再试一次</button></div></div>`;
+    const localOpt = Object.entries(H.optOut || {}).some(([id, a]) => (a || []).includes("all") && funName(id) === "管理员");
     const optedOut = !!(RT.optedOut || localOpt);
     const banners = [];
-    if (optedOut) banners.push(`<div class="c2c-banner c2c-optout" role="status">凛在退出名单里（退出了全部拟人效果），私聊这些都先不生效。下面的开关还能改，会记住你保存的状态，但要先把她移出退出名单，才会真正跑起来。</div>`);
+    if (optedOut) banners.push(`<div class="c2c-banner c2c-optout" role="status">管理员在退出名单里（退出了全部拟人效果），私聊这些都先不生效。下面的开关还能改，会记住你保存的状态，但要先把她移出退出名单，才会真正跑起来。</div>`);
     if (d.c2cConsumers === false || RT.installed === false) banners.push(`<div class="c2c-banner" role="status">网关补丁还没上线，这里的设置暂时只保存。</div>`);
     if (RT.techUntil) banners.push(`<div class="c2c-banner c2c-tech" role="status">技术模式中，到 ${esc(hlScrub(RT.techUntil))}结束</div>`);
     if (RT.errors7d > 0) banners.push(`<div class="c2c-banner" role="status">近 7 天有 ${esc(String(RT.errors7d))} 条报错，<a href="#/system#audit">看日志</a></div>`);
@@ -2144,14 +2261,14 @@ VIEWS.humanlike = async (v, sub) => {
     if (pr.circuit?.open) proExtra += `<div class="c2c-blocked" role="status"><span>QQ 连续拒发，${esc(hlScrub(pr.circuit.until || "过一会儿"))}前暂停</span></div>`;
     if (pr.paused && !pr.resumePending) proExtra += `<div class="c2c-blocked" role="status"><span>${esc(hlScrub(RT.features?.c2cProactive?.detail || "连着几次没回，已暂停"))}</span><button type="button" class="btn" data-c2c-resume>恢复</button></div>`;
     const followNote = `<p class="c2c-note">私聊里问过的事，群里那边可能还不知道，可能会在群里再问一次。${H.followup?.enabled === false ? "上面的「追问近况」没开时，私聊里也没有可问的事。" : ""}</p>`;
-    return `<div class="section" id="c2c-sec">私聊（只对凛） <span class="faint fs" style="font-weight:400">只在和凛的私聊里生效，不进各个群的覆盖</span></div><div id="c2c" data-c2c="ok">${banners.join("")}
-      <div class="card form c2c-card"><label class="switchrow"><div class="grow"><b>只对凛的私聊拟人</b><div class="faint fs">关掉之后，下面各项都不跑，但还可以改。</div></div>${c2cSw("c2c", "enabled", !!H.c2c.enabled, "只对凛的私聊拟人")}</label>${c2cMore("c2c", `<label class="switchrow"><div class="grow"><b>技术模式时也一起关掉</b><div class="faint fs">凛切到技术模式时，私聊这些也先停。</div></div>${c2cSw("c2c", "respectTechMode", !!H.c2c.respectTechMode, "技术模式时也一起关掉")}</label>`)}${c2cReset("c2c")}</div>
-      ${card("c2cMerge", "凛连着发好几条时，先等一等再一次性回。时间在这里用「秒」，保存时按毫秒交给后台。", "", c2cNum("c2cMerge", "minMs", "最短等待", "秒") + c2cNum("c2cMerge", "maxMs", "最长等待", "秒") + c2cNum("c2cMerge", "totalMs", "合计最多等", "秒"))}
+    return `<div class="section" id="c2c-sec">私聊（只对管理员） <span class="faint fs" style="font-weight:400">只在和管理员的私聊里生效，不进各个群的覆盖</span></div><div id="c2c" data-c2c="ok">${banners.join("")}
+      <div class="card form c2c-card"><label class="switchrow"><div class="grow"><b>只对管理员的私聊拟人</b><div class="faint fs">关掉之后，下面各项都不跑，但还可以改。</div></div>${c2cSw("c2c", "enabled", !!H.c2c.enabled, "只对管理员的私聊拟人")}</label>${c2cMore("c2c", `<label class="switchrow"><div class="grow"><b>技术模式时也一起关掉</b><div class="faint fs">管理员切到技术模式时，私聊这些也先停。</div></div>${c2cSw("c2c", "respectTechMode", !!H.c2c.respectTechMode, "技术模式时也一起关掉")}</label>`)}${c2cReset("c2c")}</div>
+      ${card("c2cMerge", "管理员连着发好几条时，先等一等再一次性回。时间在这里用「秒」，保存时按毫秒交给后台。", "", c2cNum("c2cMerge", "minMs", "最短等待", "秒") + c2cNum("c2cMerge", "maxMs", "最长等待", "秒") + c2cNum("c2cMerge", "totalMs", "合计最多等", "秒"))}
       ${card("c2cClosing", "对话收尾时，不再把同一句结束语用一遍。", "", c2cNum("c2cClosing", "windowMin", "算同一轮的时间窗口", "分钟") + `<label class="switchrow"><div class="grow"><b>给模型一个收尾提示</b></div>${c2cSw("c2cClosing", "hint", !!H.c2cClosing.hint, "给模型一个收尾提示")}</label>`)}
-      ${card("c2cTyping", "开：凛一发消息就显示「对方正在输入…」，等她连发完的这段时间也显示。关：和现在一样，星野开始回复时才显示（那是 QQ 插件自带的，这个开关关不掉它）。")}
+      ${card("c2cTyping", "开：管理员一发消息就显示「对方正在输入…」，等她连发完的这段时间也显示。关：和现在一样，星野开始回复时才显示（那是 QQ 插件自带的，这个开关关不掉它）。")}
       ${card("c2cContinuity", "私聊里能接上刚才在群里说过的话。", "", c2cNum("c2cContinuity", "lookbackMin", "往回看多久", "分钟") + c2cNum("c2cContinuity", "maxLines", "最多带几句群里的话", "句"))}
       ${card("c2cFollowup", "私聊里也会追问近况。", followNote)}
-      ${card("c2cProactive", "凉了很久之后，偶尔主动找凛说一句。免打扰按新加坡时间。", proExtra, c2cNum("c2cProactive", "quietThresholdMin", "安静多久才考虑找她", "分钟") + c2cNum("c2cProactive", "minIntervalMin", "两次至少间隔", "分钟") + c2cNum("c2cProactive", "dailyCap", "每天最多", "次") + c2cHr("c2cProactive", "quietHoursStart", "免打扰开始（新加坡时间）") + c2cHr("c2cProactive", "quietHoursEnd", "免打扰结束（新加坡时间）") + c2cNum("c2cProactive", "checkEveryMin", "多久检查一次", "分钟") + c2cNum("c2cProactive", "pauseAfterUnanswered", "连着几次没回就停", "次") + `<label class="switchrow"><div class="grow"><b>必须有理由</b></div>${c2cSw("c2cProactive", "requireReason", !!H.c2cProactive.requireReason, "必须有理由")}</label>`)}
+      ${card("c2cProactive", "凉了很久之后，偶尔主动找管理员说一句。免打扰按新加坡时间。", proExtra, c2cNum("c2cProactive", "quietThresholdMin", "安静多久才考虑找她", "分钟") + c2cNum("c2cProactive", "minIntervalMin", "两次至少间隔", "分钟") + c2cNum("c2cProactive", "dailyCap", "每天最多", "次") + c2cHr("c2cProactive", "quietHoursStart", "免打扰开始（新加坡时间）") + c2cHr("c2cProactive", "quietHoursEnd", "免打扰结束（新加坡时间）") + c2cNum("c2cProactive", "checkEveryMin", "多久检查一次", "分钟") + c2cNum("c2cProactive", "pauseAfterUnanswered", "连着几次没回就停", "次") + `<label class="switchrow"><div class="grow"><b>必须有理由</b></div>${c2cSw("c2cProactive", "requireReason", !!H.c2cProactive.requireReason, "必须有理由")}</label>`)}
     </div>`;
   };
   const draw = () => { const y = scrollY; c2cRemember();
@@ -2334,7 +2451,7 @@ async function voicesView(v) {
       <a class="btn" href="https://fish.audio/m/${esc(x.id)}" target="_blank" rel="noopener noreferrer">Fish 页面 ↗</a>
       ${isLocked(x) ? "" : `<button class="btn danger" data-vvdel="${esc(x.alias)}">${ic("trash")}<span>删除</span></button>`}</div></div>`;
   const root = paint(v, head + `<div class="vv-page">
-    <div class="hl-tip">ℹ️ 默认音色固定是星野中配（hoshino_zh）。这里添加的都是<b>备用音色，仅在点名时使用，默认音色不变</b>。改完下一条语音就生效。</div>
+    <div class="hl-tip">ℹ️ 此处添加的是<b>备用音色</b>，默认音色由部署配置指定。改完下一条语音就生效。</div>
     <label class="field vv-tt"><span>试听台词（选填，≤40 字；留空用默认台词）</span><input class="input" id="vvtext" maxlength="40" autocomplete="off" placeholder="老师，今天也要一起偷懒吗？"></label>
     <p class="muted vv-quota">🔊 试听每次都会消耗 Fish 额度（同一句命中缓存不计），点了才会请求。</p>
     <div class="section">音色手册（${voices.length}）</div>${sorted.map(card).join("") || `<div class="card empty">手册里还没有音色</div>`}
@@ -2647,6 +2764,7 @@ function costSection(el) {
     const coverage = Number.isFinite(t.tokenCoverage) ? (t.tokenCoverage * 100).toFixed(1) + "%" : "无 token 数据";
     return `<div class="grid g2"><div class="card uc"><div class="uc-head"><b>${equivalent ? "API 等价估价" : "旧版统计"}</b>${pill(num(t.totalTokens) + " tokens")}</div><div class="big tnum"><span class="uc-sym">$</span>${amount}<small>USD</small></div>
       <div class="uc-sub" style="min-height:0">${equivalent ? "非实际账单，不含订阅费；全部 " + (d.agents || []).length + " 个 agent · 新加坡时间" : "旧版后端尚未统一按官方 API 价格估算，请先更新后端。"}</div>
+      ${equivalent ? `<div class="uc-sub" style="min-height:0">合计已包含上线后采集到的记忆抽取。采集上线前的抽取没有 token 记录，无法补计，未计入。</div>` : ""}
       <div class="spark" aria-label="每日 API 等价估价">${daily.map(x => `<i style="height:${Math.max(3, (+x.totalCost || 0) / max * 100)}%" title="${esc(x.date)} $${(+x.totalCost || 0).toFixed(2)}"></i>`).join("")}</div>
       <div class="uc-sub" style="min-height:0;display:flex;justify-content:space-between"><span>${esc(daily[0]?.date || "")}</span><span>${esc(daily.at(-1)?.date || "")}</span></div></div>
       <div class="card uc"><div class="uc-head"><b>Token 估价明细${high - low > .000001 ? "（区间下界）" : ""}</b></div>${parts.map(([k,v]) => `<div class="uc-mini" style="grid-template-columns:5em 1fr auto;border:0;padding-top:0"><span>${k}</span><div class="bar thin"><i style="width:${v / (low || 1) * 100}%"></i></div><b class="tnum">$${v.toFixed(2)}</b></div>`).join("") || `<div class="faint">暂无已记录用量</div>`}
@@ -3336,7 +3454,7 @@ const cpAp = a => CP_AP[a] ? `<span class="pill cp-ap ${CP_AP[a][1]}">${CP_AP[a]
 const cpPlErr = x => !!(x.error || x.lastError || [x.status, x.state, x.runtime?.state || x.runtime].some(s => ["error", "failed", "service-failed"].includes(s)));
 const cpPlErrorText = x => x.lastError || (typeof x.error === "string" ? x.error : x.error?.message) || "插件运行失败，暂未返回详细原因。";
 const CP_MSG = {
-  restart_required: "这项改动要重启网关才能生效，控制台不会保存。重启只有凛能批准。",
+  restart_required: "这项改动要重启网关才能生效，控制台不会保存。重启只有管理员能批准。",
   quiet_window: "当前处于静默时段，暂不能修改，稍后再试。",
   stale: "别处刚改过，重新载入后再改。",
   not_whitelisted: "这一项不在控制台能改的范围，没有保存。",
@@ -3368,7 +3486,7 @@ const CP_MSG = {
   capability_review_required: "这个插件要先审核它申请的能力，控制台不代为确认，请找后端喵。",
   busy: "网关正在处理别的变更，等一会儿再试。",
   logout_unsupported: "这个账号由外部 CLI 或配置管理，控制台不能退出。",
-  default_model_auth: "默认模型只剩这个账号，退出后 QQ 没有模型可用。控制台不执行，要退出请先找凛。",
+  default_model_auth: "默认模型只剩这个账号，退出后 QQ 没有模型可用。控制台不执行，要退出请先找管理员。",
   oauth_managed: "这个模型用 OAuth 登录，不能改 key，请用「重新登录」。",
   shadow_slot: "这个名字和服务器文件里的密钥重名，不能在密钥库里再建一份。",
   order_locked: "这个供应商的账号顺序已锁定，不能调整。",
@@ -3411,7 +3529,7 @@ const cpMsg = (e, dflt = "没成功，稍后再试。") => {
   return CP_MSG[e?.code] || dflt;
 };
 const cpStale = e => e?.status === 409 && ["stale", "conflict", "baseHash_mismatch", "base_hash_mismatch", "revision_mismatch"].includes(e.code);
-const cpPending = d => d?.pendingRestart ? `<div class="cp-pend" role="note">有改动等重启后生效（需凛批准）</div>` : "";
+const cpPending = d => d?.pendingRestart ? `<div class="cp-pend" role="note">有改动等重启后生效（需管理员批准）</div>` : "";
 const cpRaw = e => esc(scrub(e?.message || "未知错误"));
 
 // ---- 1 记忆 › 语义搜索 ----
@@ -3449,7 +3567,7 @@ async function cpMemSearch(body) {
     <div class="cp-row"><label class="field cp-grow"><span>查谁的记忆</span><select class="select" id="cp-scope" ${searchable ? "" : "disabled"}>${scopeOpts}</select></label>
     <label class="field"><span>相关度</span><select class="select" id="cp-min" ${searchable ? "" : "disabled"}><option value="0.3">宽一点</option><option value="0.5" selected>一般</option><option value="0.7">严一点</option></select></label></div>
     <button type="submit" class="btn primary cp-go" id="cp-go" ${searchable ? "" : "disabled"}>搜索</button>
-    <div class="faint cp-note">点「搜索」或回车才查，打字时不查。每分钟最多 30 次。每次搜索会请千帆算一次向量（花极少的钱），同一句 5 分钟内复用。只想翻看就用「按人看」，不花钱。默认先查凛的记忆。也可以选「全部」，每条会标出是谁的。${scopeErr ? `<br>范围列表没取到（${cpRaw(scopeErr)}），请稍后重试，或先去「按人看」。` : ""}</div></form>
+    <div class="faint cp-note">点「搜索」或回车才查，打字时不查。每分钟最多 30 次。每次搜索会请千帆算一次向量（花极少的钱），同一句 5 分钟内复用。只想翻看就用「按人看」，不花钱。默认先查管理员的记忆。也可以选「全部」，每条会标出是谁的。${scopeErr ? `<br>范围列表没取到（${cpRaw(scopeErr)}），请稍后重试，或先去「按人看」。` : ""}</div></form>
     <div id="cp-res" aria-live="polite"></div></div>`;
   const f = body.querySelector("form"), q = f.querySelector("#cp-q"), sc = f.querySelector("#cp-scope"), mn = f.querySelector("#cp-min"), go = f.querySelector("#cp-go"), out = body.querySelector("#cp-res");
   let items = [];
@@ -3537,7 +3655,7 @@ async function cpAlPreview(body, d, rev, L, lists) {
       catch (e) { close(true); cpAlErr(e, body, keepAll()); } };
   }, "cpaldiff");
 }
-const cpWarnPend = () => toast("有改动等重启后生效（需凛批准）");
+const cpWarnPend = () => toast("有改动等重启后生效（需管理员批准）");
 async function cpAlErr(e, body, keep) {
   if (e.status === 401) return;
   if (e.status === 409 && e.code === "restart_required") return confirmDialog({ title: "没有保存", body: `<div class="cx-rr" data-blocked="restart_required">${esc(CP_MSG.restart_required)}</div>`, ok: "知道了" });
@@ -3967,7 +4085,7 @@ async function v4Overview(body) {
 }
 // 分区：玩梗（只预留，不发任何新字段）
 async function v3Play(body) {
-  body.innerHTML = `<div class="view"><div class="card empty v3play"><b>🧪</b>黑客梗、简短回复、嘴硬这三个功能还在准备，凛点头后才上线。<br><span class="faint fs">到时这里会有：总开关、概率、每日上限、按群开关、技术聊天里不玩梗的安全锁。</span></div></div>`;
+  body.innerHTML = `<div class="view"><div class="card empty v3play"><b>🧪</b>黑客梗、简短回复、嘴硬这三个功能还在准备，管理员点头后才上线。<br><span class="faint fs">到时这里会有：总开关、概率、每日上限、按群开关、技术聊天里不玩梗的安全锁。</span></div></div>`;
 }
 // 分区：发语音规则（从表情参数里搬出来）
 async function v3VoiceRules(body) {

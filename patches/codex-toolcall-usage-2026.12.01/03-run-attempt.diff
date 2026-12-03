@@ -1,0 +1,59 @@
+--- a/dist/.setup/run-attempt-dYJhjZrp.mjs
++++ b/dist/.setup/run-attempt-dYJhjZrp.mjs
+@@ -1416,6 +1416,11 @@
+ 			...usage,
+ 			contextUsage: { state: "unavailable" }
+ 		} : usage;
++		const lastCallUsage = this.usageProjection.lastRecordedUsage ?? projectedUsage;
++		const assistantTokenUsage = aborted && lastCallUsage ? {
++			...lastCallUsage,
++			contextUsage: { state: "unavailable" }
++		} : lastCallUsage;
+ 		const hasAssistantItemText = this.assistantProjection.hasAssistantItemTextForSynthesis();
+ 		const legacyFailClosed = !completedTurn || completedTurn.status !== "completed" || hasAssistantItemText;
+ 		const hasDeliverableAssistantOnCompletedTurn = completedTurn?.status === "completed" && assistantTexts.some((text) => text.trim().length > 0);
+@@ -1431,7 +1436,7 @@
+ 			promptErrorSource = promptErrorSource ?? "prompt";
+ 		}
+ 		const assistantMessageOptions = {
+-			tokenUsage: projectedUsage,
++			tokenUsage: assistantTokenUsage,
+ 			aborted,
+ 			promptError: initialPromptError,
+ 			providerRefusal
+@@ -1573,6 +1578,8 @@
+ 	closeProjection() {
+ 		this.closeCompactionProgress();
+ 		this.projectionController.abort();
++		if (this.assistantProjection.collectAssistantTexts().length === 0) this.toolTranscriptProjection.stampUnstampedToolCallUsage(this.usageProjection.lastRecordedUsage);
++		this.toolTranscriptProjection.releaseToolCallUsageGate();
+ 		return this.settlement.project("transcript/checkpoint", () => this.transcriptCheckpoint.flush(true));
+ 	}
+ 	/** Resolves the shared model-order position for a native tool item. */
+@@ -1651,6 +1658,7 @@
+ 					stream: "usage",
+ 					data
+ 				});
++				this.toolTranscriptProjection.stampUnstampedToolCallUsage(this.usageProjection.lastRecordedUsage);
+ 				break;
+ 			}
+ 			case "turn/completed":
+@@ -1658,6 +1666,7 @@
+ 				break;
+ 			case "rawResponse/completed":
+ 				this.usageProjection.record(params, this.params.hostCapabilities.reportOutputTokens);
++				this.toolTranscriptProjection.stampUnstampedToolCallUsage(this.usageProjection.lastRecordedUsage);
+ 				break;
+ 			case "rawResponseItem/completed":
+ 				await this.handleRawResponseItemCompleted(params);
+@@ -1702,7 +1711,9 @@
+ 		if (!this.projectionClosed && [
+ 			"item/started",
+ 			"item/completed",
+-			"rawResponseItem/completed"
++			"rawResponseItem/completed",
++			"thread/tokenUsage/updated",
++			"rawResponse/completed"
+ 		].includes(notification.method)) await this.settlement.project("transcript/checkpoint", () => this.transcriptCheckpoint.flush());
+ 	}
+ 	recordUserInputResponse(params) {

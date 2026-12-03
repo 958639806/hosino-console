@@ -1,0 +1,14 @@
+--- a/dist/.setup/qq-native-auto-compact.mjs
++++ b/dist/.setup/qq-native-auto-compact.mjs
+@@ -1,3 +1,4 @@
+ // CODEX-LATENCY456-PATCH v1
+-export const QQ_NATIVE_AUTO_COMPACT_TARGET = 131072;
++export const QQ_NATIVE_AUTO_COMPACT_TARGET = 272000;
++export const QQ_NATIVE_AUTO_COMPACT_PREVIOUS_TARGET = 131072;
+ export const QQ_NATIVE_AUTO_COMPACT_KILL_SWITCH = 'OPENCLAW_QQ_EARLY_NATIVE_COMPACT';
+@@ -59,3 +60,4 @@
+   if (native.scopePresent && !native.scopeValid) return skip('invalid-native-scope');
+-  const limit = Math.min(QQ_NATIVE_AUTO_COMPACT_TARGET, ...(hasLimit ? [config[LIMIT]] : []), ...(native.limitPresent ? [native.limit] : []));
++  const isPreviousDefault = (value) => value === QQ_NATIVE_AUTO_COMPACT_PREVIOUS_TARGET;
++  const limit = Math.min(QQ_NATIVE_AUTO_COMPACT_TARGET, ...(hasLimit && !isPreviousDefault(config[LIMIT]) ? [config[LIMIT]] : []), ...(native.limitPresent && !isPreviousDefault(native.limit) ? [native.limit] : []));
+   log({ action: limit < QQ_NATIVE_AUTO_COMPACT_TARGET ? 'kept-lower' : 'applied', threshold: limit });

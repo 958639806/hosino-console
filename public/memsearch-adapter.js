@@ -4,10 +4,10 @@
 //   POST /api/memory/search
 //     指定人：{q, user_ids, limit, minScore}（scope:"users"）
 //     全部：  {q, all:true, limit, minScore}（推荐；勿同时带 user_ids）
-// 默认仍选「凛」。全部是可选项。旧后端若 400 user_required，界面提示并退回凛。
+// 默认仍选「管理员」。全部是可选项。旧后端若 400 user_required，界面提示并退回管理员。
 // 约定：只在点「搜索」/回车时调用；不缓存到 localStorage；不打印查询内容。
 export const ALL = "__all__";
-export const DEFAULT_USER = "凛";
+export const DEFAULT_USER = "管理员";
 const mask = id => { const s = String(id || ""); return s.length > 10 ? "…" + s.slice(-6) : s; };
 const tailOf = id => { const s = String(id || ""); return s.length > 6 ? s.slice(-6) : s; };
 const isWanted = (s, want) => s.id === want || s.name === want || s.label === want;

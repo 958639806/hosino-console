@@ -2,6 +2,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';import os from 'node:os';import path from 'node:path';
 import http from 'node:http';import {spawn} from 'node:child_process';import {once} from 'node:events';
+import {pathToFileURL} from 'node:url';
 import bcrypt from 'bcryptjs';
 const root=path.resolve(import.meta.dirname,'..');
 async function availablePort(){const s=http.createServer();s.listen(0,'127.0.0.1');await once(s,'listening');const port=s.address().port;await new Promise(r=>s.close(r));return port;}
@@ -13,10 +14,22 @@ test('clean full process starts and serves authenticated all-agent real-reader e
  for(const [agent,provider,model,usage]of[['fake-codex','openai-codex','gpt-6-luna',{input:100,output:10,cacheRead:900,cacheWrite:0}],['fake-claude','claude-cli','claude-haiku-5-5',{input:50,output:5,cacheRead:100,cacheWrite:20,cacheWrite1h:0,cacheTtlKnown:true}]]){
   const dir=path.join(state,'agents',agent,'sessions');await fs.mkdir(dir,{recursive:true});const e=JSON.stringify({id:'FAKE_EVENT_'+agent,type:'message',timestamp:new Date().toISOString(),message:{role:'assistant',provider,model,usage:{...usage,cost:{total:0}}}})+'\n';await fs.writeFile(path.join(dir,'fake.jsonl'),e);await fs.writeFile(path.join(dir,'fake.jsonl.reset.test'),e);
  }
- const env={PATH:process.env.PATH,HOME:tmp,PORT:String(port),LOGIN_HASH:await bcrypt.hash(password,4),OPENCLAW_CONFIG:path.join(state,'openclaw.json'),OPENCLAW_HOME:state,OPENCLAW_WORKSPACE:path.join(tmp,'fake-workspace'),HOSINO_CLI_HOME:tmp,HOSINO_USAGE_STATE_DIR:state,GATEWAY_URL:'ws://127.0.0.1:'+upstream.address().port,QDRANT_URL:'http://127.0.0.1:'+upstream.address().port};
- const child=spawn(process.execPath,['--import',path.join(root,'tests/helpers/network-guard.mjs'),'server.mjs'],{cwd:root,env,stdio:['ignore','pipe','pipe']});let output='';child.stdout.on('data',b=>output+=b);child.stderr.on('data',b=>output+=b);
+ const ledgerDir=path.join(tmp,'empty-usage-ledger');await fs.mkdir(ledgerDir);
+ const env={PATH:process.env.PATH,HOME:tmp,USERPROFILE:tmp,PORT:String(port),LOGIN_HASH:await bcrypt.hash(password,4),OPENCLAW_CONFIG:path.join(state,'openclaw.json'),OPENCLAW_HOME:state,OPENCLAW_WORKSPACE:path.join(tmp,'fake-workspace'),HOSINO_CLI_HOME:tmp,HOSINO_USAGE_STATE_DIR:state,HOSINO_USAGE_LEDGER_DIR:ledgerDir,GATEWAY_URL:'ws://127.0.0.1:'+upstream.address().port,QDRANT_URL:'http://127.0.0.1:'+upstream.address().port};
+ const guard=pathToFileURL(path.join(root,'tests/helpers/network-guard.mjs')).href;
+ const child=spawn(process.execPath,['--import',guard,'server.mjs'],{cwd:root,env,stdio:['ignore','pipe','pipe']});
+ const childClosed=new Promise(resolve=>child.once('close',resolve));
+ let output='';child.stdout.on('data',b=>output+=b);child.stderr.on('data',b=>output+=b);
  try{
-  await new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('startup timed out: '+output)),10000);const ready=()=>{if(output.includes('hosino-console on')){clearTimeout(timeout);resolve();}};child.stdout.on('data',ready);child.once('exit',code=>{clearTimeout(timeout);reject(Error('early exit '+code+': '+output));});ready();});
+  await new Promise((resolve,reject)=>{
+    const timeout=setTimeout(()=>reject(Error('startup timed out: '+output)),10000);
+    const stopped=error=>{clearTimeout(timeout);reject(error);};
+    const ready=()=>{if(output.includes('hosino-console on')){clearTimeout(timeout);resolve();}};
+    child.stdout.on('data',ready);
+    child.once('error',stopped);
+    child.once('exit',code=>stopped(Error('early exit '+code+': '+output)));
+    ready();
+  });
   assert.equal((await fetch(base+'/')).status,200);assert.equal((await fetch(base+'/api/usage/cost')).status,401);
   assert.equal((await(await fetch(base+'/api/me')).json()).authed,false);
   const login=await fetch(base+'/api/login',{method:'POST',headers:{'x-hs':'1','content-type':'application/json',origin:base},body:JSON.stringify({password})});assert.equal(login.status,200);
@@ -29,5 +42,11 @@ test('clean full process starts and serves authenticated all-agent real-reader e
   for(const file of ['demo.html','usage-detail-example.js','demo-guard.js'])assert.equal((await fetch(base+'/'+file)).status,404);
   assert.equal((await fetch(base+'/api/usage/cost',{method:'POST',headers:{...headers,origin:'https://invalid.example','sec-fetch-site':'cross-site'}})).status,403);
   await fetch(base+'/api/logout',{headers});assert.equal((await fetch(base+'/api/usage/cost',{headers})).status,401);assert.equal(upstreamCalls,0,'startup/login/usage/static never call mock upstream, let alone real QQ/models');
- }finally{const exited=once(child,'exit');child.kill('SIGTERM');await exited;upstream.closeAllConnections();await new Promise(r=>upstream.close(r));await fs.rm(tmp,{recursive:true,force:true});}
+ }finally{
+   if(child.exitCode===null&&child.signalCode===null)child.kill('SIGTERM');
+   await childClosed;
+   upstream.closeAllConnections();
+   await new Promise(r=>upstream.close(r));
+   await fs.rm(tmp,{recursive:true,force:true});
+ }
 });

@@ -1,0 +1,72 @@
+--- a/dist/.setup/native-subagent-monitor-BwkQXf9e.mjs
++++ b/dist/.setup/native-subagent-monitor-BwkQXf9e.mjs
+@@ -3525,6 +3525,9 @@
+ 		this.pendingRawOutputIds = /* @__PURE__ */ new Set();
+ 		this.rawCallsById = /* @__PURE__ */ new Map();
+ 		this.codeModeNativePatchInputsByCallId = /* @__PURE__ */ new Map();
++		this.pendingToolCallUsage = void 0;
++		this.stampedToolCallIds = /* @__PURE__ */ new Set();
++		this.releaseToolCallUsageWait = false;
+ 	}
+ 	get transcriptMessages() {
+ 		return this.messages;
+@@ -3866,8 +3869,15 @@
+ 		this.namesById.set(params.id, params.name);
+ 		this.progress.recordTranscriptCall(params);
+ 		const message = attachCodexMirrorIdentity(this.createToolCallMessage(params), `${this.turnId}:tool:${params.id}:call`);
++		if (this.pendingToolCallUsage) {
++			this.stampToolCallMessageUsage(message, params.id, this.pendingToolCallUsage);
++			this.pendingToolCallUsage = void 0;
++		}
+ 		this.messages.push(message);
+-		this.options.checkpointMessage?.({ read: () => message });
++		this.options.checkpointMessage?.({
++			read: () => message,
++			ready: () => this.stampedToolCallIds.has(params.id) || this.releaseToolCallUsageWait
++		});
+ 	}
+ 	recordToolResult(params) {
+ 		if (!params.id || !params.name || this.resultIds.has(params.id)) return;
+@@ -3900,6 +3910,42 @@
+ 	shouldEmitAfterToolCallObservation(item) {
+ 		if (!isProjectedNativeToolItem(item) || this.afterToolCallObservedItemIds.has(item.id)) return false;
+ 		return !(this.options.nativePostToolUseRelayEnabled && isNativePostToolUseRelayItem(item));
++	}
++	stampUnstampedToolCallUsage(usage) {
++		if (!usage) return false;
++		for (const message of this.messages) {
++			if (message.role !== "assistant" || message.stopReason !== "toolUse") continue;
++			const callId = Array.isArray(message.content) ? message.content.find((part) => part?.type === "toolCall")?.id : void 0;
++			if (callId && this.stampedToolCallIds.has(callId)) continue;
++			const current = message.usage;
++			if (current && ((current.totalTokens ?? 0) > 0 || (current.input ?? 0) > 0 || (current.output ?? 0) > 0 || (current.cacheRead ?? 0) > 0 || (current.cacheWrite ?? 0) > 0)) continue;
++			return this.stampToolCallMessageUsage(message, callId, usage);
++		}
++		this.pendingToolCallUsage = usage;
++		return false;
++	}
++	stampToolCallMessageUsage(message, callId, usage) {
++		message.usage = {
++			input: usage.input ?? 0,
++			output: usage.output ?? 0,
++			cacheRead: usage.cacheRead ?? 0,
++			cacheWrite: usage.cacheWrite ?? 0,
++			...usage.reasoningTokens !== void 0 ? { reasoningTokens: usage.reasoningTokens } : {},
++			...usage.contextUsage ? { contextUsage: usage.contextUsage } : {},
++			totalTokens: usage.total ?? usage.totalTokens ?? (usage.input ?? 0) + (usage.output ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0),
++			cost: message.usage?.cost ?? {
++				input: 0,
++				output: 0,
++				cacheRead: 0,
++				cacheWrite: 0,
++				total: 0
++			}
++		};
++		if (callId) this.stampedToolCallIds.add(callId);
++		return true;
++	}
++	releaseToolCallUsageGate() {
++		this.releaseToolCallUsageWait = true;
+ 	}
+ 	createToolCallMessage(params) {
+ 		const attribution = resolveCodexLocalRuntimeAttribution(this.params);

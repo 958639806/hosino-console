@@ -4,10 +4,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { recordMemoryUsage, buildLedgerRecord } from '../append-usage.mjs';
-import { readMemoryUsageLedger } from '../usage-memory-ledger.mjs';
-import { loadUsageEstimate } from '../usage-estimate.mjs';
-import { summarizeRecords } from '../usage-pricing.mjs';
+import { recordMemoryUsage, buildLedgerRecord } from '../../../append-usage.mjs';
+import { readMemoryUsageLedger } from '../../../usage-memory-ledger.mjs';
+import { loadUsageEstimate } from '../../../usage-estimate.mjs';
+import { summarizeRecords } from '../../../usage-pricing.mjs';
 
 async function tmp(t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'hs-mem-usage-'));
@@ -49,16 +49,16 @@ test('ledger writer strips secrets and never throws', async t => {
   assert.equal(recordMemoryUsage({ purpose: 'add-extract' }, { HOSINO_USAGE_LEDGER_DIR: path.join(blocker, 'ledger') }), null);
 });
 
-test('ledger directory is 0700 and files are 0600', async t => {
-  const dir = await tmp(t);
+test('ledger creates a dated file and uses restricted POSIX permissions', async t => {
+  const dir = path.join(await tmp(t), 'ledger');
   recordMemoryUsage({ purpose: 'add-extract', provider: 'deepseek', model: 'deepseek-flash', usage: { input: 1, output: 1 }, timestamp: Date.parse('2026-11-26T04:00:00Z') }, { HOSINO_USAGE_LEDGER_DIR: dir });
   const st = await fs.stat(dir);
-  assert.equal(st.mode & 0o777, 0o700);
+  if (process.platform !== 'win32') assert.equal(st.mode & 0o777, 0o700);
   const files = await fs.readdir(dir);
   assert.equal(files.length, 1);
   assert.match(files[0], /^memory-extract-2026-11\.jsonl$/);
   const fst = await fs.stat(path.join(dir, files[0]));
-  assert.equal(fst.mode & 0o777, 0o600);
+  if (process.platform !== 'win32') assert.equal(fst.mode & 0o777, 0o600);
 });
 
 test('estimate merges session and memory extract, four dimensions sum to totals', async t => {
@@ -121,15 +121,14 @@ test('absent ledger directory is empty, not a fake complete zero from an error p
 
 test('unknown provider with official deepseek-flash is DeepSeek and priced, not unpriced', async t => {
   const dir = await tmp(t);
-  // Shape matches production ledger rows (provider recorded as unknown).
-  const firstFour = [
-    { prompt_tokens: 332, completion_tokens: 705, total_tokens: 1037, prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 332, prompt_tokens_details: { cached_tokens: 0 }, completion_tokens_details: { reasoning_tokens: 591 } },
-    { prompt_tokens: 376, completion_tokens: 2289, total_tokens: 2665, prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 376, prompt_tokens_details: { cached_tokens: 0 }, completion_tokens_details: { reasoning_tokens: 2224 } },
-    { prompt_tokens: 335, completion_tokens: 1118, total_tokens: 1453, prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 335, prompt_tokens_details: { cached_tokens: 0 }, completion_tokens_details: { reasoning_tokens: 1034 } },
-    { prompt_tokens: 360, completion_tokens: 228, total_tokens: 588, prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 360, prompt_tokens_details: { cached_tokens: 0 }, completion_tokens_details: { reasoning_tokens: 222 } },
+  const samples = [
+    { prompt_tokens: 100, completion_tokens: 201, total_tokens: 301, prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 100, prompt_tokens_details: { cached_tokens: 0 }, completion_tokens_details: { reasoning_tokens: 50 } },
+    { prompt_tokens: 240, completion_tokens: 480, total_tokens: 720, prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 240, prompt_tokens_details: { cached_tokens: 0 }, completion_tokens_details: { reasoning_tokens: 120 } },
+    { prompt_tokens: 300, completion_tokens: 600, total_tokens: 900, prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 300, prompt_tokens_details: { cached_tokens: 0 }, completion_tokens_details: { reasoning_tokens: 270 } },
+    { prompt_tokens: 330, completion_tokens: 390, total_tokens: 720, prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 330, prompt_tokens_details: { cached_tokens: 0 }, completion_tokens_details: { reasoning_tokens: 220 } },
   ];
-  const t0 = Date.parse('2026-11-26T12:28:42+08:00');
-  firstFour.forEach((usage, i) => {
+  const t0 = Date.parse('2026-11-26T13:15:00+08:00');
+  samples.forEach((usage, i) => {
     recordMemoryUsage({ purpose: 'bounded-extract', provider: 'unknown', model: 'deepseek-flash', usage, timestamp: t0 + i * 1000 }, { HOSINO_USAGE_LEDGER_DIR: dir });
   });
   const { records } = await readMemoryUsageLedger({ ledgerDir: dir });
@@ -138,11 +137,11 @@ test('unknown provider with official deepseek-flash is DeepSeek and priced, not 
   const s = summarizeRecords(records);
   assert.equal(s.totals.pricedEntries, 4);
   assert.equal(s.totals.missingCostEntries, 0);
-  assert.equal(s.totals.totalTokens, 5743);
+  assert.equal(s.totals.totalTokens, 2641);
   assert.equal(s.providers[0].provider, 'deepseek');
   assert.equal(s.models[0].model, 'deepseek/deepseek-flash');
-  const lower = (332 * .15 + 705 * .6 + 376 * .15 + 2289 * .6 + 335 * .15 + 1118 * .6 + 360 * .15 + 228 * .6) / 1e6;
-  const upper = (332 * .3 + 705 * 1.2 + 376 * .3 + 2289 * 1.2 + 335 * .3 + 1118 * 1.2 + 360 * .3 + 228 * 1.2) / 1e6;
+  const lower = (970 * .15 + 1671 * .6) / 1e6;
+  const upper = (970 * .3 + 1671 * 1.2) / 1e6;
   assert.ok(Math.abs(s.totals.totalCost - lower) < 1e-12, s.totals.totalCost);
   assert.ok(Math.abs(s.totals.totalCostUpper - upper) < 1e-12, s.totals.totalCostUpper);
   assert.ok(s.totals.totalCost > 0);

@@ -1,0 +1,59 @@
+#!/usr/bin/python3 -I
+"""Read-only WireGuard statistics for hosino-console."""
+import json
+import re
+import subprocess
+import sys
+import time
+
+WG = "/usr/bin/wg"
+
+def read_rows(field, width):
+    result = subprocess.run(
+        [WG, "show", "all", field], capture_output=True, text=True, check=True,
+        timeout=5, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+    )
+    return [cols for line in result.stdout.splitlines()
+            if len(cols := line.split("\t")) == width]
+
+def number(value):
+    return int(value) if value and value.isascii() and value.isdecimal() else None
+
+def masked_endpoint(value):
+    if not value or value == "(none)":
+        return None
+    return "[masked]:" + value.rsplit(":", 1)[-1]
+
+def collect():
+    interfaces = {
+        interface: {"name": interface, "listenPort": number(port), "peers": []}
+        for interface, port in read_rows("listen-port", 2)
+    }
+    handshakes = {(i, p): number(t) for i, p, t in read_rows("latest-handshakes", 3)}
+    endpoints = {(i, p): masked_endpoint(e) for i, p, e in read_rows("endpoints", 3)}
+    routes = {
+        (i, p): len([route for route in re.split(r"[\s,]+", ip_list) if route and route != "(none)"])
+        for i, p, ip_list in read_rows("allowed-ips", 3)
+    }
+    for interface, peer, received, sent in read_rows("transfer", 4):
+        if interface not in interfaces:
+            continue
+        key = (interface, peer)
+        interfaces[interface]["peers"].append({
+            "pub6": peer[:6],
+            "endpoint": endpoints.get(key),
+            "allowedIpsCount": routes.get(key, 0),
+            "latestHandshake": handshakes.get(key) or 0,
+            "rxBytes": number(received),
+            "txBytes": number(sent),
+        })
+    return {"interfaces": list(interfaces.values()), "ts": int(time.time())}
+
+if __name__ == "__main__":
+    if len(sys.argv) != 1:
+        raise SystemExit("no arguments accepted")
+    try:
+        print(json.dumps(collect()))
+    except (OSError, subprocess.SubprocessError):
+        print("WireGuard status unavailable", file=sys.stderr)
+        raise SystemExit(1)

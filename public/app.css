@@ -667,7 +667,7 @@ form.dropping .att-drop{display:grid;place-items:center;position:absolute;inset:
 /* 顶部两条说明：更轻 */
 .histnote,.oldnote{font-size:11.5px;color:var(--fg3);margin:2px 12px 6px;line-height:1.5}
 
-/* ===== chat-ui v4（凛确认后的改定版） ===== */
+/* ===== chat-ui v4（管理员确认后的改定版） ===== */
 /* 助手 meta：模型 · 用时约 N 秒 · 时间 · 状态点 */
 .msg .meta{gap:2px 0;align-items:center}
 .msg .meta>span+span::before{content:"·";margin:0 6px;opacity:.7}
@@ -702,7 +702,7 @@ form.dropping .att-drop{display:grid;place-items:center;position:absolute;inset:
 /* 图片路径：灰字（仅展示，不进入发送内容） */
 .mpath{color:var(--fg3);font-size:.84em;font-family:var(--mono,ui-monospace,monospace);overflow-wrap:anywhere;word-break:break-all}
 .msg.user:not(.other) .mpath{color:#ffffffa8}
-/* 凛自己的消息：名字 + 来源小字 */
+/* 管理员自己的消息：名字 + 来源小字 */
 .speaker.me{align-self:flex-end;text-align:right;color:var(--fg2);padding:0 8px}
 .speaker.me small{display:inline-block;margin-left:6px;padding:0 6px;border-radius:6px;border:1px solid var(--line2,var(--line));font-size:10.5px;font-weight:500;color:var(--fg3);vertical-align:1px}
 .codewrap pre code,.md pre code{padding:0;background:none;border-radius:0}
@@ -952,7 +952,7 @@ textarea.input{font-size:16px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 .seg{border-radius:18px}.seg button,.seg a{border-radius:14px}
 /* ---------- chat-ux 2026-11-03 ---------- */
-/* 聊天页隐藏底部 tab 栏（凛的决定），把高度还给消息 */
+/* 聊天页隐藏底部 tab 栏（管理员的决定），把高度还给消息 */
 @media (max-width:879px){
   .cx-chat .tabbar{display:none}
   .cx-chat .main{padding-bottom:calc(10px + var(--safe-b))}
@@ -1240,7 +1240,7 @@ textarea.input{font-size:16px}
 .oa-spend>b{white-space:nowrap;font-size:min(20px,5.1vw)}
 .oa-lg{display:inline-flex;align-items:center;gap:4px}.oa-lg i{width:8px;height:8px;border-radius:2px;background:var(--accent2)}
 
-/* 性格 › 拟人化 › 私聊（只对凛） */
+/* 性格 › 拟人化 › 私聊（只对管理员） */
 #c2c .c2c-card{margin-top:10px}
 #c2c .switchrow{min-height:44px}
 #c2c .input, #c2c select.input{min-height:44px;height:44px;font-size:16px}
@@ -1337,3 +1337,24 @@ details[open]>.mc-summary::before{transform:rotate(90deg)}
 .qqwarn .hs-icon{width:16px;height:16px;display:inline-block;vertical-align:-3px;margin-right:4px}
 .newgroup .hs-icon{width:16px;height:16px;display:inline-block;vertical-align:middle}
 .cp-perr .hs-icon{width:14px;height:14px;display:inline-block;vertical-align:middle}
+
+
+/* HOSINO-LINK-REAL-STATUS v1 */
+.card.link .inst + .inst, .card.link .reach{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.card.link .reach .ln-top{align-items:flex-start}
+
+/* HOSINO-SERVER-STATUS v1 */
+.card.server-status{min-width:0}
+.card.server-status .ss-pills{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 12px}
+.card.server-status .ss-traf{margin:12px 0 8px}
+.card.server-status .ss-traf-h{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:13px;font-weight:650}
+.card.server-status .ss-sample,.card.server-status .ss-disk,.card.server-status .ss-err{margin-top:10px;overflow-wrap:anywhere}
+.card.server-status .ss-raw{margin-top:10px}
+.card.server-status .ss-raw summary{cursor:pointer;font-size:13px;font-weight:650}
+.card.server-status .ss-actions{margin-top:10px}
+.card.server-status .ss-refresh{font-size:13px}
+.card.server-status .ss-empty{font-size:22px;color:var(--fg3);margin:8px 0}
+@media (max-width:639px){
+  .card.server-status .kv{grid-template-columns:minmax(4.5em,auto) minmax(0,1fr)}
+  .card.server-status .kv dd{text-align:left}
+}

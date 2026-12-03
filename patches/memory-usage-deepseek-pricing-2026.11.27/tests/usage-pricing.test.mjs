@@ -1,7 +1,7 @@
 // All data, credentials and identifiers in this file are synthetic test fixtures.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeUsage, estimateRecord, summarizeRecords, resolveOfficialProvider } from '../usage-pricing.mjs';
+import { normalizeUsage, estimateRecord, summarizeRecords, resolveOfficialProvider } from '../console/usage-pricing.mjs';
 const record = (model, usage, provider = 'openai') => ({ provider, model, usage, timestamp: Date.parse('2026-11-14T04:00:00Z') });
 const buckets = (input, output = 0, cacheRead = 0, cacheWrite = 0) => ({ input, output, cacheRead, cacheWrite });
 const close = (a,b) => assert.ok(Math.abs(a-b)<1e-10, `${a} != ${b}`);

@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   sgtToday,
   formatTokenCount,
@@ -9,12 +13,40 @@ import {
   fetchUsdCnyRate,
   FX_SOURCES,
   buildTodayUsageText,
+  DEFAULT_CONSOLE_DIR,
+  DEFAULT_STATE_DIR,
+  loadTodayEstimate,
 } from '../scripts/today_usage.mjs';
 
 test('sgtToday uses Singapore calendar date', () => {
   // 2026-11-26 16:00 UTC = 2026-11-27 00:00 SGT
   assert.equal(sgtToday(Date.parse('2026-11-26T16:00:00Z')), '2026-11-27');
   assert.equal(sgtToday(Date.parse('2026-11-26T15:59:59Z')), '2026-11-26');
+});
+
+test('defaults resolve the release root and current user state', () => {
+  assert.equal(DEFAULT_CONSOLE_DIR, resolve(fileURLToPath(new URL('../../..', import.meta.url))));
+  assert.equal(DEFAULT_STATE_DIR, join(homedir(), '.openclaw'));
+});
+
+test('today usage loads the selected console module and state without host-specific paths', async () => {
+  const temp = await mkdtemp(join(tmpdir(), 'hosino usage '));
+  try {
+    await writeFile(join(temp, 'usage-estimate.mjs'), 'export function loadUsageEstimate(options) { return options; }\n');
+    const requestedState = join(temp, 'state');
+    const ledgerDir = join(temp, 'ledger');
+    const env = {
+      HOSINO_CONSOLE_DIR: temp,
+      HOSINO_USAGE_STATE_DIR: requestedState,
+      HOSINO_USAGE_LEDGER_DIR: ledgerDir,
+      OPENCLAW_HOME: join(temp, 'unused-openclaw-home'),
+    };
+    const now = Date.parse('2026-11-26T16:00:00Z');
+    const { estimate } = await loadTodayEstimate({ env, now });
+    assert.deepEqual(estimate, { stateDir: requestedState, ledgerDir, startDate: '2026-11-27', endDate: '2026-11-27', now });
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
 });
 
 test('formatTokenCount uses 万/亿 and separators', () => {

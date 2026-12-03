@@ -31,7 +31,7 @@ export function oaProviderEntry(id) { return { id, name: oaPretty(id), reasoning
 
 export function makeOpenaiApiModels({ fs, cfgPath, fetchImpl = fetch, now = Date.now, timeoutMs = 15000 }) {
   let cache = null, inflight = null;
-  const secretsDir = cfgPath.replace(/[^/]*$/, "") + "secrets/"; // 配置文件同级的 secrets/（与网关 file SecretRef 同一目录）
+  const secretsDir = cfgPath.replace(/[^/]*$/, "") + "secrets/"; // 与网关配置相邻的 SecretRef 目录
   const keyAndBase = () => {
     const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
     const pc = cfg?.models?.providers?.[OA_PROVIDER];

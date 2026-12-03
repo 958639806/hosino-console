@@ -32,7 +32,7 @@ export function validateSearch(b) {
   let scope = b.scope ?? "users";
   if (!["all", "users"].includes(scope)) throw err(400, "scope 只能是 all 或 users", "bad_params");
   let user_ids = [];
-  // M7（凛已同意）：没给 user_ids、空数组、all:true、scope=all → 跨全部用户搜，不加 user_id 过滤。指定 id 仍走 UID_RE。
+  // M7（管理员已同意）：没给 user_ids、空数组、all:true、scope=all → 跨全部用户搜，不加 user_id 过滤。指定 id 仍走 UID_RE。
   const idsGiven = b.user_ids !== undefined && !(Array.isArray(b.user_ids) && !b.user_ids.length);
   if ((b.all === true || scope === "all") && idsGiven) throw err(400, "搜全部时不接受 user_ids", "bad_params");
   if (b.all === true || scope === "all" || !idsGiven) {

@@ -23,14 +23,20 @@ const sameOrigin = makeSameOrigin();
 import { makeOpenAIApiUsage } from "./openai-api-usage.mjs"; // HOSINO-OPENAI-API-USAGE v1
 import { makePersonaRuntime } from "./persona-runtime.mjs"; // HOSINO-PERSONA-RUNTIME v1
 import { resolveXrayPort, listenEntries, countEstablished, xrayListenPorts } from "./xray-port.mjs"; // HOSINO-LINKPORT v1
+import { assembleLinkStatus, resolveHy2Port, unconfiguredReachability } from "./link-status.mjs"; // HOSINO-LINK-REAL-STATUS v1
+import { readProbeConfig, planProbeRun, knownLinkPorts, unconfiguredProbeResult } from "./link-probe.mjs";
+import { createServerStatusService } from "./server-status.mjs"; // HOSINO-SERVER-STATUS v1
 import { makeAsr } from "./asr-mimo.mjs"; // HOSINO-ASR-MIMO v2
+import { resolveQqSendTo, publicSessionDelivery } from "./qq-target-normalize.mjs"; // QQ-TARGET-NORMALIZE v1
 const bcrypt = require("bcryptjs");
 
 const PORT = +process.env.PORT || 18890;
 const HASH = process.env.LOGIN_HASH;
+const serverStatusService = createServerStatusService({ env: process.env, fetchImpl: globalThis.fetch.bind(globalThis) });
+
 const CFG = process.env.OPENCLAW_CONFIG || path.join(os.homedir(), ".openclaw", "openclaw.json");
 const STATE_DIR = process.env.OPENCLAW_HOME || path.dirname(CFG);
-const usageEstimateService = createUsageService({ load: p => loadUsageEstimate({ ...p, stateDir: process.env.HOSINO_USAGE_STATE_DIR || path.dirname(CFG), priceFile: process.env.HOSINO_USAGE_PRICE_FILE }) });
+const usageEstimateService = createUsageService({ load: p => loadUsageEstimate({ ...p, stateDir: process.env.HOSINO_USAGE_STATE_DIR || path.dirname(CFG), priceFile: process.env.HOSINO_USAGE_PRICE_FILE, ledgerDir: process.env.HOSINO_USAGE_LEDGER_DIR || "/var/lib/hosino-usage" }) });
 const GW = process.env.GATEWAY_URL || "wss://127.0.0.1:18789";
 const QDRANT = process.env.QDRANT_URL || "http://127.0.0.1:6333";
 const MEMCOL = process.env.MEM_COLLECTION || "memories";
@@ -225,24 +231,39 @@ let sysPid = 0;
 // ---------- 记忆（Qdrant 只读） ----------
 async function q(p, body) { const r = await fetch(QDRANT + p, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}); if (!r.ok) throw new Error("Qdrant " + r.status); return (await r.json()).result; }
 const runX = (cmd, args, t = 5000) => new Promise(r => execFile(cmd, args, { timeout: t, maxBuffer: 1 << 20 }, (e, o, er) => r({ e: e ? (String(er || e.message).trim().slice(0, 200)) : null, o: o || "" })));
-const VPN_UNITS = ["openclaw-xray-reality", "openclaw-wireguard-la", "openclaw-wireguard-phone"];
+const VPN_UNITS = ["openclaw-xray-reality", "openclaw-xray-reality-8444", "hysteria2-temp", "hysteria2-udp443", "openclaw-wireguard-la", "openclaw-wireguard-phone"];
 const vpnStatus = () => cached("vpn", 30e3, async () => {
-  const errors = [], now = Math.floor(Date.now() / 1000);
+  const errors = [], now = Date.now();
   const shown = await Promise.all(VPN_UNITS.map(async name => { const x = await runX("systemctl", ["show", name, "-p", "ActiveState,SubState,ActiveEnterTimestamp,MainPID"]); const kv = Object.fromEntries(x.o.trim().split("\n").filter(Boolean).map(l => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)])); if (x.e) errors.push(name + ": " + x.e); const since = kv.ActiveEnterTimestamp ? Date.parse(kv.ActiveEnterTimestamp.replace(/ [A-Z]+$/, "")) || null : null; const pid = /^[1-9]\d*$/.test(kv.MainPID || "") ? +kv.MainPID : null; return { name, active: kv.ActiveState === "active", state: kv.ActiveState || null, sub: kv.SubState || null, since: kv.ActiveEnterTimestamp || null, sinceMs: since, pid }; }));
-  const services = shown.map(({ pid, ...s }) => s);
   let wireguard = null, wgJson = null; const w = await runX("sudo", ["-n", "/usr/local/sbin/hosino-wg-status"]);
-  if (w.e) errors.push("wg: " + w.e); else try { const j = JSON.parse(w.o); wgJson = j; const ifs = (j.interfaces || []).map(i => ({ ...i, peers: (i.peers || []).map(p => ({ ...p, online: !!p.latestHandshake && now - p.latestHandshake < 180, handshakeAgoSec: p.latestHandshake ? now - p.latestHandshake : null })) })); wireguard = { interfaces: ifs, onlinePeers: ifs.reduce((a, i) => a + i.peers.filter(p => p.online).length, 0), totalPeers: ifs.reduce((a, i) => a + i.peers.length, 0) }; } catch (e) { errors.push("wg parse: " + e.message); }
+  if (w.e) errors.push("wg: " + w.e); else try { const j = JSON.parse(w.o); wgJson = j; const nowSec = Math.floor(now / 1000); const ifs = (j.interfaces || []).map(i => ({ ...i, peers: (i.peers || []).map(p => ({ ...p, online: !!p.latestHandshake && nowSec - p.latestHandshake < 180, handshakeAgoSec: p.latestHandshake ? nowSec - p.latestHandshake : null })) })); wireguard = { interfaces: ifs, onlinePeers: ifs.reduce((a, i) => a + i.peers.filter(p => p.online).length, 0), totalPeers: ifs.reduce((a, i) => a + i.peers.length, 0) }; if (wgJson) wgJson = { ...wgJson, interfaces: ifs }; } catch (e) { errors.push("wg parse: " + e.message); }
   const l = await runX("ss", ["-Hltnup"]); if (l.e) errors.push("ss -l: " + l.e);
   const xpid = shown.find(s => s.name === "openclaw-xray-reality")?.pid;
   const readCfg = () => { try { return JSON.parse(fs.readFileSync("/run/credentials/openclaw-xray-reality.service/config.json", "utf8")); } catch { return null; } };
-  const xrayPort = resolveXrayPort({ ssLntp: l.o, pid: xpid, config: readCfg(), envPort: process.env.HOSINO_XRAY_PORT });
-  const listening = listenEntries(l.o, xrayListenPorts(xrayPort));
+  const cfg = readCfg();
+  const xrayPort = resolveXrayPort({ ssLntp: l.o, pid: xpid, config: cfg, envPort: process.env.HOSINO_XRAY_PORT });
+  const hy2Port = resolveHy2Port({ envPort: process.env.HOSINO_HY2_PORT });
   const c = await runX("ss", ["-Htn", "state", "established", "( sport = :" + xrayPort + " )"]); if (c.e) errors.push("ss est: " + c.e);
-  const est = countEstablished(c.e ? "" : c.o);
-  const xs = services.find(s => s.name === "openclaw-xray-reality");
-  const wgOnline = n => { const svc = services.find(s => s.name === n); const i = (wireguard?.interfaces || []).find(i => i.name === n.replace("openclaw-wireguard-", "wg-")); return { name: i?.name || n, unit: n, port: n.endsWith("-la") ? 51820 : 51821, online: !!svc?.active && !!i, peerOnline: i ? i.peers.some(p => p.online) : false }; };
+  const c8444 = await runX("ss", ["-Htn", "state", "established", "( sport = :8444 )"]); if (c8444.e) errors.push("ss est 8444: " + c8444.e);
   const hx = wgJson?.xray || null;
-  return { services, listening, wireguard, wg: [wgOnline("openclaw-wireguard-la"), wgOnline("openclaw-wireguard-phone")], xray: { active: !!xs?.active, since: xs?.since || null, port: xrayPort, connections: c.e ? null : est.connections, ...(hx ? { sub: hx.sub, uptimeSec: hx.uptimeSec, restarts: hx.restarts, memoryBytes: hx.memoryBytes, cpuSec: hx.cpuSec, uniqueClients: hx.uniqueClients, listening: hx.listening, version: hx.version, config: hx.config } : {}), uniqueClients: c.e ? (hx && hx.uniqueClients != null ? hx.uniqueClients : null) : est.uniqueClients, listening: listening.includes("tcp:" + xrayPort), note: "连接数含探测/回落，不等于用户数" }, error: errors.length ? errors.join("; ") : null, ts: Date.now() };
+  return assembleLinkStatus({
+    now,
+    units: shown,
+    ssListen: l.e ? "" : l.o,
+    estabByKey: {
+      ["tcp:" + xrayPort]: c.e ? { ok: false, reason: "ss_failed" } : { ok: true, text: c.o },
+      "tcp:8444": c8444.e ? { ok: false, reason: "ss_failed" } : { ok: true, text: c8444.o },
+    },
+    xrayPort,
+    hy2Port,
+    xray8444Port: 8444,
+    hy2443Port: 443,
+    wgJson,
+    hx,
+    xrayStatsApi: !!(cfg && "stats" in cfg && "api" in cfg) || !!(hx && hx.config && hx.config.statsApi),
+    reachability: unconfiguredReachability(now),
+    errors,
+  });
 });
 const memAll = () => cached("memall", 10 * 60e3, async () => {
   const out = []; let off = null;
@@ -616,7 +637,7 @@ const mmLocalKind = p => /^plugins\.installs\..+\.(installedAt|resolvedAt)$/.tes
 const MM_RL_RANK = { none: 0, hot: 1, restart: 2 }, MM_RL_LABEL = { none: "immediate", hot: "reload", restart: "restart" };
 const mmStricter = (a, b) => (MM_RL_RANK[b] ?? 2) > (MM_RL_RANK[a] ?? 2) ? b : a;
 const MM_ALLOW_PATH = /^(models\.providers\.[^.]+(\.|$)|agents\.defaults\.models\.|agents\.defaults\.model(\.|$))/;
-// 写前判定：restart 类一律拒（只有凛能批准重启）；白名单外（gateway.* / plugins.* 等，哪怕网关算作 hot）也拒
+// 写前判定：restart 类一律拒（只有管理员能批准重启）；白名单外（gateway.* / plugins.* 等，哪怕网关算作 hot）也拒
 function mmGuardVerdict(paths) { const restart = paths.filter(x => x.kind === "restart").map(x => x.path), outside = paths.filter(x => !MM_ALLOW_PATH.test(x.path)).map(x => x.path);
   return restart.length ? { code: "restart_required", paths: restart } : outside.length ? { code: "not_whitelisted", paths: outside } : null; }
 // </MM-RELOAD>
@@ -629,7 +650,7 @@ async function mmReloadPlan(src, next) {
   return { paths: out, restartRequired: out.some(x => x.kind === "restart"), label: out.some(x => x.kind === "restart") ? "restart" : out.some(x => x.kind === "hot") ? "reload" : "immediate" };
 }
 function mmBlockRestart(rp, extra = {}) { const v = mmGuardVerdict(rp.paths); if (!v) return;
-  throw Object.assign(httpErr(v.code === "restart_required" ? 409 : 403, v.code === "restart_required" ? "这些改动会让网关自动重启（" + v.paths.join("、") + "），只有凛能批准重启，控制台不写" : "这些路径不在控制台允许修改的范围：" + v.paths.join("、")), { code: v.code, body: { reload: rp, blockedPaths: v.paths, ...extra } }); }
+  throw Object.assign(httpErr(v.code === "restart_required" ? 409 : 403, v.code === "restart_required" ? "这些改动会让网关自动重启（" + v.paths.join("、") + "），只有管理员能批准重启，控制台不写" : "这些路径不在控制台允许修改的范围：" + v.paths.join("、")), { code: v.code, body: { reload: rp, blockedPaths: v.paths, ...extra } }); }
 const mmPlans = new Map(); const MM_PLAN_TTL = 10 * 60e3;
 const mmClone = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
 const mmGet = (o, p) => p.reduce((a, k) => a == null ? undefined : a[k], o);
@@ -761,7 +782,7 @@ async function mmPlan(b) {
   return { ok: true, dryRun: true, planId, baseHash: hash, expiresInSec: MM_PLAN_TTL / 1000, restart: "none", apply: reload.label, reload, diff, pingRefs: mmPlans.get(planId).pingRefs };
 }
 function mmCommitResult(r) { const rs = r?.restart; const unexpected = !!(rs && (rs.required === true || rs.scheduled === true || rs.kind === "restart")) || r?.requiresRestart === true; // 写前已拦截；这里只做异常告警
-  if (unexpected) console.error("[model-manage] 网关回报需要重启，但写前判定为热更新；请人工检查"); return { restart: "none", ...(unexpected ? { warning: "网关回报需要重启（写前判定为热更新，可能规则不一致），请立刻告诉凛" } : {}) }; }
+  if (unexpected) console.error("[model-manage] 网关回报需要重启，但写前判定为热更新；请人工检查"); return { restart: "none", ...(unexpected ? { warning: "网关回报需要重启（写前判定为热更新，可能规则不一致），请立刻告诉管理员" } : {}) }; }
 async function mmCall(patch, replacePaths, baseHash, note) {
   const p = { raw: JSON.stringify(patch), note: "hosino-console: " + note }; if (baseHash) p.baseHash = baseHash; if (replacePaths.length) p.replacePaths = replacePaths;
   try { return await call("config.patch", p, 30000); } catch (e) { if (/hash|revision|stale|changed/i.test(e.message)) throw Object.assign(httpErr(409, "配置在你预览后被改过了，请重新预览"), { code: "baseHash_mismatch", body: { legacyCode: "stale" } }); throw httpErr(502, "网关拒绝了改动：" + pingSan(e.message)); }
@@ -878,11 +899,13 @@ const R = {
       if (b.sessionKey) {
         const r = await call("sessions.list", { limit: 500 }); const s = (r.sessions || []).find(x => x.key === b.sessionKey);
         if (!s) throw httpErr(400, "会话不存在");
-        const dc = s.deliveryContext || {}; if ((dc.channel || s.channel) !== "qqbot" || !dc.to) throw httpErr(400, "该会话不是 QQ 会话或没有投递目标");
-        to = dc.to; accountId = dc.accountId || "default"; sessionKey = s.key;
+        const resolved = resolveQqSendTo({ sessionKey: b.sessionKey, session: s });
+        if (!resolved.ok) throw Object.assign(httpErr(400, resolved.reason === "missing-to" ? "该会话不是 QQ 会话或没有投递目标" : "投递目标无法解析为合法的 QQ 对象，已取消发送"), { code: "qq_target_invalid" });
+        to = resolved.to; accountId = resolved.accountId || "default"; sessionKey = s.key;
       } else if (b.target) {
-        if (!/^qqbot:(group|c2c|user|channel|dm):[A-Za-z0-9_-]{6,80}$/.test(b.target)) throw httpErr(400, "target 格式应为 qqbot:group:<ID> 等");
-        to = b.target;
+        const resolved = resolveQqSendTo({ target: b.target });
+        if (!resolved.ok) throw Object.assign(httpErr(400, "投递目标无法解析为合法的 QQ 对象，已取消发送"), { code: "qq_target_invalid" });
+        to = resolved.to; accountId = resolved.accountId || "default";
       } else throw httpErr(400, "需要 sessionKey 或 target");
       tg = to;
       const r = await call("send", { to, channel: "qqbot", accountId, message: text, ...(sessionKey ? { sessionKey } : {}), idempotencyKey: crypto.randomUUID() }, 30000);
@@ -951,7 +974,7 @@ const R = {
   "GET /api/sessions": async u => { const r = await R["__sessionsRaw"](u); const q = (u.searchParams.get("q") || "").trim().toLowerCase(); const ss = r.sessions.map(x => { const alias = aliasFor(x.key); return { ...x, alias, groupId: groupOf(x.key), gatewayDisplayName: x.displayName, displayName: alias || qqIdOf(x.key) || x.displayName || x.key }; }); return { ...r, sessions: q ? ss.filter(x => [x.alias, x.displayName, x.label, x.key].some(v => String(v || "").toLowerCase().includes(q))) : ss }; },
   "__sessionsRaw": async u => cached("ss:" + u.searchParams.get("offset"), 4000, async () => {
     const r = await call("sessions.list", { limit: 200, offset: +u.searchParams.get("offset") || 0 });
-    return { totalCount: r.totalCount, defaults: r.defaults, sessions: r.sessions.map(s => ({ key: s.key, displayName: s.displayName, label: s.label, kind: s.kind, chatType: s.chatType, channel: s.channel, updatedAt: s.updatedAt, pinned: s.pinned, unread: s.unread, archived: s.archived, status: s.status, hasActiveRun: s.hasActiveRun, model: s.model, modelProvider: s.modelProvider, modelOverrideSource: s.modelOverrideSource, modelSelectionLocked: s.modelSelectionLocked === true, runtimeSelectionLocked: s.runtimeSelectionLocked === true, agentRuntime: s.agentRuntime?.id, thinkingLevel: s.thinkingLevel, thinkingDefault: s.thinkingDefault, thinkingOptions: s.thinkingOptions, totalTokens: s.totalTokens, contextTokens: s.contextTokens, participantCount: s.participantCount, isMain: s.isMain, sessionId: s.sessionId, runtimeMs: s.runtimeMs })) };
+    return { totalCount: r.totalCount, defaults: r.defaults, sessions: r.sessions.map(s => ({ key: s.key, displayName: s.displayName, label: s.label, kind: s.kind, chatType: s.chatType, channel: s.channel, updatedAt: s.updatedAt, pinned: s.pinned, unread: s.unread, archived: s.archived, status: s.status, hasActiveRun: s.hasActiveRun, model: s.model, modelProvider: s.modelProvider, modelOverrideSource: s.modelOverrideSource, modelSelectionLocked: s.modelSelectionLocked === true, runtimeSelectionLocked: s.runtimeSelectionLocked === true, agentRuntime: s.agentRuntime?.id, thinkingLevel: s.thinkingLevel, thinkingDefault: s.thinkingDefault, thinkingOptions: s.thinkingOptions, totalTokens: s.totalTokens, contextTokens: s.contextTokens, participantCount: s.participantCount, isMain: s.isMain, sessionId: s.sessionId, runtimeMs: s.runtimeMs, ...publicSessionDelivery(s) })) };
   }),
   "GET /api/history": async u => {
     const key = u.searchParams.get("key"); need({ key }, "key"); const limit = qi(u, "limit", 60, 200); const bf = u.searchParams.get("before");
@@ -978,7 +1001,23 @@ const R = {
   "GET /api/usage/openai-api": async () => openaiApiUsage(),
   "GET /api/usage": async () => cached("usage", 120e3, async () => { const [u, c, mi, oa] = await Promise.all([call("usage.status").then(redact), claudeUsage(), mimoUsage(), openaiApiUsage()]); const providers = (u.providers || []).filter(p => p.provider !== "anthropic"); providers.push(c); const xi = providers.findIndex(p => p.provider === "xiaomi-token-plan"); if (xi >= 0) providers[xi] = { ...providers[xi], ...mi }; else providers.push({ provider: "xiaomi-token-plan", displayName: "Xiaomi MiMo Token Plan", ...mi }); const oi = providers.findIndex(p => p.provider === "openai"); if (oi >= 0) providers.splice(oi + 1, 0, oa); else providers.push(oa); return { ...u, providers }; }),
   "GET /api/vpn": async () => vpnStatus(),
-  "GET /api/link": async () => vpnStatus(), // 线路状态（与旧接口同一份数据）
+  "GET /api/link": async () => vpnStatus(), // 线路状态（与旧接口同一份数据；HOSINO-LINK-REAL-STATUS v1）
+  "GET /api/server-status": async () => serverStatusService.getStatus(), // HOSINO-SERVER-STATUS v1 只读，忽略 force/refresh
+  "GET /api/link/reachability": async () => unconfiguredReachability(),
+  "POST /api/link/reachability/run": W("link.reachability.run", b => `${String(b?.host || "").slice(0, 64)} ${(Array.isArray(b?.protos) ? b.protos : []).join(",")}`.slice(0, 200), async b => {
+    const cfg = readProbeConfig(process.env);
+    if (!cfg.configured) return unconfiguredProbeResult();
+    const st = await vpnStatus();
+    const hy2Port = st.instances?.find(i => i.id === "udp-backup")?.port;
+    const extra = (st.instances || []).map(i => i.port).filter(Boolean);
+    const allowedPorts = knownLinkPorts({ xrayPort: st.xray?.port, hy2Port, webPorts: [80, 443, ...extra] });
+    const host = (b && b.host) || cfg.selfHosts[0];
+    const ports = Array.isArray(b?.ports) && b.ports.length ? b.ports : allowedPorts;
+    const protos = Array.isArray(b?.protos) && b.protos.length ? b.protos : ["icmp", "tcp"];
+    const planned = planProbeRun({ host, ports, protos, config: cfg, allowedPorts });
+    // 暂存：即使配置了提供商也不自动向第三方发请求。生产启用需另行授权。
+    return { configured: true, status: "not_dispatched", message: "探测后端已记录但尚未向第三方或探测点发出请求。", plan: { jobs: planned.jobs || [], rejected: planned.rejected || [], provider: planned.provider || cfg.provider }, sampledAt: null, checks: [] };
+  }),
   "GET /api/channels": async () => cached("ch", 8000, () => call("channels.status").then(redact)),
   "GET /api/plugins": async () => cached("pl", 60e3, async () => { const r = await call("plugins.list"); const prot = pluginProtected(); return { protectedRule: PLUGIN_PROTECT_RULE, plugins: r.plugins.filter(p => p.installed || p.enabled).map(p => { const pr = prot.get(p.id) || null; const err = typeof p.runtime?.error === "string" && p.runtime.error ? redactText(p.runtime.error).slice(0, 500) : null;
     return { id: p.id, name: p.name, description: p.description, version: p.version, origin: p.origin, enabled: p.enabled, state: p.state, runtime: p.runtime?.state, protected: !!pr, protectedReason: pr, error: err }; }) }; }),
@@ -1514,7 +1553,7 @@ const memFlags = jsonStore("memory-flags.json", () => ({}));
 async function qx(method, p, body) { const r = await fetch(QDRANT + p, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(30000) }); const j = await r.json().catch(() => ({})); if (!r.ok || j.status && j.status !== "ok" && typeof j.status !== "object") throw httpErr(502, `Qdrant ${r.status} ${JSON.stringify(j.status || "").slice(0, 200)}`); return j.result; }
 const isPointId = s => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(s || "")) || /^\d{1,19}$/.test(String(s || ""));
 const MEM_IDX_FIELDS = ["user_id", "source_session_key", "source_openid_or_peer", "channel", "createdAt", "attributedTo", "data"];
-// v2.8.2: mem0 插件配置里的 userId（如“凛”）是整个共享库的桶名，不是某个人
+// v2.8.2: mem0 插件配置里的 userId（如“管理员”）是整个共享库的桶名，不是某个人
 const MEM_BUCKET_DEFAULT = process.env.MEM0_USER_ID || "default";
 const memBucketId = () => cached("mem0uid", 10 * 60e3, async () => { try { const r = await call("config.get"); let c = r.config || r.parsed; if (!c && r.raw) c = JSON.parse(r.raw); const u = c?.plugins?.entries?.["openclaw-mem0"]?.config?.userId; return typeof u === "string" && u.trim() ? u.trim() : MEM_BUCKET_DEFAULT; } catch { return MEM_BUCKET_DEFAULT; } });
 const MEM_PREFIX_RE = /^\[\s*(?:([^\]\(\)]{0,40}?)\s*\(\s*)?([0-9a-f]{32})\s*\)?\s*\]/i;
@@ -2054,7 +2093,7 @@ function funConsumers() { try { const d = path.join(WORKSPACE, "..", "plugins", 
 const FUN_REQUIRES_PENDING = { "all": "gate 补丁 HOSINO-FUN-CONTEXT 还没安装，这里的设置暂时只保存" };
 const FUN_INFO = {
   "gag": "提示：梗的候选统计（ref-index 扫描）还没做，回旋镖只会用 gags.json 里已有的条目",
-  "lexicon": "提示：黑话/称呼的候选统计和确认页还没做；gate 读取 ${OPENCLAW_WORKSPACE}/data/lexicon/<群hex>.json（有这个文件才会注入）",
+  "lexicon": "提示：黑话和称呼的候选统计页尚未完成。gate 从控制台数据目录的 lexicon 子目录读取各群文件。",
 };
 const funRequires = () => (funConsumers() ? FUN_INFO : FUN_REQUIRES_PENDING);
 function funPidArg(b) { const p = String(b?.person || "").toUpperCase(); if (!FUN_PID.test(p)) throw httpErr(400, "person 应为 32 位 QQ openid"); return p; }
@@ -2095,7 +2134,7 @@ Object.assign(R, {
 
 // ---------- v2.12：拟人化参数（写 workspace/fun/humanlike.json；和小脾气共用 .trash/ 与 40-fun-rw.conf） ----------
 const HL_FEATS = ["techMode", "followup", "opinion", "dontKnow", "proactive", "quirk", "mood", "sensitive", "protect", "morning", "robotBit", "mbti",
-  "c2c", "c2cMerge", "c2cClosing", "c2cTyping", "c2cContinuity", "c2cFollowup", "c2cProactive"]; // HOSINO-PRIVATE-COMPANION v1：私聊各项（只对凛的 QQ 私聊）
+  "c2c", "c2cMerge", "c2cClosing", "c2cTyping", "c2cContinuity", "c2cFollowup", "c2cProactive"]; // HOSINO-PRIVATE-COMPANION v1：私聊各项（只对管理员的 QQ 私聊）
 const HL_QUIRK_SUGGESTIONS = ["嗯……怎么说呢", "算了不说了", "就那种感觉你懂吧"];
 const HL_DEFAULTS = {
   enabled: false, optOutPhrase: "别拟人", optOut: {}, perGroup: {},
@@ -2241,7 +2280,7 @@ const VT_EMAP = { "委屈": "sad", "难过": "sad", "伤心": "sad", "哭": "sad
 const VT_DEFAULTS = {
   provider: "xai",
   voiceEmotion: { enabled: false, markers: [] },
-  fish: { model: "s2.1-pro-free", referenceId: "e0dea986fcf54303a0eda1d57db88e27", temperature: 0.5, topP: 0.6, timeoutSec: 30, perSentence: true, stripLeadingUm: true, emotionTags: true, defaultTag: "", emotionMap: VT_EMAP, fallback: "xai" },
+  fish: { model: "s2.1-pro-free", referenceId: process.env.FISH_REFERENCE_ID || "", temperature: 0.5, topP: 0.6, timeoutSec: 30, perSentence: true, stripLeadingUm: true, emotionTags: true, defaultTag: "", emotionMap: VT_EMAP, fallback: "xai" },
   mimo: { model: "mimo-v2.5-tts", voice: "冰糖" },
 };
 const VT_KEYFILE = process.env.HS_FISH_ENV || path.join(os.homedir(), ".config", "hosino", "fish.env");
@@ -2308,7 +2347,7 @@ Object.assign(R, {
 // ---------- HOSINO-VOICES v1：音色库（读写 workspace/voices/voices.json + 音色手册.md 表格；Fish 搜索/试听/封面代理） ----------
 const VV_DIR = process.env.HS_VOICES_DIR || path.join(WORKSPACE, "voices");
 const VV_FILE = path.join(VV_DIR, "voices.json"), VV_MANUAL = path.join(VV_DIR, "音色手册.md"), VV_TRASH = path.join(VV_DIR, ".trash");
-const VV_DATA = process.env.HS_VOICES_DATA || path.join(STATE_DIR, "console-data", "voices");
+const VV_DATA = process.env.HS_VOICES_DATA || path.join(DATA, "voices");
 const VV_FISH = process.env.HS_FISH_API || "https://api.fish.audio";
 const VV_LIM = { sessionGapMs: 10e3, perHour: 30, perDay: 100, textMax: 40, cacheMaxBytes: 50e6, coverMaxBytes: 2e6, coverCacheMaxBytes: 30e6, searchPageMax: 20, timeoutMs: 15e3, metaTtlMs: 24 * 3600e3, searchTtlMs: 10 * 60e3 };
 const VV_DEFAULT_TEXT = "老师，今天也要一起偷懒吗？";
@@ -2368,7 +2407,7 @@ async function vvList() {
   return { default: def, voices: await Promise.all(d.voices.map(async v => {
     let like = v.like_count ?? null, use = v.use_count ?? null, src = "stored";
     if (like == null || use == null) { try { const m = await vvMetaGet(v.id); like ??= m.like_count; use ??= m.use_count; src = "fish"; } catch { src = "unknown"; } }
-    return { alias: v.alias, title: v.title || "", nicknames: v.nicknames || [], id: v.id, description: v.style || "", source_lang: [].concat(v.source_lang || []), output_langs: [].concat(v.output_langs || []), like_count: like, use_count: use, countsFrom: src, isDefault: v.alias === def, locked: v.alias === def || v.alias === "hoshino_zh", coverUrl: vvCoverUrl(v.id), previewUrl: `/api/fun/voices/preview?id=${v.alias}` };
+    return { alias: v.alias, title: v.title || "", nicknames: v.nicknames || [], id: v.id, description: v.style || "", source_lang: [].concat(v.source_lang || []), output_langs: [].concat(v.output_langs || []), like_count: like, use_count: use, countsFrom: src, isDefault: v.alias === def, locked: v.alias === def, coverUrl: vvCoverUrl(v.id), previewUrl: `/api/fun/voices/preview?id=${v.alias}` };
   })) };
 }
 function vvResolve(x) {
@@ -2453,7 +2492,7 @@ Object.assign(R, {
   "POST /api/fun/voices/delete": W("fun.voices.delete", b => `${b?.alias}${b?.confirm === true ? "" : " preview"}`, async b => vvLocked(async () => {
     const d = vvRead(), def = vvDefAlias(d), a = String(b?.alias || "").trim(); if (!a) throw httpErr(400, "缺少参数：alias");
     const v = d.voices.find(v => v.alias === a); if (!v) throw httpErr(404, "音色库里没有：" + a);
-    if (a === def || a === "hoshino_zh" || v.default) throw Object.assign(httpErr(423, "默认音色（星野）已锁定，不能删除"), { code: "locked" });
+    if (a === def || v.default) throw Object.assign(httpErr(423, "默认音色（星野）已锁定，不能删除"), { code: "locked" });
     if (b.confirm !== true) return { ok: false, needConfirm: true, preview: { remove: v, manualRowRemoved: vvRow(v, def), remaining: d.voices.length - 1 }, note: "确认无误后带 confirm:true 再提交一次" };
     d.voices = d.voices.filter(x => x.alias !== a); const bk = vvCommit(d, "del-" + a); return { ok: true, deleted: a, ...bk, count: d.voices.length };
   })),

@@ -195,7 +195,7 @@ export function makePersonaRuntime({ logDir = "/tmp/openclaw", funDir, pluginsDi
   // HOSINO-PRIVATE-COMPANION v1：私聊各项的状态（字段见 FRONTEND-SPEC v1）
   const PC_OWNER = /^[0-9a-f]{32}$/i.test(ownerId) ? ownerId.toLowerCase() : null;
   const PC_FEATS = ["c2cMerge", "c2cClosing", "c2cTyping", "c2cContinuity", "c2cFollowup", "c2cProactive"];
-  const PC_WHY = { off: "没开", circuit: "QQ 连续拒发，暂停中", unanswered: "连着没回，已暂停", tech: "技术模式中", console_active: "控制台 1 小时内用过，不打扰", typing: "凛正在连发", quiet_hours: "免打扰时段", never_talked: "还没在私聊里聊过", recent_talk: "最近刚聊过", interval: "离上次主动还不够久", daily_cap: "今天的条数用完了", ran: "跑过一次" };
+  const PC_WHY = { off: "没开", circuit: "QQ 连续拒发，暂停中", unanswered: "连着没回，已暂停", tech: "技术模式中", console_active: "控制台 1 小时内用过，不打扰", typing: "管理员正在连发", quiet_hours: "免打扰时段", never_talked: "还没在私聊里聊过", recent_talk: "最近刚聊过", interval: "离上次主动还不够久", daily_cap: "今天的条数用完了", ran: "跑过一次" };
   const TXT = { active: "在生效", idle: "开着，最近没触发", blocked: "卡住了", off: "没开", pending: "网关补丁没装，设置只保存" };
   function c2cView(h, P) {
     const g = (k) => ({ ...(h[k] || {}) }); const gs = rdJ(path.join(funDir, "gate-state.json")) || {};
@@ -213,7 +213,7 @@ export function makePersonaRuntime({ logDir = "/tmp/openclaw", funDir, pluginsDi
       else if (f === "c2cProactive" && (paused || circuitOpen)) { status = "blocked"; detail = circuitOpen ? `QQ 连续拒发，${sgText(Number(pro.circuitUntil))}前暂停` : `连着 ${pro.unanswered} 次没回，已暂停`; }
       else if (f === "c2cFollowup" && h.followup?.enabled !== true) { status = "blocked"; detail = "上面的「追问近况」没开，私聊里没有可问的事"; }
       else status = c && c.n7 ? "active" : "idle";
-      if (status === "off" && optedOut) detail = "凛在退出名单里（「别拟人」或控制台退出），私聊各项都不跑";
+      if (status === "off" && optedOut) detail = "管理员在退出名单里（「别拟人」或控制台退出），私聊各项都不跑";
       if (!detail && f === "c2cMerge" && c?.n7) detail = `近 7 天合并了 ${c.n7} 次`;
       if (!detail && f === "c2cClosing" && c?.n7) detail = `近 7 天少回了 ${c.n7} 句收尾`;
       if (!detail && f === "c2cProactive" && on && pro.lastCheck?.why) detail = `上次检查：${PC_WHY[pro.lastCheck.why] || pro.lastCheck.why}`;

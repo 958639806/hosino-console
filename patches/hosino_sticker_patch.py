@@ -278,7 +278,7 @@ if MARK not in s:
 - 群聊自动生图：标签写了库里没有的分类（且映射不到已有分类或近义词）时，qqbot 补丁会先发文字，再在后台跑 `get`，生成后自动补发并入库。受 params.json 的 `genEnabled`（默认开）、`genDailyCap`（默认每天 10 张）、会话开关、静默时段和冷却限制，同一时间只生成一张。日志 `sticker gen ...`。
 - 有人明确要某个新表情时，也可以自己跑 `get` 再用 message 发。
 - 入库：`./scripts/sticker_manager.py add "<分类>" <图片>`：按 sha256 去重，重复就返回 `status=duplicate`；新文件命名 `<分类>-手动入库[<n>]`，绝不覆盖。
-- 不要手改 manifest.json / params.json；凛会在控制台里改。
+- 不要手改 manifest.json / params.json；管理员会在控制台里改。
 '''
     write(SKILL, s)
 else: print("skill already patched")

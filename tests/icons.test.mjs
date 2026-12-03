@@ -2,14 +2,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
-const root = join(dirname(new URL(import.meta.url).pathname), '..');
+const root = join(import.meta.dirname, '..');
 const pub = join(root, 'public');
 const read = name => readFileSync(join(pub, name), 'utf8');
-const sha = name => createHash('sha256').update(readFileSync(join(pub, name))).digest('hex');
+const sha = name => createHash('sha256').update(read(name).replace(/\r\n/g, '\n')).digest('hex');
 
 const BRAND_SHA = '2ec10414e376237e8243ae632c4ef5e17e35799b26ee9e80c00b081c6ecc3481';
 const UNSAFE = /<script|on\w+\s*=|javascript:|xlink:href\s*=\s*["'](?!#)|href\s*=\s*["']https?:|@import|foreignObject/i;
@@ -84,7 +84,7 @@ test('app.js and usage-detail.js hook the shared helper, not an inline I table',
   assert.match(detail, /import\s*\{\s*ic\s*\}\s*from\s*["']\.\/icons\.js/);
   assert.match(detail, /aria-label="返回模型与用量">\$\{ic\("back"\)\}<\/a>/);
   assert.match(html, /icons\.css/);
-  assert.match(html, /app\.js\?v=2026\.11\.17\.1-icons/);
+  assert.match(html, /app\.js\?v=[A-Za-z0-9._-]+/);
   assert.doesNotMatch(app + detail + html, /cdn\.|unpkg|jsdelivr|googleapis/i);
 });
 

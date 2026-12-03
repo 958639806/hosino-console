@@ -222,7 +222,7 @@ export const api = {
   stickerParamsSet: params => post("/api/stickers/params/set", { params, confirm: true }),
   stickerManifest: () => get("/api/stickers/manifest"),
   stickerManifestSet: body => post("/api/stickers/manifest/set", { ...body, confirm: true }),
-  stickerGenerate: category => post("/api/stickers/generate", { category }), // 不要 confirm（凛的要求）
+  stickerGenerate: category => post("/api/stickers/generate", { category }), // 不要 confirm（管理员的要求）
   stickerGenStatus: id => get("/api/stickers/generate/status", { id }),
   // 导入：原始字节，XHR 以便拿上传进度；onProgress(0..1)
   stickerImport: (blob, category, onProgress) => new Promise((resolve, reject) => {
@@ -236,6 +236,7 @@ export const api = {
     x.send(blob);
   }),
   link: () => get("/api/link"), // 线路状态：只读，缓存 30s
+  serverStatus: () => get("/api/server-status"), // 服务器产品状态：只读，后端 60s 缓存，无 force
   setAlias: (key, alias) => post("/api/aliases/set", { key, alias: String(alias ?? "").slice(0, 40) }),
 };
 // ---------- 媒体：按 API.md v2.1「前端映射规则」从消息文本里提取 ----------

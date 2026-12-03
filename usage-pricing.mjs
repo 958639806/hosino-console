@@ -9,6 +9,14 @@ const SOURCES = {
 const own = (v, k) => Object.prototype.hasOwnProperty.call(v, k);
 const first = (...xs) => xs.find(v => v !== undefined && v !== null);
 const count = v => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+// Treat missing / placeholder / openai-wrapped providers as unset so official DeepSeek model IDs can match. Do not fuzzy-match nearby model names.
+export function resolveOfficialProvider(provider, model) {
+  const p = typeof provider === 'string' ? provider.trim() : '';
+  const m = typeof model === 'string' ? model.trim() : '';
+  if (p && p !== 'openai' && p !== 'unknown') return p;
+  if (m.startsWith('deepseek')) return 'deepseek';
+  return p || 'unknown';
+}
 export function normalizeUsage(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const direct = raw.input !== undefined;
@@ -72,13 +80,15 @@ export function estimateRecord(record, overrides = {}) {
   if (tokens.invalid) return gap('invalid_usage');
   if (!tokens.hasBreakdown || tokens.unallocatedTokens) return gap('missing_token_breakdown');
   if (!tokens.totalTokens) return { status: 'zero_tokens', tokens, pricedTokens: 0, cost: zeroCost(), costUpper: zeroCost(), assumptions: [] };
-  const key = `${record.provider}/${record.model}`;
+  const provider = resolveOfficialProvider(record.provider, record.model);
+  const model = typeof record.model === 'string' && record.model.trim() ? record.model.trim() : record.model;
+  const key = `${provider}/${model}`;
   let price, kind = 'official';
   if (own(overrides, key)) {
     const custom = overrides[key];
     if (!custom || !['input','output','cacheRead','cacheWrite'].every(k => typeof custom[k] === 'number' && Number.isFinite(custom[k]) && custom[k] >= 0) || !['cacheWrite1h','cacheWrite12h'].every(k => custom[k] === undefined || typeof custom[k] === 'number' && Number.isFinite(custom[k]) && custom[k] >= 0)) throw new Error('invalid custom price');
     price = { source: 'user-custom', ttl: own(custom, 'cacheWrite12h') ? '12h' : '1h', lower: { ...custom, cacheWriteLong: custom.cacheWrite12h ?? custom.cacheWrite1h ?? custom.cacheWrite } }; kind = 'custom';
-  } else price = officialPrice(record.provider, record.model, tokens.input + tokens.cacheRead + tokens.cacheWrite);
+  } else price = officialPrice(provider, model, tokens.input + tokens.cacheRead + tokens.cacheWrite);
   if (!price) return gap('unknown_model');
   if (price.kind) kind = price.kind;
   const assumptions = [...(price.assumptions ?? [])];
@@ -91,7 +101,7 @@ function emptyTotals() {
   return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, pricedTokens: 0, totalCost: 0, totalCostUpper: 0, inputCost: 0, outputCost: 0, cacheReadCost: 0, cacheWriteCost: 0, missingCostEntries: 0, missingTokenBreakdownEntries: 0, missingUsageEntries: 0, invalidUsageEntries: 0, zeroTokenEntries: 0, pricedEntries: 0, unknownTtlEntries: 0, customPriceEntries: 0, customTokens: 0, referencePriceEntries: 0, referenceTokens: 0, referenceCost: 0, referenceCostUpper: 0, inputCostUpper: 0, outputCostUpper: 0, cacheReadCostUpper: 0, cacheWriteCostUpper: 0 };
 }
 export function summarizeRecords(records, { startMs = -Infinity, endMs = Infinity, overrides = {} } = {}) {
-  const totals = emptyTotals(), daily = new Map(), models = new Map(), providers = new Map(), seen = new Set(), assumptions = new Set(), priceSources = new Map(), agents = new Set();
+  const totals = emptyTotals(), daily = new Map(), models = new Map(), providers = new Map(), sources = new Map(), seen = new Set(), assumptions = new Set(), priceSources = new Map(), agents = new Set();
   let duplicateEntries = 0, untimestampedEntries = 0;
   const add = (target, e) => {
     if (e.tokens && !e.tokens.invalid) for (const k of ['input','output','cacheRead','cacheWrite','totalTokens']) target[k] += e.tokens[k];
@@ -111,19 +121,23 @@ export function summarizeRecords(records, { startMs = -Infinity, endMs = Infinit
     if (!Number.isFinite(t)) { untimestampedEntries++; continue; }
     if (t < startMs || t >= endMs) continue;
     if (r.dedupeKey) { if (seen.has(r.dedupeKey)) { duplicateEntries++; continue; } seen.add(r.dedupeKey); }
-    const e = estimateRecord(r, overrides), key = `${r.provider ?? 'unknown'}/${r.model ?? 'unknown'}`;
+    const provider = resolveOfficialProvider(r.provider, r.model);
+    const model = typeof r.model === 'string' && r.model.trim() ? r.model.trim() : (r.model ?? 'unknown');
+    const e = estimateRecord({ ...r, provider, model }, overrides), key = `${provider}/${model}`;
     const day = new Date(t + 8 * 3600e3).toISOString().slice(0,10);
     if (!daily.has(day)) daily.set(day, { date: day, ...emptyTotals() });
     if (!models.has(key)) models.set(key, { model: key, ...emptyTotals(), reasons: {} });
-    const provider = r.provider ?? 'unknown'; if (!providers.has(provider)) providers.set(provider, { provider, ...emptyTotals() });
+    if (!providers.has(provider)) providers.set(provider, { provider, ...emptyTotals() });
     const m = models.get(key); if (e.reason) m.reasons[e.reason] = (m.reasons[e.reason] ?? 0) + 1;
-    add(totals,e); add(daily.get(day),e); add(m,e); add(providers.get(provider),e); if (r.agent) agents.add(r.agent);
+    const source = r.source === 'memory-extract' ? 'memory-extract' : 'session';
+    if (!sources.has(source)) sources.set(source, { source, ...emptyTotals() });
+    add(totals,e); add(daily.get(day),e); add(m,e); add(providers.get(provider),e); add(sources.get(source),e); if (r.agent) agents.add(r.agent);
     for (const a of e.assumptions ?? []) assumptions.add(a);
     if (e.priceSource) priceSources.set(`${key}:${e.priceKind}`, { model: key, kind: e.priceKind, url: e.priceSource, verifiedAt: PRICE_DATE, reference: e.reference });
   }
   totals.tokenCoverage = totals.totalTokens ? totals.pricedTokens / totals.totalTokens : null;
   totals.officialTokenCoverage = totals.totalTokens ? (totals.pricedTokens - totals.referenceTokens - totals.customTokens) / totals.totalTokens : null;
   return { updatedAt: Date.now(), billingMode: 'api-equivalent', currency: 'USD', timezone: 'Asia/Singapore', priceDate: PRICE_DATE, scope: 'all-agents-recorded-openclaw-usage', totals,
-    daily: [...daily.values()].sort((a,b) => a.date.localeCompare(b.date)), models: [...models.values()], providers: [...providers.values()], assumptions: [...assumptions], priceSources: [...priceSources.values()], agents: [...agents].sort(), duplicateEntries, untimestampedEntries,
+    daily: [...daily.values()].sort((a,b) => a.date.localeCompare(b.date)), models: [...models.values()], providers: [...providers.values()], sources: [...sources.values()], assumptions: [...assumptions], priceSources: [...priceSources.values()], agents: [...agents].sort(), duplicateEntries, untimestampedEntries,
     notice: 'API等价估价，非实际账单，不含订阅费；按当前公开单价重算已记录token，不含工具/音视频等单独计费。' };
 }

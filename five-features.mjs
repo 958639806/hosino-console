@@ -61,7 +61,7 @@ export const CONFIG_FIELDS = [
 ].map(f => ({ ...f, keys: f.path.split(".") }));
 // 明确不放开的（写进 spec，前端可展示“为什么不能改”）
 export const CONFIG_EXCLUDED = [
-  { path: "agents.defaults.model / imageModel / models", reason: "默认模型、图像模型与备用模型在模型管理里维护" },
+  { path: "agents.defaults.model / imageModel / models", reason: "默认和备用模型请在模型管理里设置" },
   { path: "messages.queue.*", reason: "群消息合并（collect）不在这里改" },
   { path: "session.dmScope", reason: "会改变会话归属，可能拆散现有会话" },
   { path: "tools.profile / tools.*", reason: "工具列表不精简" },
@@ -143,7 +143,7 @@ export function makeConfigFields({ call, reloadPlan, quietLeftMs = () => 0, onAp
     if (b?.confirm !== true) throw fail(400, "confirm_required", "需要 confirm:true 确认");
     quiet(quietLeftMs);
     const p = await plan(b);
-    if (p.restartRequired) throw fail(409, "restart_required", "这些改动要重启网关才能生效，控制台不保存。重启只有凛能批准。", { diff: p.diff, blockedPaths: p.diff.filter(x => x.apply === "restart").map(x => x.path) });
+    if (p.restartRequired) throw fail(409, "restart_required", "这些改动要重启网关才能生效，控制台不保存。重启只有管理员能批准。", { diff: p.diff, blockedPaths: p.diff.filter(x => x.apply === "restart").map(x => x.path) });
     if (!p.touched.length) return { ok: true, changed: false, baseHash: p.s.hash, diff: [], apply: "immediate" };
     const patch = {}; for (const t of p.touched) setPath(patch, t.f.keys, t.value);
     quiet(quietLeftMs);
@@ -163,7 +163,7 @@ export function makeConfigFields({ call, reloadPlan, quietLeftMs = () => 0, onAp
     try { onApplied(); } catch {}
     const pendingRestart = p.s.pendingRestart || r.pendingRestart === true || r.requiresRestart === true || r.restart?.scheduled === true;
     return { ok: true, changed: true, baseHash: typeof r.hash === "string" ? r.hash : null, diff: p.diff, apply: p.apply, applyLabel: APPLY_LABELS[p.apply], pendingRestart,
-      ...(pendingRestart ? { warning: "网关回报有配置在等重启生效，请找凛确认" } : {}) };
+      ...(pendingRestart ? { warning: "网关回报有配置在等重启生效，请找管理员确认" } : {}) };
   }
   return { read, preview, apply };
 }
@@ -208,7 +208,7 @@ export function makePluginToggle({ call, reloadPlan, protectedPlugins = () => ne
     if (typeof b.baseHash !== "string" || !b.baseHash) throw fail(400, "bad_request", "需要预览时拿到的 baseHash");
     const x = await plan(b);
     if (b.baseHash !== x.s.hash) throw fail(409, "baseHash_mismatch", "配置在预览后被改过了，请重新预览", { legacyCode: "stale" });
-    if (x.apply === "restart") throw fail(409, "restart_required", "这项改动要重启网关才能生效，控制台不保存。重启只有凛能批准。", { blockedPaths: (x.rp?.paths || []).filter(p => p.kind === "restart").map(p => p.path) });
+    if (x.apply === "restart") throw fail(409, "restart_required", "这项改动要重启网关才能生效，控制台不保存。重启只有管理员能批准。", { blockedPaths: (x.rp?.paths || []).filter(p => p.kind === "restart").map(p => p.path) });
     if (x.current === b.enabled) return { ok: true, changed: false, id: b.id, enabled: b.enabled, apply: "immediate" };
     quiet(quietLeftMs);
     let r;
@@ -222,7 +222,7 @@ export function makePluginToggle({ call, reloadPlan, protectedPlugins = () => ne
     try { onChanged(); } catch {}
     const restartRequired = r?.restartRequired === true;
     return { ok: true, changed: true, id: b.id, enabled: b.enabled, apply: restartRequired ? "restart" : x.apply, restartRequired,
-      ...(restartRequired ? { warning: "网关说这次变更要重启后才完全生效。控制台不会重启，请找凛决定" } : {}),
+      ...(restartRequired ? { warning: "网关说这次变更要重启后才完全生效。控制台不会重启，请找管理员决定" } : {}),
       ...(Array.isArray(r?.warnings) && r.warnings.length ? { warningCount: r.warnings.length } : {}) };
   }
   return { preview, setEnabled };
@@ -269,13 +269,13 @@ export function makeSkillToggle({ call, quietLeftMs = () => 0, onChanged = () =>
 }
 
 // ---------- v2：功能开关（/api/features）、邮箱打码、密钥撞名 ----------
-// 三个开关默认都关；凛拍板后在 systemd 环境里设 =1 即可，不用发前端。插件/技能开关后端也强制（关着就 403 feature_off）。
+// 三个开关默认都关；管理员拍板后在 systemd 环境里设 =1 即可，不用发前端。插件/技能开关后端也强制（关着就 403 feature_off）。
 export const FEATURE_FLAGS = { pluginToggle: "HOSINO_FEATURE_PLUGIN_TOGGLE", skillToggle: "HOSINO_FEATURE_SKILL_TOGGLE", secretWrite: "HOSINO_FEATURE_SECRET_WRITE" };
 export function featureFlags(env = process.env) {
   const on = v => /^(1|true|on|yes)$/i.test(String(v ?? "").trim());
   return Object.fromEntries(Object.entries(FEATURE_FLAGS).map(([k, e]) => [k, on(env?.[e])]));
 }
-const needFlag = (flags, k) => { if (flags()[k] !== true) throw fail(403, "feature_off", "这个功能还没开放（等凛拍板）", { feature: k }); };
+const needFlag = (flags, k) => { if (flags()[k] !== true) throw fail(403, "feature_off", "这个功能还没开放（等管理员拍板）", { feature: k }); };
 const EMAIL = /([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9-])[A-Za-z0-9.-]*\.([A-Za-z]{2,24})\b/g;
 export const maskEmail = s => String(s).replace(EMAIL, (m, a, d, tld) => `${a}***@${d}***.${tld}`);
 export function maskEmailsDeep(v) {
@@ -335,7 +335,7 @@ export function makeAuthLogout({ call, readDefaultModel = async () => null, quie
     if (b?.confirm !== true) throw fail(400, "confirm_required", "需要 confirm:true 确认");
     quiet(quietLeftMs);
     const x = await plan(b);
-    if (x.leavesDefaultWithoutAccount) throw fail(409, "default_model_auth", `默认模型 ${x.defaultModel} 只剩这个账号，退出后 QQ 会没有模型可用。控制台不执行，请先找凛确认`, { defaultModel: x.defaultModel });
+    if (x.leavesDefaultWithoutAccount) throw fail(409, "default_model_auth", `默认模型 ${x.defaultModel} 只剩这个账号，退出后 QQ 会没有模型可用。控制台不执行，请先找管理员确认`, { defaultModel: x.defaultModel });
     quiet(quietLeftMs);
     let r; try { r = await call("models.authLogout", { provider: b.provider, profileIds: x.ids }, 30000); }
     catch { throw fail(502, "upstream", "网关没确认退出成功，请刷新模型账号状态核对"); }

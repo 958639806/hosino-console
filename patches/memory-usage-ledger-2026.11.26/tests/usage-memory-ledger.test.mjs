@@ -4,10 +4,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { recordMemoryUsage, buildLedgerRecord } from '../append-usage.mjs';
-import { readMemoryUsageLedger } from '../usage-memory-ledger.mjs';
-import { loadUsageEstimate } from '../usage-estimate.mjs';
-import { summarizeRecords } from '../usage-pricing.mjs';
+import { recordMemoryUsage, buildLedgerRecord } from '../lib/append-usage.mjs';
+import { readMemoryUsageLedger } from '../console/usage-memory-ledger.mjs';
+import { loadUsageEstimate } from '../console/usage-estimate.mjs';
+import { summarizeRecords } from '../console/usage-pricing.mjs';
 
 async function tmp(t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'hs-mem-usage-'));
@@ -49,16 +49,16 @@ test('ledger writer strips secrets and never throws', async t => {
   assert.equal(recordMemoryUsage({ purpose: 'add-extract' }, { HOSINO_USAGE_LEDGER_DIR: path.join(blocker, 'ledger') }), null);
 });
 
-test('ledger directory is 0700 and files are 0600', async t => {
-  const dir = await tmp(t);
+test('ledger creates a dated file and uses restricted POSIX permissions', async t => {
+  const dir = path.join(await tmp(t), 'ledger');
   recordMemoryUsage({ purpose: 'add-extract', provider: 'deepseek', model: 'deepseek-flash', usage: { input: 1, output: 1 }, timestamp: Date.parse('2026-11-26T04:00:00Z') }, { HOSINO_USAGE_LEDGER_DIR: dir });
   const st = await fs.stat(dir);
-  assert.equal(st.mode & 0o777, 0o700);
+  if (process.platform !== 'win32') assert.equal(st.mode & 0o777, 0o700);
   const files = await fs.readdir(dir);
   assert.equal(files.length, 1);
   assert.match(files[0], /^memory-extract-2026-11\.jsonl$/);
   const fst = await fs.stat(path.join(dir, files[0]));
-  assert.equal(fst.mode & 0o777, 0o600);
+  if (process.platform !== 'win32') assert.equal(fst.mode & 0o777, 0o600);
 });
 
 test('estimate merges session and memory extract, four dimensions sum to totals', async t => {

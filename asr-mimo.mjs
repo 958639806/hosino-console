@@ -41,18 +41,64 @@ export function inspectWav(buf) {
 }
 
 const MP3_BR = { 1: [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320], 2: [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160] };
+const MP3_SAMPLE_RATES = { 3: [44100, 48000, 32000], 2: [22050, 24000, 16000], 0: [11025, 12000, 8000] };
+
+function readId3Size(buf, off, end) {
+  if (off + 10 > end || buf.toString("ascii", off, off + 3) !== "ID3") return 0;
+  const version = buf[off + 3];
+  if (version < 2 || version > 4) return 0;
+  const sizes = buf.subarray(off + 6, off + 10);
+  if (sizes.some(byte => byte & 0x80)) return 0;
+  const bodySize = sizes.reduce((size, byte) => size * 128 + byte, 0);
+  const footer = version === 4 && (buf[off + 5] & 0x10) !== 0;
+  const size = 10 + bodySize + (footer ? 10 : 0);
+  if (off + size > end || (footer && buf.toString("ascii", off + size - 10, off + size - 7) !== "3DI")) return 0;
+  return size;
+}
+
+function readMp3Frame(buf, off, end) {
+  if (off + 4 > end || buf[off] !== 0xff || (buf[off + 1] & 0xe0) !== 0xe0) return null;
+  const version = (buf[off + 1] >> 3) & 3, layer = (buf[off + 1] >> 1) & 3;
+  const rate = MP3_SAMPLE_RATES[version]?.[(buf[off + 2] >> 2) & 3];
+  const mpeg1 = version === 3;
+  const kbps = MP3_BR[mpeg1 ? 1 : 2][buf[off + 2] >> 4];
+  if (layer !== 1 || !rate || !kbps) return null; // Layer III only
+  const length = Math.floor((mpeg1 ? 144000 : 72000) * kbps / rate) + ((buf[off + 2] >> 1) & 1);
+  if (off + length > end) return null;
+  return { kbps, end: off + length, ms: (mpeg1 ? 1152 : 576) * 1000 / rate, mpeg1 };
+}
+
+function isMp3MetadataFrame(buf, off, first) {
+  const mono = (buf[off + 3] >> 6) === 3;
+  const xing = off + 4 + (first.mpeg1 ? (mono ? 17 : 32) : (mono ? 9 : 17));
+  const marker = xing + 4 <= first.end ? buf.toString("ascii", xing, xing + 4) : "";
+  return marker === "Xing" || marker === "Info"
+    || (off + 40 <= first.end && buf.toString("ascii", off + 36, off + 40) === "VBRI");
+}
+
 export function inspectMp3(buf) {
-  let off = 0;
-  if (buf.length >= 10 && buf.toString("ascii", 0, 3) === "ID3") off = 10 + ((buf[6] & 0x7f) << 21 | (buf[7] & 0x7f) << 14 | (buf[8] & 0x7f) << 7 | (buf[9] & 0x7f));
-  const lim = Math.min(buf.length - 4, off + 8192);
-  for (let i = off; i < lim; i++) {
-    if (buf[i] !== 0xff || (buf[i + 1] & 0xe0) !== 0xe0) continue;
-    const ver = (buf[i + 1] >> 3) & 3, layer = (buf[i + 1] >> 1) & 3, bri = buf[i + 2] >> 4, sri = (buf[i + 2] >> 2) & 3;
-    if (ver === 1 || layer !== 1 || bri === 0 || bri === 15 || sri === 3) continue; // 只认 Layer III
-    const kbps = MP3_BR[ver === 3 ? 1 : 2][bri];
-    // 按首帧码率估算（CBR 准确，VBR 近似）
-    const durationMs = Math.round((buf.length - i) * 8 / kbps);
-    return { ok: true, format: "mp3", mime: "audio/mpeg", durationMs, kbps, recommended: false, estimated: true };
+  const end = buf.length;
+  const start = readId3Size(buf, 0, end);
+  if (!start && buf.toString("ascii", 0, 3) === "ID3") return null;
+  const validEnd = off => {
+    const afterTag = off + readId3Size(buf, off, end);
+    return afterTag === end || (end - afterTag === 128 && buf.toString("ascii", afterTag, afterTag + 3) === "TAG");
+  };
+  const scanEnd = Math.min(end - 4, start + 8191);
+  for (let off = start; off <= scanEnd; off++) {
+    const first = readMp3Frame(buf, off, end);
+    if (!first) continue;
+    let pos = first.end;
+    let frame = readMp3Frame(buf, pos, end);
+    if (!frame && !validEnd(pos)) continue; // Ignore stray sync bytes before an actual frame sequence.
+    let durationMs = isMp3MetadataFrame(buf, off, first) ? 0 : first.ms;
+    while (frame) {
+      durationMs += frame.ms;
+      pos = frame.end;
+      frame = readMp3Frame(buf, pos, end);
+    }
+    if (!validEnd(pos) || durationMs === 0) return null;
+    return { ok: true, format: "mp3", mime: "audio/mpeg", durationMs: Math.round(durationMs), kbps: first.kbps, recommended: false, estimated: true };
   }
   return null;
 }

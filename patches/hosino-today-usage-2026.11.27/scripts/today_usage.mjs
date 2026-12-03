@@ -102,15 +102,10 @@ function hasPricedCost(totals) {
 export async function fetchUsdCnyRate({ fetchImpl = globalThis.fetch, now = Date.now(), sources = FX_SOURCES } = {}) {
   const errors = [];
   for (const src of sources) {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), FX_TIMEOUT_MS);
     try {
-      const ac = new AbortController();
-      const timer = setTimeout(() => ac.abort(), FX_TIMEOUT_MS);
-      let res;
-      try {
-        res = await fetchImpl(src.url, { signal: ac.signal, redirect: 'follow', headers: { accept: 'application/json' } });
-      } finally {
-        clearTimeout(timer);
-      }
+      const res = await fetchImpl(src.url, { signal: ac.signal, redirect: 'follow', headers: { accept: 'application/json' } });
       if (!res || !res.ok) {
         errors.push(`${src.id}: http ${res ? res.status : 'no-response'}`);
         continue;
@@ -132,12 +127,17 @@ export async function fetchUsdCnyRate({ fetchImpl = globalThis.fetch, now = Date
     } catch (err) {
       const msg = err && err.name === 'AbortError' ? 'timeout' : (err && err.message) || 'fetch failed';
       errors.push(`${src.id}: ${msg}`);
+    } finally {
+      clearTimeout(timer);
     }
   }
   return { ok: false, errors };
 }
 
-function memoryExtractNote(estimate) {
+function memoryExtractNote(estimate, sourceErrors) {
+  if (sourceErrors.some((error) => error?.source === 'memory-ledger')) {
+    return '记忆抽取：账本读取不完整，统计仅覆盖已读取的记录。';
+  }
   const sources = Array.isArray(estimate?.sources) ? estimate.sources : [];
   const mem = sources.find((s) => s.source === 'memory-extract');
   const counted = Boolean(mem && (
@@ -162,14 +162,22 @@ function tokenLine(totals) {
 }
 
 export function formatReport({ today, estimate, fx } = {}) {
-  const lines = [];
   const date = today || sgtToday();
-  const totals = estimate?.totals || {};
-  lines.push(`今天（${date}，新加坡时间）实例合计：`);
-  lines.push(tokenLine(totals));
-  lines.push(memoryExtractNote(estimate));
-
+  const dateLabel = `今天（${date}，新加坡时间）`;
+  const totals = estimate?.totals;
+  const sourceErrors = Array.isArray(estimate?.sourceErrors) ? estimate.sourceErrors : [];
+  const partial = sourceErrors.length > 0 || estimate?.complete === false;
   const priced = hasPricedCost(totals);
+  const hasUsage = totals?.totalTokens > 0 || totals?.zeroTokenEntries > 0 || priced;
+
+  if (!totals || (partial && !hasUsage)) {
+    return `${dateLabel}用量暂不可用，缺少可统计的数据。`;
+  }
+
+  const lines = [`${dateLabel}${partial ? '部分统计' : '实例合计'}：`, tokenLine(totals)];
+  if (sourceErrors.length > 0) lines.push('部分数据源读取失败，以上仅统计已读取的记录。');
+  lines.push(memoryExtractNote(estimate, sourceErrors));
+
   const lowUsd = totals.totalCost;
   const highUsd = totals.totalCostUpper ?? totals.totalCost;
   const missing = (totals.missingCostEntries || 0) + (totals.missingUsageEntries || 0) + (totals.invalidUsageEntries || 0);
@@ -216,9 +224,9 @@ export async function loadTodayEstimate({
 
 export async function buildTodayUsageText(options = {}) {
   const { today, estimate } = await loadTodayEstimate(options);
-  const fx = options.fx !== undefined
-    ? options.fx
-    : await fetchUsdCnyRate({ fetchImpl: options.fetchImpl, now: options.now });
+  const fx = options.fx === undefined && hasPricedCost(estimate?.totals)
+    ? await fetchUsdCnyRate({ fetchImpl: options.fetchImpl, now: options.now })
+    : options.fx;
   return formatReport({ today, estimate, fx });
 }
 

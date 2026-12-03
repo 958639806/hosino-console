@@ -107,6 +107,33 @@ test('formatReport mentions missing records without treating them as zero', () =
   assert.match(text, /另有部分记录缺价或缺 token，没有算进金额，也没有当成 0。/);
 });
 
+test('formatReport labels partial data without exposing source details', () => {
+  const estimate = {
+    ...sampleEstimate({ tokens: { input: 10, output: 2, totalTokens: 12 } }),
+    complete: false,
+    sourceErrors: [{ source: 'memory-ledger', file: '/fake/ledger.jsonl', agent: 'fixture-agent' }],
+  };
+  const text = formatReport({ estimate });
+  assert.match(text, /部分统计/);
+  assert.match(text, /共 12 token/);
+  assert.match(text, /部分数据源读取失败/);
+  assert.match(text, /账本读取不完整/);
+  assert.doesNotMatch(text, /实例合计|没有计入新的抽取记录|ledger\.jsonl|fixture-agent/);
+  assert.match(formatReport({ estimate: { ...estimate, sourceErrors: [] } }), /部分统计/);
+});
+
+test('formatReport distinguishes unavailable data from a complete empty day', () => {
+  const empty = sampleEstimate();
+  const unavailable = formatReport({
+    estimate: { ...empty, complete: false, sourceErrors: [{ source: 'agents' }] },
+  });
+  assert.match(unavailable, /用量暂不可用/);
+  assert.doesNotMatch(unavailable, /共 0 token|实例合计/);
+  const complete = formatReport({ estimate: { ...empty, complete: true } });
+  assert.match(complete, /实例合计/);
+  assert.match(complete, /共 0 token/);
+});
+
 test('fetchUsdCnyRate uses the first valid public source', async () => {
   const calls = [];
   const fetchImpl = async (url) => {
@@ -144,6 +171,34 @@ test('fetchUsdCnyRate falls back to the second public source', async () => {
   assert.equal(fx.date, '2026-11-27');
 });
 
+test('fetchUsdCnyRate times out during JSON reading and falls back', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const calls = [];
+  const { promise: readingBody, resolve: startBody } = Promise.withResolvers();
+  const fetchImpl = async (url, { signal }) => {
+    calls.push(url);
+    if (url === FX_SOURCES[0].url) {
+      return {
+        ok: true,
+        json: () => new Promise((resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+          startBody(signal);
+        }),
+      };
+    }
+    return {
+      ok: true,
+      json: async () => ({ result: 'success', rates: { CNY: 6.67 }, time_last_update_unix: 1795737751 }),
+    };
+  };
+  const ratePromise = fetchUsdCnyRate({ fetchImpl });
+  const signal = await readingBody;
+  t.mock.timers.tick(8000);
+  assert.equal(signal.aborted, true);
+  assert.equal((await ratePromise).rate, 6.67);
+  assert.deepEqual(calls, FX_SOURCES.map((source) => source.url));
+});
+
 test('fetchUsdCnyRate reports failure when every source fails', async () => {
   const fetchImpl = async () => { throw new Error('offline'); };
   const fx = await fetchUsdCnyRate({ fetchImpl });
@@ -168,4 +223,14 @@ test('buildTodayUsageText composes load + fx', async () => {
   });
   assert.match(text, /今天（2026-11-27，新加坡时间）/);
   assert.match(text, /¥6\.66/);
+});
+
+test('buildTodayUsageText skips FX when no cost is available', async () => {
+  let calls = 0;
+  const text = await buildTodayUsageText({
+    load: async () => sampleEstimate(),
+    fetchImpl: async () => { calls++; throw new Error('unexpected FX request'); },
+  });
+  assert.match(text, /没有费用数字/);
+  assert.equal(calls, 0);
 });

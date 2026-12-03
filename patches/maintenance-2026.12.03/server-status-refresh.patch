@@ -1,0 +1,24 @@
+--- a/public/app.js
++++ b/public/app.js
+@@ -325,5 +325,19 @@
+-  const paintServer = html => { serverHtml = html; const el = $("#servst"); if (v.isConnected && el && current === "overview") el.innerHTML = serverHtml; const b = el?.querySelector("[data-ss-refresh]"); if (b) b.onclick = () => loadServer(); };
+-  const loadServer = async () => { try { paintServer(renderServerStatusCard(await api.serverStatus(), { esc }) + `<div class="ss-actions"><button type="button" class="btn ss-refresh" data-ss-refresh>刷新</button></div>`); } catch (x) { paintServer(renderServerStatusCard({ configured: true, stale: false, sampledAt: null, error: { code: "unknown", message: notReady(x) ? "后台还没开放这个接口" : (x.message || "读取失败") }, service: null, traffic: null, disk: null, rawReadings: null }, { esc }) + `<div class="ss-actions"><button type="button" class="btn ss-refresh" data-ss-refresh>刷新</button></div>`); } };
++  let serverStatusRequest = 0;
++  const paintServer = (request, html) => {
++    if (request !== serverStatusRequest || !v.isConnected || current !== "overview") return;
++    serverHtml = html;
++    const el = v.querySelector("#servst");
++    if (el) el.innerHTML = serverHtml;
++  };
++  const serverStatusRefresh = `<div class="ss-actions"><button type="button" class="btn ss-refresh" data-ss-refresh>刷新</button></div>`;
++  const loadServer = async () => {
++    const request = ++serverStatusRequest;
++    try {
++      paintServer(request, renderServerStatusCard(await api.serverStatus(), { esc }) + serverStatusRefresh);
++    } catch (x) {
++      paintServer(request, renderServerStatusCard({ configured: true, stale: false, sampledAt: null, error: { code: "unknown", message: notReady(x) ? "后台还没开放这个接口" : (x.message || "读取失败") }, service: null, traffic: null, disk: null, rawReadings: null }, { esc }) + serverStatusRefresh);
++    }
++  };
+   loadLink(); viewInterval(v, loadLink, 30000);
+   loadServer();
+   v.addEventListener("click", e => { if (e.target.closest("[data-ss-refresh]")) { e.preventDefault(); loadServer(); } });

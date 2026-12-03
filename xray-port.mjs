@@ -4,6 +4,8 @@
 // ubuntu 通常看不到别人的进程名，配置也未必可读，这时用 HOSINO_XRAY_PORT，再回退 2087。
 // 不要把 hysteria 的 UDP 8443 当成 xray。
 
+import { isIP } from "node:net";
+
 export const DEFAULT_XRAY_PORT = 2087;
 const WG_PORTS = [51820, 51821];
 
@@ -134,16 +136,18 @@ export function peerHost(peer) {
 }
 
 export function countEstablished(ssOut) {
-  const lines = String(ssOut || "").split("\n").map(s => s.trim()).filter(Boolean);
+  let connections = 0;
   const remotes = new Set();
-  for (const line of lines) {
-    const a = line.split(/\s+/);
-    const hasNetid = a[0] === "tcp" || a[0] === "udp";
-    const peer = hasNetid ? a[5] : a[4];
-    const host = peerHost(peer);
-    if (host) remotes.add(host);
+  for (const line of String(ssOut || "").split("\n")) {
+    // A single-state ss filter can omit both the protocol and the state columns.
+    const row = /^(?:(?:tcp|udp)\s+)?(?:ESTAB\s+)?\d+\s+\d+\s+(\S+:\d+)\s+(\S+:\d+)(?:\s|$)/i.exec(line.trim());
+    if (!row) continue;
+    const host = peerHost(row[2]);
+    if (!isIP(peerHost(row[1])) || !isIP(host)) continue;
+    connections++;
+    remotes.add(host);
   }
-  return { connections: lines.length, uniqueClients: remotes.size };
+  return { connections, uniqueClients: remotes.size };
 }
 
 export function xrayListenPorts(xrayPort, wg = WG_PORTS) {

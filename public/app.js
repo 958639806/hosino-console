@@ -410,7 +410,7 @@ VIEWS.sessions = async (v, key) => {
   const root = paint(v, (wide ? `<div class="split">${listHtml}<div class="chatpane">` : "") + `
     <div class="chat">
       <div class="chathead">${wide ? "" : `<a class="iconbtn" href="${esc(cxFrom())}" data-cxback aria-label="返回">${ic("back")}</a>`}
-        <div class="grow"><div class="cx-bc">会话${GROUPS.find(g => g.id === groupOf(sess)) ? " › " + esc(GROUPS.find(g => g.id === groupOf(sess)).name) : ""}</div><div class="t"><span class="nm">${esc(sessName(sess))}</span></div><div class="sub" title="${esc(rawId(sess))}">${esc([sess.chatType === "group" ? "群聊" : sess.chatType === "direct" ? "私聊" : "", sess.model, sess.thinkingLevel && "思考 " + sess.thinkingLevel].filter(Boolean).join(" · "))}</div></div>
+        <div class="grow"><div class="cx-bc">会话${GROUPS.find(g => g.id === groupOf(sess)) ? " › " + esc(GROUPS.find(g => g.id === groupOf(sess)).name) : ""}</div><div class="t"><span class="nm">${esc(sessName(sess))}</span></div><div class="sub" title="${esc(rawId(sess))}">${esc([sess.chatType === "group" ? "群聊" : sess.chatType === "direct" ? "私聊" : "", cxProviderModel(sess.modelProvider, sess.model), sess.thinkingLevel && "思考 " + sess.thinkingLevel].filter(Boolean).join(" · "))}</div></div>
         <button class="iconbtn" data-x="menu" aria-label="会话菜单" aria-haspopup="dialog">${ic("more")}</button></div>
       <div class="msgs" id="msgs"><div class="skel"></div></div>
       <form class="composer" id="comp">
@@ -782,7 +782,7 @@ function renderMsg(m, ctx = { openK: new Set() }, pos = { first: true, last: tru
   const atts = attHtml(m.attachments, true);
   if (!t.trim() && !media.length && !atts) return hasTools ? `<div class="chainrow">${chainHtml(m, ctx, true)}<span class="meta">${fmtTime(m.ts)}</span></div>` : "";
   const cost = costText(m, ctx), src = srcOf(m);
-  const metaParts = role === "assistant" ? [m.model, cost] : role === "tool" ? [m.kind || m.role || "系统"] : [];
+  const metaParts = role === "assistant" ? [cxProviderModel(m.provider, m.model), cost] : role === "tool" ? [m.kind || m.role || "系统"] : [];
   const showMeta = role === "assistant" || pos.last, seen = new Set();
   const sid = senderId(m), spk = !pos.first ? "" : role === "user" && m.owner ? `<span class="speaker me">管理员${src ? `<small>${src}</small>` : ""}</span>` : !ctx.group ? "" : role === "assistant" ? `<span class="speaker bot">星野のねこ</span>` : role === "user" ? `<button type="button" class="speaker" ${isOpenId(sid) ? `data-prof="${esc(sid)}"` : "disabled"} title="${esc(sid || "")}">${esc(senderLabel(m) || (m.owner ? "管理员" : "未知发言人"))}</button>` : "";
   const mact = m._i != null && role !== "tool" ? `<button type="button" class="cx-mact" data-mact aria-label="这条消息的操作">${ic("more")}</button>` : ""; const cxRc = m.id && CX_RECALLED.has(m.id) ? `<span class="cx-recalled">已在 QQ 撤回</span>` : "";
@@ -791,7 +791,17 @@ function renderMsg(m, ctx = { openK: new Set() }, pos = { first: true, last: tru
 // ---------- chat-ux 2026-11-03：会话设置只剩 模型 + 思考；引擎自动配套 ----------
 // openclaw 和 pi 是同一个默认引擎；空值 / null 也表示跟随默认
 const cxDefRt = r => !r || r === "openclaw" || r === "pi";
-const cxModel = (models, id) => { if (!id) return null; const [pv, mid] = String(id).includes("/") ? [String(id).split("/")[0], String(id).split("/").slice(1).join("/")] : [null, id]; return models.find(m => m.id === mid && (!pv || !m.provider || m.provider === pv)) || (pv ? { id: mid, provider: pv } : models.find(m => m.id === mid) || { id: mid }); };
+const cxProviderModel = (provider, id) => provider && typeof id === "string" && id && !id.startsWith(provider + "/") ? `${provider}/${id}` : id;
+const cxModelRef = m => cxProviderModel(m.provider, m.id);
+function cxModel(models, ref) {
+  if (!ref) return null;
+  const exact = models.find(m => cxModelRef(m) === ref);
+  if (exact) return exact;
+  const bare = models.filter(m => m.id === ref);
+  if (bare.length === 1) return bare[0];
+  const slash = ref.indexOf("/");
+  return slash < 0 ? { id: ref } : { id: ref.slice(slash + 1), provider: ref.slice(0, slash) };
+}
 function cxRtFits(rt, m) {
   if (cxDefRt(rt)) return true; if (!m) return true;
   const pv = String(m.provider || "").toLowerCase(), id = String(m.id || "").toLowerCase();
@@ -813,24 +823,33 @@ const cxRtLocked = s => s?.runtimeSelectionLocked === true || cxIsAcp(s?.key) ||
 function tuneSheet(sess, models, defaults) {
   const thinks = sess.thinkingOptions?.length ? sess.thinkingOptions : ["off", "minimal", "low", "medium", "high"];
   const thinkZh = { off: "关闭", minimal: "极少", low: "少量", medium: "适中", high: "深度", xhigh: "极深", adaptive: "自适应" };
-  const curModel = sess.modelProvider && sess.model && !String(sess.model).includes("/") ? sess.modelProvider + "/" + sess.model : sess.model;
+  const storedModel = cxProviderModel(sess.modelProvider, sess.model);
+  const catalog = new Map(models.map(m => [cxModelRef(m), m]).filter(([ref]) => ref));
+  const curModel = storedModel && !sess.modelProvider ? cxModelRef(cxModel(models, storedModel)) : storedModel || "";
   const curM = cxModel(models, curModel || defaults?.model);
   // 预防为主：锁定 / ACP 会话不显示「改回自动」，也从不发 agentRuntime
   const noRt = cxRtLocked(sess);
   const mis = !noRt && !cxRtFits(sess.agentRuntime, curM);
   sheet(`<h2>模型和思考</h2><form id="tf">
-    <label class="field"><span>模型</span><select class="select" name="model"><option value="">跟随默认${defaults?.model ? "（" + esc(defaults.model) + "）" : ""}</option>${models.map(m => { const id = m.provider ? `${m.provider}/${m.id}` : m.id; return `<option value="${esc(id)}" ${id === curModel || m.id === sess.model ? "selected" : ""} ${m.available === false ? "disabled" : ""}>${esc(m.alias || m.name || m.id)}${m.provider ? " · " + esc(m.provider) : ""}</option>`; }).join("")}</select></label>
+    <label class="field"><span>模型</span><select class="select" name="model"${cxIsLocked(sess) ? " disabled" : ""}><option value=""${curModel ? "" : " selected"}>跟随默认${defaults?.model ? "（" + esc(defaults.model) + "）" : ""}</option>${curModel && !catalog.has(curModel) ? `<option value="${esc(curModel)}" selected>当前模型 · ${esc(curModel)}</option>` : ""}${Array.from(catalog, ([ref, m]) => `<option value="${esc(ref)}" ${ref === curModel ? "selected" : ""} ${m.available === false && ref !== curModel ? "disabled" : ""}>${esc(m.alias || m.name || m.id)}${m.provider ? " · " + esc(m.provider) : ""}</option>`).join("")}</select></label>
     ${mis ? `<div class="cx-mis" id="cxmis"><span>⚠ 现在的引擎是 ${esc(cxRtName(sess.agentRuntime))}，和 ${esc(curM?.name || curM?.id || "这个模型")} 不配套</span><button type="button" class="btn sm" data-rtauto>改回自动</button></div>` : ""}
     <div class="faint cx-note">${cxIsLocked(sess) ? "这个会话的模型被锁定了，这里只能调思考强度。" : noRt ? "这是 ACP 会话，模型和引擎由 ACP 那边管理。" : "换模型时会自动配好引擎，不用自己选。"}</div>
     <label class="field"><span>思考强度</span><div class="seg" role="group">${thinks.map(t => `<button type="button" data-t="${esc(t)}" aria-pressed="${t === (sess.thinkingLevel || sess.thinkingDefault)}">${esc(thinkZh[t] || t)}</button>`).join("")}</div></label>
     <div style="display:flex;gap:10px;margin-top:20px"><button type="button" class="btn" data-close style="flex:1">取消</button><button class="btn primary" style="flex:2">保存</button></div></form>`, (el, close) => {
     let think = sess.thinkingLevel || sess.thinkingDefault;
+    const model = el.querySelector('select[name="model"]');
+    let modelChanged = false;
+    model.onchange = () => { modelChanged = true; };
     el.querySelectorAll("[data-t]").forEach(b => b.onclick = () => { think = b.dataset.t; el.querySelectorAll("[data-t]").forEach(x => x.setAttribute("aria-pressed", x === b)); });
     el.querySelector("[data-close]").onclick = () => close();
     el.querySelector("[data-rtauto]")?.addEventListener("click", async e => { e.target.disabled = true; try { await api.patch(sess.key, { agentRuntime: null }); delete sess.agentRuntime; el.querySelector("#cxmis")?.remove(); toast("已改回自动 ✓"); } catch (x) { e.target.disabled = false; if (/locked/i.test(x?.message || "")) CX_LOCKED.add(sess.key); toast(cxPatchErr(x)); } });
     el.querySelector("#tf").onsubmit = async e => {
-      e.preventDefault(); const f = e.target, patch = {};
-      if (f.model.value !== (curModel || "")) { patch.model = f.model.value || null; const nm = cxModel(models, f.model.value || defaults?.model); if (!noRt && !cxRtFits(sess.agentRuntime, nm)) patch.agentRuntime = null; }
+      e.preventDefault(); const patch = {};
+      if (modelChanged && !cxIsLocked(sess) && model.value !== curModel) {
+        patch.model = model.value || null;
+        const next = cxModel(models, patch.model || defaults?.model);
+        if (!noRt && !cxRtFits(sess.agentRuntime, next)) patch.agentRuntime = null;
+      }
       if (think && think !== sess.thinkingLevel) patch.thinkingLevel = think;
       if (!Object.keys(patch).length) return close();
       try { await api.patch(sess.key, patch); toast(patch.agentRuntime === null ? "设置已保存，引擎也自动配好了 ✓" : "设置已保存 ✓"); close(true); route(); } catch (x) { if (/locked/i.test(x?.message || "")) CX_LOCKED.add(sess.key); toast(cxPatchErr(x)); }
@@ -855,7 +874,7 @@ function chatMenu(sess, models, defaults) {
   const gname = GROUPS.find(g => g.id === groupOf(sess))?.name || "未分组";
   sheet(`<h2>${esc(sessName(sess))}</h2><div class="cx-menu">
     ${cxItem("rename", ic("pencil"), "改名")}
-    ${cxItem("tune", ic("tune"), "模型和思考", [sess.model, sess.thinkingLevel && "思考 " + sess.thinkingLevel].filter(Boolean).join(" · "))}
+    ${cxItem("tune", ic("tune"), "模型和思考", [cxProviderModel(sess.modelProvider, sess.model), sess.thinkingLevel && "思考 " + sess.thinkingLevel].filter(Boolean).join(" · "))}
     ${cxItem("group", "▤", "移到分组", "现在：" + gname)}
     ${grp ? cxItem("inter", ic("group"), "互动统计") + cxItem("digest", ic("digest"), "群报设置") : ""}
     ${cxItem("compact", "⇲", "压缩上下文", "让对话轻装上阵，不会删记录")}

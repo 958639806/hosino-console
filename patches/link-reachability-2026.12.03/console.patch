@@ -1,0 +1,344 @@
+diff --git a/INSTALL.md b/INSTALL.md
+index dc5bb7da059fac303cecfd1d15928df380919fc9..9fe07fd3221f9e9496b9ad38bd02d7db1876338f 100644
+--- a/INSTALL.md
++++ b/INSTALL.md
+@@ -46,6 +46,7 @@ npm ci --omit=dev
+ | `HS_VOICES_DATA` | 状态根目录下 `console-data/voices` |
+ | `HOSINO_USAGE_STATE_DIR` | 默认配置文件所在目录；读取所有 agent 的已保留 usage |
+ | `HOSINO_USAGE_PRICE_FILE` | 可选精确 provider/model 自定义价格 JSON，始终标记非官方 |
++| `HOSINO_BEIJING_SAMPLE_URL` | 可选北京探测结果的固定 HTTPS 地址，启用北京与洛杉矶双向可达性 |
+ 
+ 用自己的密码在本地生成哈希（输入不回显，不将明文写入文件或命令参数）：
+ 
+@@ -60,6 +61,16 @@ npm start
+ 
+ 通过自己的 **HTTPS 同源反向代理**访问：登录 cookie 带 Secure/HttpOnly/SameSite=Strict，不能把本地纯 HTTP 浏览器登录当作正式部署配置。不要开放未经 HTTPS 保护的控制台或去掉原有鉴权。
+ 
++### 北京与洛杉矶双向可达性
++
++在北京以现有服务的低权限账户每分钟运行一次以下命令。结果目录需提前创建，并允许该账户写入、HTTPS 服务读取。
++
++```bash
++python3 tools/sample-link-reachability.py https://your-la-console.example/ /var/lib/hosino-link-probe/latest.json
++```
++
++用北京现有的 HTTPS 服务把该文件提供在一个固定路径，仅允许洛杉矶探测主机访问，并设置 `Cache-Control: no-store`。将该路径的 URL 设为洛杉矶控制台的 `HOSINO_BEIJING_SAMPLE_URL`。控制台读取它时同时采样洛杉矶到北京的 HTTPS 状态。若无法取到北京的新样本，最后一次北京到洛杉矶的结果会保留，并在超过四分钟后标为过期。两项结果各自带采样时间，延迟计算到收到 HTTP 响应头为止。
++
+ ## 已有部署升级
+ 
+ 先备份自己的代码与配置并校验资源版本。此版本的发布副本将默认路径改为当前用户/配置目录派生，不再假定某个 Linux 账号或私人 collection。已有部署应把原本需要的路径、`MEM_COLLECTION`、`MEM0_USER_ID`、`HOSINO_OWNER_OPENID` 等显式保留为环境变量；替换代码不会迁移或覆盖自己的数据。进程重启后旧内存登录 cookie 失效，需要重新登录。
+diff --git a/link-reachability.mjs b/link-reachability.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..810502ddbb074ad9c0401966ce110021da395a65
+--- /dev/null
++++ b/link-reachability.mjs
+@@ -0,0 +1,91 @@
++import { Agent, get } from "node:https";
++import { unconfiguredReachability } from "./link-status.mjs";
++
++const sampleLimit = 2048;
++const maxAgeMs = 4 * 60_000;
++const agent = new Agent({ keepAlive: false });
++
++function readSample(body, now) {
++  try {
++    const { status, sampledAt, delayMs, httpStatus } = JSON.parse(body);
++    if (!["reachable", "timeout", "error"].includes(status)) return null;
++    if (!Number.isSafeInteger(sampledAt) || sampledAt < 1 || sampledAt > now + 30_000) return null;
++    if (delayMs !== null && (!Number.isInteger(delayMs) || delayMs < 0 || delayMs > 60_000)) return null;
++    if (httpStatus !== null && (!Number.isInteger(httpStatus) || httpStatus < 100 || httpStatus > 599)) return null;
++    return { status, sampledAt, delayMs, httpStatus };
++  } catch {
++    return null;
++  }
++}
++
++function fetchSample(url, timeoutMs) {
++  const signal = AbortSignal.timeout(timeoutMs);
++  const started = performance.now();
++  return new Promise(resolve => {
++    let reverse;
++    const request = get(url, { agent, signal }, response => {
++      const httpStatus = response.statusCode;
++      reverse = {
++        status: httpStatus >= 200 && httpStatus < 500 ? "reachable" : "error",
++        sampledAt: Date.now(),
++        delayMs: Math.round(performance.now() - started),
++        httpStatus,
++      };
++      if (httpStatus !== 200) {
++        response.destroy();
++        resolve({ reverse });
++        return;
++      }
++
++      let bytes = 0;
++      const chunks = [];
++      response.on("data", chunk => {
++        bytes += chunk.length;
++        if (bytes > sampleLimit) {
++          response.destroy();
++          resolve({ reverse });
++          return;
++        }
++        chunks.push(chunk);
++      });
++      response.once("end", () => resolve({ reverse, body: Buffer.concat(chunks).toString("utf8") }));
++      response.once("error", () => resolve({ reverse }));
++      response.once("close", () => resolve({ reverse }));
++    });
++    request.once("error", () => resolve({
++      reverse: reverse || {
++        status: signal.aborted ? "timeout" : "error",
++        sampledAt: Date.now(),
++        delayMs: null,
++        httpStatus: null,
++      },
++    }));
++  });
++}
++
++export function createLinkReachability({ sampleUrl, timeoutMs = 5_000 } = {}) {
++  let url;
++  try {
++    const candidate = new URL(sampleUrl);
++    if (candidate.protocol === "https:" && !candidate.username && !candidate.password && !candidate.hash) url = candidate;
++  } catch {}
++
++  let lastForward;
++  return async () => {
++    if (!url) return unconfiguredReachability();
++    const { reverse, body } = await fetchSample(url, timeoutMs);
++    const now = Date.now();
++    const sample = readSample(body, now);
++    if (sample && (!lastForward || sample.sampledAt >= lastForward.sampledAt)) lastForward = sample;
++    const forward = lastForward && now - lastForward.sampledAt > maxAgeMs
++      ? { ...lastForward, status: "stale" }
++      : lastForward || { status: "pending", sampledAt: null, delayMs: null, httpStatus: null };
++
++    return {
++      configured: true,
++      status: "sampled",
++      sampledAt: reverse.sampledAt,
++      directions: { beijingToLosAngeles: forward, losAngelesToBeijing: reverse },
++    };
++  };
++}
+diff --git a/public/app.js b/public/app.js
+index ad3097466e787a846576e6d947beb6cca9cdf50d..fd8c5616af458438f32e0a7501d21f1e948e230e 100644
+--- a/public/app.js
++++ b/public/app.js
+@@ -1041,6 +1041,33 @@ function reachabilityDisplay(r) {
+   return { label: d.verdict || d.status || "未知", tone: "warn", note: d.message || "" };
+ }
+ 
++function renderReachability(r, { esc, fmtTime }) {
++  if (!r?.directions) {
++    const reach = reachabilityDisplay(r);
++    return `<div class="ln reach"><div class="ln-top"><span class="link-dot ${reach.tone === "ok" ? "on" : "idle"}"></span><div class="grow"><b>大陆可达性</b><div class="faint" style="font-size:12.5px">${esc(reach.label)} · ${esc(reach.note)}</div></div></div></div>`;
++  }
++
++  const states = new Map([
++    ["reachable", ["可达", "on"]],
++    ["timeout", ["超时", "idle"]],
++    ["error", ["探测失败", "off"]],
++    ["stale", ["数据过期", "idle"]],
++    ["unconfigured", ["未配置", "idle"]],
++    ["pending", ["待采样", "idle"]],
++  ]);
++  const row = (name, result = {}) => {
++    const { status, delayMs, sampledAt, httpStatus } = result ?? {};
++    const [label, tone] = states.get(status ?? "pending") || ["未知", "idle"];
++    const details = [label];
++    if (Number.isFinite(delayMs) && delayMs >= 0) details.push(`${Math.round(delayMs)} ms`);
++    if (Number.isInteger(httpStatus) && httpStatus >= 100 && httpStatus <= 599) details.push(`HTTP ${httpStatus}`);
++    const time = Number.isFinite(sampledAt) && sampledAt > 0 ? fmtTime(sampledAt) : "";
++    if (time) details.push(`采样于 ${time}`);
++    return `<div class="ln-top"><span class="link-dot ${tone}" aria-hidden="true"></span><div class="grow"><b>${esc(name)}</b><div class="faint" style="font-size:12.5px">${esc(details.join(" · "))}</div></div></div>`;
++  };
++  return `<div class="ln reach"><b>北京 ↔ 洛杉矶</b>${row("北京 → 洛杉矶", r.directions.beijingToLosAngeles)}${row("洛杉矶 → 北京", r.directions.losAngelesToBeijing)}</div>`;
++}
++
+ function renderLinkCard(d, h) {
+   const esc = h.esc, scrub = h.scrub, pill = h.pill, ic = h.ic, bytes = h.bytes, fmtTime = h.fmtTime;
+   d = d || {};
+@@ -1056,7 +1083,8 @@ function renderLinkCard(d, h) {
+   const overall = allDown ? ["连不上", "bad"] : xOn === false ? ["主线路停了", "bad"] : bakBad ? ["部分异常", "warn"] : d.error ? ["部分数据缺失", "warn"] : ["运行中", "ok"];
+   const errBox = d.error ? `<div class="link-err">⚠️ ${allDown ? "暂时拿不到线路状态" : "有一部分信息没取到"}：${esc(scrub(d.error))}</div>` : "";
+   const head = sub => `<div class="link-h"><div class="avatar">${ic("shield")}</div><div class="grow"><b>线路状态</b><div class="faint" style="font-size:13px">${sub}</div></div>${pill(overall[0], overall[1], overall[1] === "ok")}</div>`;
+-  if (allDown && !instances) return `<div class="card link">${head("先别担心，可能只是查询超时，过一会儿会自动再看")}${errBox}</div>`;
++  const reachHtml = renderReachability(d.reachability, { esc, fmtTime });
++  if (allDown && !instances) return `<div class="card link">${head("先别担心，可能只是查询超时，过一会儿会自动再看")}${d.reachability?.directions ? reachHtml : ""}${errBox}</div>`;
+   const up = s => { if (!has(s)) return null; const dd = Math.floor(s / 86400), hh = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return dd ? `${dd} 天 ${hh} 小时` : hh ? `${hh} 小时 ${m} 分` : `${m} 分钟`; };
+   const kv = (k, v, mono) => has(v) ? `<dt>${k}</dt><dd${mono ? ' class="mono"' : ""}>${v}</dd>` : "";
+   const list = a => Array.isArray(a) ? a.map(x => esc(scrub(typeof x === "object" ? x.tag || JSON.stringify(x) : x))).join("、") : esc(scrub(a));
+@@ -1100,9 +1128,6 @@ function renderLinkCard(d, h) {
+     </div>` : `<div class="link-m"><h3>主线路</h3><div class="big">—</div><div class="faint" style="font-size:12.5px">这次没取到主线路的数据</div></div>`;
+   }
+ 
+-  const reach = reachabilityDisplay(d.reachability);
+-  const reachHtml = `<div class="ln reach"><div class="ln-top"><span class="link-dot ${reach.tone === "ok" ? "on" : "idle"}"></span><div class="grow"><b>大陆可达性</b><div class="faint" style="font-size:12.5px">${esc(reach.label)} · ${esc(reach.note)}</div></div></div></div>`;
+-
+   const leftoverBaks = instances ? [] : baks;
+   const bakHtml = leftoverBaks.length ? `<div class="bak-row"><span class="faint" style="font-size:12.5px">备用线路</span>${leftoverBaks.map((w, i) => { const st = w.online === false ? ["off", "离线"] : w.peerOnline ? ["on", "在线"] : w.online ? ["idle", "在线 · 暂无设备握手"] : ["", "未知"]; const name = w.label || (i === 0 ? "LA" : "手机"); return `<span class="bak-chip" title="${esc(name + (w.port ? " · 端口 " + w.port : ""))}"><span class="link-dot ${st[0]}"></span>${esc(name)}<span class="faint">${st[1]}</span></span>`; }).join("")}</div>` : "";
+   const sampled = d.ts ? "更新于 " + fmtTime(d.ts) : "线路状态";
+diff --git a/public/index.html b/public/index.html
+index d911b90f939160e36be43421092fe1c464aa2d6f..5d7878e197c639b9e73bd587cbeeb75afda5e4af 100644
+--- a/public/index.html
++++ b/public/index.html
+@@ -21,6 +21,6 @@
+ <body>
+ <div id="app"></div>
+ <div id="toast" role="status" aria-live="polite"></div>
+-<script type="module" src="app.js?v=2026.12.3"></script>
++<script type="module" src="app.js?v=2026.12.3-link-reachability"></script>
+ </body>
+ </html>
+diff --git a/server.mjs b/server.mjs
+index dbcde8b7140f2545ef4997a29c9d063672940dd9..f1c9f0207e804813192e3210eb156279902c0da7 100644
+--- a/server.mjs
++++ b/server.mjs
+@@ -23,8 +23,9 @@ const sameOrigin = makeSameOrigin();
+ import { makeOpenAIApiUsage } from "./openai-api-usage.mjs"; // HOSINO-OPENAI-API-USAGE v1
+ import { makePersonaRuntime } from "./persona-runtime.mjs"; // HOSINO-PERSONA-RUNTIME v1
+ import { resolveXrayPort, listenEntries, countEstablished, xrayListenPorts } from "./xray-port.mjs"; // HOSINO-LINKPORT v1
+-import { assembleLinkStatus, resolveHy2Port, unconfiguredReachability } from "./link-status.mjs"; // HOSINO-LINK-REAL-STATUS v1
++import { assembleLinkStatus, resolveHy2Port } from "./link-status.mjs"; // HOSINO-LINK-REAL-STATUS v1
+ import { readProbeConfig, planProbeRun, knownLinkPorts, unconfiguredProbeResult } from "./link-probe.mjs";
++import { createLinkReachability } from "./link-reachability.mjs";
+ import { createServerStatusService } from "./server-status.mjs"; // HOSINO-SERVER-STATUS v1
+ import { makeAsr } from "./asr-mimo.mjs"; // HOSINO-ASR-MIMO v2
+ import { resolveQqSendTo, publicSessionDelivery } from "./qq-target-normalize.mjs"; // QQ-TARGET-NORMALIZE v1
+@@ -111,6 +112,8 @@ async function call(method, params = {}, timeout = 15000) {
+ }
+ const cache = new Map();
+ async function cached(key, ttl, fn) { const c = cache.get(key); if (c && c.t + ttl > Date.now()) return c.v; if (c?.p) return c.p; const p = fn().then(v => { cache.set(key, { t: Date.now(), v }); return v; }).catch(e => { cache.delete(key); throw e; }); cache.set(key, { ...(c || { t: 0 }), p, t: c?.t || 0 }); return p; }
++const checkLinkReachability = createLinkReachability({ sampleUrl: process.env.HOSINO_BEIJING_SAMPLE_URL });
++const linkReachability = () => cached("linkReachability", 30e3, checkLinkReachability);
+ 
+ // ---------- 脱敏 ----------
+ // HOSINO-REDACT v2（console-5features）：一套字段名规则，redact()（对象）和 redactText()（文本）共用。
+@@ -234,6 +237,7 @@ const runX = (cmd, args, t = 5000) => new Promise(r => execFile(cmd, args, { tim
+ const VPN_UNITS = ["openclaw-xray-reality", "openclaw-xray-reality-8444", "hysteria2-temp", "hysteria2-udp443", "openclaw-wireguard-la", "openclaw-wireguard-phone"];
+ const vpnStatus = () => cached("vpn", 30e3, async () => {
+   const errors = [], now = Date.now();
++  const reachability = linkReachability();
+   const shown = await Promise.all(VPN_UNITS.map(async name => { const x = await runX("systemctl", ["show", name, "-p", "ActiveState,SubState,ActiveEnterTimestamp,MainPID"]); const kv = Object.fromEntries(x.o.trim().split("\n").filter(Boolean).map(l => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)])); if (x.e) errors.push(name + ": " + x.e); const since = kv.ActiveEnterTimestamp ? Date.parse(kv.ActiveEnterTimestamp.replace(/ [A-Z]+$/, "")) || null : null; const pid = /^[1-9]\d*$/.test(kv.MainPID || "") ? +kv.MainPID : null; return { name, active: kv.ActiveState === "active", state: kv.ActiveState || null, sub: kv.SubState || null, since: kv.ActiveEnterTimestamp || null, sinceMs: since, pid }; }));
+   let wireguard = null, wgJson = null; const w = await runX("sudo", ["-n", "/usr/local/sbin/hosino-wg-status"]);
+   if (w.e) errors.push("wg: " + w.e); else try { const j = JSON.parse(w.o); wgJson = j; const nowSec = Math.floor(now / 1000); const ifs = (j.interfaces || []).map(i => ({ ...i, peers: (i.peers || []).map(p => ({ ...p, online: !!p.latestHandshake && nowSec - p.latestHandshake < 180, handshakeAgoSec: p.latestHandshake ? nowSec - p.latestHandshake : null })) })); wireguard = { interfaces: ifs, onlinePeers: ifs.reduce((a, i) => a + i.peers.filter(p => p.online).length, 0), totalPeers: ifs.reduce((a, i) => a + i.peers.length, 0) }; if (wgJson) wgJson = { ...wgJson, interfaces: ifs }; } catch (e) { errors.push("wg parse: " + e.message); }
+@@ -261,7 +265,7 @@ const vpnStatus = () => cached("vpn", 30e3, async () => {
+     wgJson,
+     hx,
+     xrayStatsApi: !!(cfg && "stats" in cfg && "api" in cfg) || !!(hx && hx.config && hx.config.statsApi),
+-    reachability: unconfiguredReachability(now),
++    reachability: await reachability,
+     errors,
+   });
+ });
+@@ -1003,7 +1007,7 @@ const R = {
+   "GET /api/vpn": async () => vpnStatus(),
+   "GET /api/link": async () => vpnStatus(), // 线路状态（与旧接口同一份数据；HOSINO-LINK-REAL-STATUS v1）
+   "GET /api/server-status": async () => serverStatusService.getStatus(), // HOSINO-SERVER-STATUS v1 只读，忽略 force/refresh
+-  "GET /api/link/reachability": async () => unconfiguredReachability(),
++  "GET /api/link/reachability": async () => linkReachability(),
+   "POST /api/link/reachability/run": W("link.reachability.run", b => `${String(b?.host || "").slice(0, 64)} ${(Array.isArray(b?.protos) ? b.protos : []).join(",")}`.slice(0, 200), async b => {
+     const cfg = readProbeConfig(process.env);
+     if (!cfg.configured) return unconfiguredProbeResult();
+diff --git a/tools/sample-link-reachability.py b/tools/sample-link-reachability.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..ae67b92e0f6ae649b59caa3f2c288b8a9effb7e3
+--- /dev/null
++++ b/tools/sample-link-reachability.py
+@@ -0,0 +1,92 @@
++#!/usr/bin/env python3
++"""Sample a fixed HTTPS endpoint and atomically publish the latest result."""
++
++import argparse
++from contextlib import closing
++import http.client
++import json
++import math
++from pathlib import Path
++from queue import Empty, Queue
++import tempfile
++from threading import Thread
++import time
++from urllib.parse import urlsplit
++
++
++def check_https(target, timeout, replies):
++    started = time.monotonic()
++    path = target.path or "/"
++    if target.query:
++        path += "?" + target.query
++
++    port = target.port or 443
++    try:
++        with closing(http.client.HTTPSConnection(target.hostname, port, timeout=timeout)) as conn:
++            conn.request("GET", path, headers={"Connection": "close", "User-Agent": "hosino-link-probe"})
++            with conn.getresponse() as response:
++                delay_ms = round((time.monotonic() - started) * 1000)
++                status = "reachable" if 200 <= response.status < 500 else "error"
++                replies.put((status, delay_ms, response.status))
++    except TimeoutError:
++        replies.put(("timeout", None, None))
++    except (OSError, ValueError, http.client.HTTPException):
++        replies.put(("error", None, None))
++
++
++def sample(target, timeout):
++    # Bound the whole sample, including DNS and a slow response header.
++    replies = Queue()
++    Thread(target=check_https, args=(target, timeout, replies), daemon=True).start()
++    try:
++        status, delay_ms, http_status = replies.get(timeout=timeout)
++    except Empty:
++        status, delay_ms, http_status = "timeout", None, None
++
++    return {
++        "status": status,
++        "sampledAt": time.time_ns() // 1_000_000,
++        "delayMs": delay_ms,
++        "httpStatus": http_status,
++    }
++
++
++def publish(path, result):
++    temporary = None
++    try:
++        with tempfile.NamedTemporaryFile(
++            mode="w", encoding="utf-8", prefix=".link-reachability-", dir=path.parent, delete=False
++        ) as output:
++            temporary = Path(output.name)
++            json.dump(result, output, separators=(",", ":"))
++            output.write("\n")
++        temporary.chmod(0o640)
++        temporary.replace(path)
++    finally:
++        if temporary is not None:
++            temporary.unlink(missing_ok=True)
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("target_https_url")
++    parser.add_argument("output_json", type=Path)
++    parser.add_argument("--timeout", type=float, default=5.0, help="maximum sample time in seconds")
++    args = parser.parse_args()
++
++    try:
++        target = urlsplit(args.target_https_url)
++        port = target.port
++    except ValueError:
++        parser.error("invalid target URL")
++    if (target.scheme != "https" or not target.hostname or port == 0
++            or target.username is not None or target.password is not None or target.fragment):
++        parser.error("pass an HTTPS URL without credentials or a fragment")
++    if not math.isfinite(args.timeout) or args.timeout <= 0:
++        parser.error("timeout must be a positive number of seconds")
++
++    publish(args.output_json, sample(target, args.timeout))
++
++
++if __name__ == "__main__":
++    main()

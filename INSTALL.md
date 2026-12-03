@@ -46,6 +46,7 @@ npm ci --omit=dev
 | `HS_VOICES_DATA` | 状态根目录下 `console-data/voices` |
 | `HOSINO_USAGE_STATE_DIR` | 默认配置文件所在目录；读取所有 agent 的已保留 usage |
 | `HOSINO_USAGE_PRICE_FILE` | 可选精确 provider/model 自定义价格 JSON，始终标记非官方 |
+| `HOSINO_BEIJING_SAMPLE_URL` | 可选北京探测结果的固定 HTTPS 地址，启用北京与洛杉矶双向可达性 |
 
 用自己的密码在本地生成哈希（输入不回显，不将明文写入文件或命令参数）：
 
@@ -59,6 +60,16 @@ npm start
 ```
 
 通过自己的 **HTTPS 同源反向代理**访问：登录 cookie 带 Secure/HttpOnly/SameSite=Strict，不能把本地纯 HTTP 浏览器登录当作正式部署配置。不要开放未经 HTTPS 保护的控制台或去掉原有鉴权。
+
+### 北京与洛杉矶双向可达性
+
+在北京以现有服务的低权限账户每分钟运行一次以下命令。结果目录需提前创建，并允许该账户写入、HTTPS 服务读取。
+
+```bash
+python3 tools/sample-link-reachability.py https://your-la-console.example/ /var/lib/hosino-link-probe/latest.json
+```
+
+用北京现有的 HTTPS 服务把该文件提供在一个固定路径，仅允许洛杉矶探测主机访问，并设置 `Cache-Control: no-store`。将该路径的 URL 设为洛杉矶控制台的 `HOSINO_BEIJING_SAMPLE_URL`。控制台读取它时同时采样洛杉矶到北京的 HTTPS 状态。若无法取到北京的新样本，最后一次北京到洛杉矶的结果会保留，并在超过四分钟后标为过期。两项结果各自带采样时间，延迟计算到收到 HTTP 响应头为止。
 
 ## 已有部署升级
 

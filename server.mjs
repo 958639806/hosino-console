@@ -23,8 +23,9 @@ const sameOrigin = makeSameOrigin();
 import { makeOpenAIApiUsage } from "./openai-api-usage.mjs"; // HOSINO-OPENAI-API-USAGE v1
 import { makePersonaRuntime } from "./persona-runtime.mjs"; // HOSINO-PERSONA-RUNTIME v1
 import { resolveXrayPort, listenEntries, countEstablished, xrayListenPorts } from "./xray-port.mjs"; // HOSINO-LINKPORT v1
-import { assembleLinkStatus, resolveHy2Port, unconfiguredReachability } from "./link-status.mjs"; // HOSINO-LINK-REAL-STATUS v1
+import { assembleLinkStatus, resolveHy2Port } from "./link-status.mjs"; // HOSINO-LINK-REAL-STATUS v1
 import { readProbeConfig, planProbeRun, knownLinkPorts, unconfiguredProbeResult } from "./link-probe.mjs";
+import { createLinkReachability } from "./link-reachability.mjs";
 import { createServerStatusService } from "./server-status.mjs"; // HOSINO-SERVER-STATUS v1
 import { makeAsr } from "./asr-mimo.mjs"; // HOSINO-ASR-MIMO v2
 import { resolveQqSendTo, publicSessionDelivery } from "./qq-target-normalize.mjs"; // QQ-TARGET-NORMALIZE v1
@@ -111,6 +112,8 @@ async function call(method, params = {}, timeout = 15000) {
 }
 const cache = new Map();
 async function cached(key, ttl, fn) { const c = cache.get(key); if (c && c.t + ttl > Date.now()) return c.v; if (c?.p) return c.p; const p = fn().then(v => { cache.set(key, { t: Date.now(), v }); return v; }).catch(e => { cache.delete(key); throw e; }); cache.set(key, { ...(c || { t: 0 }), p, t: c?.t || 0 }); return p; }
+const checkLinkReachability = createLinkReachability({ sampleUrl: process.env.HOSINO_BEIJING_SAMPLE_URL });
+const linkReachability = () => cached("linkReachability", 30e3, checkLinkReachability);
 
 // ---------- 脱敏 ----------
 // HOSINO-REDACT v2（console-5features）：一套字段名规则，redact()（对象）和 redactText()（文本）共用。
@@ -234,6 +237,7 @@ const runX = (cmd, args, t = 5000) => new Promise(r => execFile(cmd, args, { tim
 const VPN_UNITS = ["openclaw-xray-reality", "openclaw-xray-reality-8444", "hysteria2-temp", "hysteria2-udp443", "openclaw-wireguard-la", "openclaw-wireguard-phone"];
 const vpnStatus = () => cached("vpn", 30e3, async () => {
   const errors = [], now = Date.now();
+  const reachability = linkReachability();
   const shown = await Promise.all(VPN_UNITS.map(async name => { const x = await runX("systemctl", ["show", name, "-p", "ActiveState,SubState,ActiveEnterTimestamp,MainPID"]); const kv = Object.fromEntries(x.o.trim().split("\n").filter(Boolean).map(l => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)])); if (x.e) errors.push(name + ": " + x.e); const since = kv.ActiveEnterTimestamp ? Date.parse(kv.ActiveEnterTimestamp.replace(/ [A-Z]+$/, "")) || null : null; const pid = /^[1-9]\d*$/.test(kv.MainPID || "") ? +kv.MainPID : null; return { name, active: kv.ActiveState === "active", state: kv.ActiveState || null, sub: kv.SubState || null, since: kv.ActiveEnterTimestamp || null, sinceMs: since, pid }; }));
   let wireguard = null, wgJson = null; const w = await runX("sudo", ["-n", "/usr/local/sbin/hosino-wg-status"]);
   if (w.e) errors.push("wg: " + w.e); else try { const j = JSON.parse(w.o); wgJson = j; const nowSec = Math.floor(now / 1000); const ifs = (j.interfaces || []).map(i => ({ ...i, peers: (i.peers || []).map(p => ({ ...p, online: !!p.latestHandshake && nowSec - p.latestHandshake < 180, handshakeAgoSec: p.latestHandshake ? nowSec - p.latestHandshake : null })) })); wireguard = { interfaces: ifs, onlinePeers: ifs.reduce((a, i) => a + i.peers.filter(p => p.online).length, 0), totalPeers: ifs.reduce((a, i) => a + i.peers.length, 0) }; if (wgJson) wgJson = { ...wgJson, interfaces: ifs }; } catch (e) { errors.push("wg parse: " + e.message); }
@@ -261,7 +265,7 @@ const vpnStatus = () => cached("vpn", 30e3, async () => {
     wgJson,
     hx,
     xrayStatsApi: !!(cfg && "stats" in cfg && "api" in cfg) || !!(hx && hx.config && hx.config.statsApi),
-    reachability: unconfiguredReachability(now),
+    reachability: await reachability,
     errors,
   });
 });
@@ -1003,7 +1007,7 @@ const R = {
   "GET /api/vpn": async () => vpnStatus(),
   "GET /api/link": async () => vpnStatus(), // 线路状态（与旧接口同一份数据；HOSINO-LINK-REAL-STATUS v1）
   "GET /api/server-status": async () => serverStatusService.getStatus(), // HOSINO-SERVER-STATUS v1 只读，忽略 force/refresh
-  "GET /api/link/reachability": async () => unconfiguredReachability(),
+  "GET /api/link/reachability": async () => linkReachability(),
   "POST /api/link/reachability/run": W("link.reachability.run", b => `${String(b?.host || "").slice(0, 64)} ${(Array.isArray(b?.protos) ? b.protos : []).join(",")}`.slice(0, 200), async b => {
     const cfg = readProbeConfig(process.env);
     if (!cfg.configured) return unconfiguredProbeResult();

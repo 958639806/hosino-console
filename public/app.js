@@ -1041,6 +1041,33 @@ function reachabilityDisplay(r) {
   return { label: d.verdict || d.status || "未知", tone: "warn", note: d.message || "" };
 }
 
+function renderReachability(r, { esc, fmtTime }) {
+  if (!r?.directions) {
+    const reach = reachabilityDisplay(r);
+    return `<div class="ln reach"><div class="ln-top"><span class="link-dot ${reach.tone === "ok" ? "on" : "idle"}"></span><div class="grow"><b>大陆可达性</b><div class="faint" style="font-size:12.5px">${esc(reach.label)} · ${esc(reach.note)}</div></div></div></div>`;
+  }
+
+  const states = new Map([
+    ["reachable", ["可达", "on"]],
+    ["timeout", ["超时", "idle"]],
+    ["error", ["探测失败", "off"]],
+    ["stale", ["数据过期", "idle"]],
+    ["unconfigured", ["未配置", "idle"]],
+    ["pending", ["待采样", "idle"]],
+  ]);
+  const row = (name, result = {}) => {
+    const { status, delayMs, sampledAt, httpStatus } = result ?? {};
+    const [label, tone] = states.get(status ?? "pending") || ["未知", "idle"];
+    const details = [label];
+    if (Number.isFinite(delayMs) && delayMs >= 0) details.push(`${Math.round(delayMs)} ms`);
+    if (Number.isInteger(httpStatus) && httpStatus >= 100 && httpStatus <= 599) details.push(`HTTP ${httpStatus}`);
+    const time = Number.isFinite(sampledAt) && sampledAt > 0 ? fmtTime(sampledAt) : "";
+    if (time) details.push(`采样于 ${time}`);
+    return `<div class="ln-top"><span class="link-dot ${tone}" aria-hidden="true"></span><div class="grow"><b>${esc(name)}</b><div class="faint" style="font-size:12.5px">${esc(details.join(" · "))}</div></div></div>`;
+  };
+  return `<div class="ln reach"><b>北京 ↔ 洛杉矶</b>${row("北京 → 洛杉矶", r.directions.beijingToLosAngeles)}${row("洛杉矶 → 北京", r.directions.losAngelesToBeijing)}</div>`;
+}
+
 function renderLinkCard(d, h) {
   const esc = h.esc, scrub = h.scrub, pill = h.pill, ic = h.ic, bytes = h.bytes, fmtTime = h.fmtTime;
   d = d || {};
@@ -1056,7 +1083,8 @@ function renderLinkCard(d, h) {
   const overall = allDown ? ["连不上", "bad"] : xOn === false ? ["主线路停了", "bad"] : bakBad ? ["部分异常", "warn"] : d.error ? ["部分数据缺失", "warn"] : ["运行中", "ok"];
   const errBox = d.error ? `<div class="link-err">⚠️ ${allDown ? "暂时拿不到线路状态" : "有一部分信息没取到"}：${esc(scrub(d.error))}</div>` : "";
   const head = sub => `<div class="link-h"><div class="avatar">${ic("shield")}</div><div class="grow"><b>线路状态</b><div class="faint" style="font-size:13px">${sub}</div></div>${pill(overall[0], overall[1], overall[1] === "ok")}</div>`;
-  if (allDown && !instances) return `<div class="card link">${head("先别担心，可能只是查询超时，过一会儿会自动再看")}${errBox}</div>`;
+  const reachHtml = renderReachability(d.reachability, { esc, fmtTime });
+  if (allDown && !instances) return `<div class="card link">${head("先别担心，可能只是查询超时，过一会儿会自动再看")}${d.reachability?.directions ? reachHtml : ""}${errBox}</div>`;
   const up = s => { if (!has(s)) return null; const dd = Math.floor(s / 86400), hh = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return dd ? `${dd} 天 ${hh} 小时` : hh ? `${hh} 小时 ${m} 分` : `${m} 分钟`; };
   const kv = (k, v, mono) => has(v) ? `<dt>${k}</dt><dd${mono ? ' class="mono"' : ""}>${v}</dd>` : "";
   const list = a => Array.isArray(a) ? a.map(x => esc(scrub(typeof x === "object" ? x.tag || JSON.stringify(x) : x))).join("、") : esc(scrub(a));
@@ -1099,9 +1127,6 @@ function renderLinkCard(d, h) {
       </div>
     </div>` : `<div class="link-m"><h3>主线路</h3><div class="big">—</div><div class="faint" style="font-size:12.5px">这次没取到主线路的数据</div></div>`;
   }
-
-  const reach = reachabilityDisplay(d.reachability);
-  const reachHtml = `<div class="ln reach"><div class="ln-top"><span class="link-dot ${reach.tone === "ok" ? "on" : "idle"}"></span><div class="grow"><b>大陆可达性</b><div class="faint" style="font-size:12.5px">${esc(reach.label)} · ${esc(reach.note)}</div></div></div></div>`;
 
   const leftoverBaks = instances ? [] : baks;
   const bakHtml = leftoverBaks.length ? `<div class="bak-row"><span class="faint" style="font-size:12.5px">备用线路</span>${leftoverBaks.map((w, i) => { const st = w.online === false ? ["off", "离线"] : w.peerOnline ? ["on", "在线"] : w.online ? ["idle", "在线 · 暂无设备握手"] : ["", "未知"]; const name = w.label || (i === 0 ? "LA" : "手机"); return `<span class="bak-chip" title="${esc(name + (w.port ? " · 端口 " + w.port : ""))}"><span class="link-dot ${st[0]}"></span>${esc(name)}<span class="faint">${st[1]}</span></span>`; }).join("")}</div>` : "";

@@ -39,6 +39,7 @@ export async function readModelCatalog(call, sessionKey) {
       available: choice.available,
       manualSelectionAllowed: choice.manualSelectionAllowed,
     })),
+    thinkingLevels: m.thinkingLevels,
     thinkingDefault: m.thinkingDefault,
   }));
   const policy = result.modelSelectionPolicy;

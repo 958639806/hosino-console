@@ -78,6 +78,8 @@ test('model management and native CLI enforce chat policy on create, apply, roll
   await writeFile(path.join(backupDir, backupId + '.json'), JSON.stringify({ diff: [{ keys: ['agents', 'defaults', 'model', 'primary'], before: 'local/private', after: 'local/current' }] }));
 
   let manualTestAllowed = true;
+  let thinkingLevel = 'low';
+  const thinkingLevels = [{ id: 'off', label: 'Disabled' }, { id: 'low', label: 'Low' }];
   const seen = [];
   const modelConfig = {
     models: { providers: { local: { models: [{ id: 'private' }, { id: 'test' }] } } },
@@ -92,11 +94,17 @@ test('model management and native CLI enforce chat policy on create, apply, roll
       const { id, method, params } = JSON.parse(raw);
       seen.push({ method, params });
       if (method === 'connect') policyCap = params.caps?.includes('model-selection-policy') === true;
+      if (method === 'sessions.patch') {
+        assert.deepEqual(params, { key: sessionKey, thinkingLevel: 'off' });
+        thinkingLevel = params.thinkingLevel;
+      }
       const responses = {
+        'sessions.patch': { ok: true },
+        'sessions.list': { sessions: [{ key: sessionKey, thinkingLevel, thinkingLevels }], totalCount: 1 },
         connect: { type: 'hello-ok', protocol: 4, features: { methods: [] } },
         'models.list': { models: [
           { provider: 'local', id: 'auto', available: true, ...(policyCap && { manualSelectionAllowed: false }) },
-          { provider: 'local', id: 'test', ...(policyCap && { manualSelectionAllowed: manualTestAllowed }) },
+          { provider: 'local', id: 'test', thinkingLevels, ...(policyCap && { manualSelectionAllowed: manualTestAllowed }) },
         ], ...(policyCap && { modelSelectionPolicy: { restricted: true, defaultModel: null } }) },
         'config.get': { valid: true, config: modelConfig, hash: 'fixture' },
         'config.schema.lookup': { reloadKind: 'hot' },
@@ -143,6 +151,12 @@ test('model management and native CLI enforce chat policy on create, apply, roll
   }
   const catalog = await get('/api/models?sessionKey=' + encodeURIComponent(sessionKey));
   assert.equal(catalog.models[0].manualSelectionAllowed, false);
+  assert.deepEqual(catalog.models.find(m => m.id === 'test').thinkingLevels, thinkingLevels);
+  const before = (await get('/api/sessions')).sessions[0];
+  assert.equal(before.thinkingLevel, 'low');
+  assert.deepEqual(before.thinkingLevels, thinkingLevels);
+  assert.equal((await post('/api/patch', { key: sessionKey, thinkingLevel: 'off' })).status, 200);
+  assert.equal((await get('/api/sessions')).sessions[0].thinkingLevel, 'off');
   assert.deepEqual(catalog.modelSelectionPolicy, { restricted: true, defaultModel: null });
   assert.ok(seen.some(r => r.method === 'models.list' && r.params.sessionKey === sessionKey));
   const managed = await get('/api/models/manage');

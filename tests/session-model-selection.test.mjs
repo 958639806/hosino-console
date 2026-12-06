@@ -9,7 +9,7 @@ const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
 const modelSettings = app.slice(app.indexOf("const cxDefRt"), app.indexOf("// ---------- 会话 ⋯ 菜单"));
 const codex = { provider: "openai", id: "gpt-6-luna", runtime: "codex" };
 const apiModel = { provider: "openai-api", id: "gpt-6-luna" };
-const session = { key: "agent:main:qqbot:group:fixture", model: codex.id, modelProvider: codex.provider, thinkingLevel: "low", agentRuntime: "codex" };
+const session = { key: "agent:main:qqbot:group:fixture", model: codex.id, modelProvider: codex.provider, thinkingLevel: "low", thinkingLevels: [{ id: "low", label: "Low" }, { id: "high", label: "High" }], agentRuntime: "codex" };
 
 function setup(sess, models, policy, defaults) {
   const calls = [];
@@ -151,6 +151,79 @@ test("a model available through the current alternative runtime keeps the sessio
   form.choose("openai-api/gpt-6-luna");
   await form.submit();
   assert.deepEqual(form.calls, [{ model: "openai-api/gpt-6-luna" }]);
+});
+
+test("Luna off uses the OpenClaw level ID and reopens as a saved choice", async () => {
+  const levels = [{ id: "off", label: "Disabled" }, { id: "low", label: "Low" }];
+  const model = { ...codex, thinkingLevels: levels };
+  const saved = { ...session, thinkingLevels: levels };
+  const first = setup(saved, [model]);
+  const off = first.form.querySelector('[data-t="off"]');
+  assert.equal(off.textContent, "关闭思考");
+  assert.equal(off.getAttribute("aria-pressed"), "false");
+  assert.equal(first.form.querySelector('[data-t="low"]').textContent, "低");
+  first.think("off");
+  await first.submit();
+  assert.deepEqual(first.calls, [{ thinkingLevel: "off" }]);
+
+  const reopened = setup({ ...saved, ...first.calls[0] }, [model]);
+  assert.equal(reopened.form.querySelector('[data-t="off"]').getAttribute("aria-pressed"), "true");
+  await reopened.submit();
+  assert.deepEqual(reopened.calls, []);
+  reopened.think("low");
+  await reopened.submit();
+  assert.deepEqual(reopened.calls, [{ thinkingLevel: "low" }]);
+});
+
+test("a missing native off level is unavailable on Luna even when legacy labels or the API catalog suggest off", async () => {
+  const levels = [{ id: "low", label: "Low" }];
+  const api = { ...apiModel, thinkingLevels: [{ id: "off", label: "Off" }, { id: "high", label: "High" }] };
+  const inherited = { ...session, thinkingLevel: undefined, thinkingDefault: "low", thinkingLevels: levels, thinkingOptions: ["low", "off"] };
+  const menu = setup(inherited, [{ ...codex, thinkingLevels: api.thinkingLevels }, api]);
+  assert.ok(menu.form.querySelector('[data-t="off"]').disabled);
+  assert.equal(menu.form.querySelector('[aria-pressed="true"]'), null);
+  assert.match(menu.form.textContent, /跟随模型默认：低/);
+  await menu.submit();
+  assert.deepEqual(menu.calls, []);
+  menu.choose("openai-api/gpt-6-luna");
+  assert.equal(menu.form.querySelector('[data-t="off"]').disabled, false);
+  menu.think("off");
+  menu.choose("openai/gpt-6-luna");
+  assert.ok(menu.form.querySelector('[data-t="off"]').disabled);
+  await menu.submit();
+  assert.deepEqual(menu.calls, []);
+
+  const old = setup({ ...inherited, thinkingLevels: undefined, thinkingOptions: ["off", "LOW power", "medium", "none"] }, [codex]);
+  assert.ok(old.form.querySelector('[data-t="off"]').disabled);
+  assert.ok(old.form.querySelector('[data-t="medium"]'));
+  assert.equal(old.form.querySelector('[data-t="none"], [data-t="LOW power"]'), null);
+});
+
+test("switching models clears an unsupported stored level, keeps compatible levels and drops stale drafts", async () => {
+  const source = { ...session, thinkingLevel: "off", thinkingLevels: [{ id: "off" }, { id: "low" }] };
+  const other = { ...apiModel, thinkingLevels: [{ id: "medium" }, { id: "high" }] };
+  const menu = setup(source, [codex, other]);
+  menu.think("low");
+  menu.choose("openai-api/gpt-6-luna");
+  assert.equal(menu.form.querySelector('[data-t="off"], [data-t="low"]'), null);
+  await menu.submit();
+  assert.deepEqual(menu.calls, [{ model: "openai-api/gpt-6-luna", agentRuntime: null, thinkingLevel: null }]);
+
+  const keep = setup({ ...source, thinkingLevel: "medium" }, [codex, other]);
+  keep.choose("openai-api/gpt-6-luna");
+  await keep.submit();
+  assert.deepEqual(keep.calls, [{ model: "openai-api/gpt-6-luna", agentRuntime: null }]);
+
+  const unchangedRoute = setup({ ...session, thinkingLevel: "off" }, [codex], null, { modelProvider: "openai", model: "gpt-6-luna" });
+  unchangedRoute.choose("");
+  await unchangedRoute.submit();
+  assert.deepEqual(unchangedRoute.calls, [{ model: null }]);
+
+  const inherited = setup({ ...session, thinkingLevel: undefined, thinkingLevels: undefined, thinkingOptions: undefined }, [codex, apiModel]);
+  inherited.choose("openai-api/gpt-6-luna");
+  assert.equal(inherited.form.querySelector("[data-t]"), null);
+  await inherited.submit();
+  assert.deepEqual(inherited.calls, [{ model: "openai-api/gpt-6-luna", agentRuntime: null }]);
 });
 
 test("only the latest session model request can open a picker on the current route", async () => {

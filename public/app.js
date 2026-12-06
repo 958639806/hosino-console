@@ -823,6 +823,16 @@ const cxIsAcp = k => /(^|:)acp(:|$)/i.test(String(k || ""));
 // /api/sessions 返回 runtimeSelectionLocked（模型锁定或 ACP 会话）和 modelSelectionLocked（仅模型锁定）；key 正则只作兜底
 const cxIsLocked = s => s?.modelSelectionLocked === true || CX_LOCKED.has(s?.key);
 const cxRtLocked = s => s?.runtimeSelectionLocked === true || cxIsAcp(s?.key) || cxIsLocked(s);
+const cxThinkingLabels = { off: "关闭思考", minimal: "极少", low: "低", medium: "适中", high: "深度", xhigh: "极深", max: "最高", ultra: "超高", adaptive: "自适应" };
+function cxThinkingLevels(session, model) {
+  const levels = session?.thinkingLevels ?? model?.thinkingLevels;
+  if (Array.isArray(levels)) return levels.filter(level => typeof level?.id === "string" && level.id && level.id !== "none");
+  // Older gateways only expose display labels. Only a canonical ID is safe to submit.
+  const legacy = session?.thinkingOptions;
+  if (!Array.isArray(legacy)) return null;
+  return legacy.filter(id => Object.hasOwn(cxThinkingLabels, id) && !(id === "off" && model && cxModelRef(model) === "openai/gpt-6-luna"))
+    .map(id => ({ id }));
+}
 let latestModelMenu = 0;
 async function openSessionModels(sess, defaults) {
   const request = ++latestModelMenu, generation = routeGeneration;
@@ -834,8 +844,6 @@ async function openSessionModels(sess, defaults) {
   }
 }
 function tuneSheet(sess, models, defaults, policy) {
-  const thinks = sess.thinkingOptions?.length ? sess.thinkingOptions : ["off", "minimal", "low", "medium", "high"];
-  const thinkZh = { off: "关闭", minimal: "极少", low: "少量", medium: "适中", high: "深度", xhigh: "极深", adaptive: "自适应" };
   const effectiveModel = cxProviderModel(sess.modelProvider, sess.model);
   const storedModel = sess.modelOverrideSource === null ? "" : effectiveModel;
   const catalog = new Map(models.filter(m => m.manualSelectionAllowed !== false).map(m => [cxModelRef(m), m]).filter(([ref]) => ref));
@@ -852,13 +860,43 @@ function tuneSheet(sess, models, defaults, policy) {
     ${active && active !== effectiveModel ? `<div class="faint cx-note">当前实际运行 · ${esc(active)}</div>` : ""}
     ${mis ? `<div class="cx-mis" id="cxmis"><span>⚠ 现在的引擎是 ${esc(cxRtName(sess.agentRuntime))}，和 ${esc(curM?.name || curM?.id || "这个模型")} 不配套</span><button type="button" class="btn sm" data-rtauto>改回自动</button></div>` : ""}
     <div class="faint cx-note">${cxIsLocked(sess) ? "这个会话的模型被锁定了，这里只能调思考强度。" : noRt ? "这是 ACP 会话，模型和引擎由 ACP 那边管理。" : "换模型时会自动配好引擎，不用自己选。"}</div>
-    <label class="field"><span>思考强度</span><div class="seg" role="group">${thinks.map(t => `<button type="button" data-t="${esc(t)}" aria-pressed="${t === (sess.thinkingLevel || sess.thinkingDefault)}">${esc(thinkZh[t] || t)}</button>`).join("")}</div></label>
+    <div class="field"><span>思考强度</span><div class="seg" role="group" aria-label="思考强度" data-thinking></div><small class="faint" data-thinking-note></small></div>
     <div style="display:flex;gap:10px;margin-top:20px"><button type="button" class="btn" data-close style="flex:1">取消</button><button class="btn primary" style="flex:2">保存</button></div></form>`, (el, close) => {
-    let think = sess.thinkingLevel || sess.thinkingDefault;
     const model = el.querySelector('select[name="model"]');
     let modelChanged = false;
-    model.onchange = () => { modelChanged = true; };
-    el.querySelectorAll("[data-t]").forEach(b => b.onclick = () => { think = b.dataset.t; el.querySelectorAll("[data-t]").forEach(x => x.setAttribute("aria-pressed", x === b)); });
+    const group = el.querySelector("[data-thinking]"), note = el.querySelector("[data-thinking-note]");
+    let draftLevel, levels;
+    function renderThinking() {
+      const nextModel = cxIsLocked(sess) ? curM : cxModel(models, model.value || defaultRef);
+      const sameModel = (nextModel && cxModelRef(nextModel)) === (curM && cxModelRef(curM));
+      levels = cxThinkingLevels(sameModel ? sess : null, nextModel);
+      draftLevel = undefined;
+      const options = levels || [];
+      const supports = id => options.some(level => level.id === id);
+      const stored = sess.thinkingLevel;
+      const selected = supports(stored) ? stored : undefined;
+      const missingOff = nextModel && cxModelRef(nextModel) === "openai/gpt-6-luna" && !supports("off");
+      group.innerHTML = (missingOff ? '<button type="button" data-t="off" disabled aria-pressed="false">关闭思考</button>' : "") +
+        options.map(({ id, label }) => `<button type="button" data-t="${esc(id)}" aria-pressed="${id === selected}">${esc(cxThinkingLabels[id] || label || id)}</button>`).join("");
+      const messages = [];
+      if (missingOff) messages.push("当前网关未提供此模型的关闭档位。");
+      else if (!options.length) messages.push("网关未提供此模型的思考档位。");
+      if (sameModel && stored && !supports(stored)) messages.push("已保存的会话设置：" + (cxThinkingLabels[stored] || stored) + "。");
+      if (!selected && !(sameModel && stored)) {
+        const fallback = (sameModel && sess.thinkingDefault) || nextModel?.thinkingDefault;
+        if (supports(fallback)) messages.push("跟随模型默认：" + (cxThinkingLabels[fallback] || fallback) + "。");
+      }
+      note.textContent = messages.join(" ");
+      group.querySelectorAll("button:not([disabled])").forEach(button => {
+        button.onclick = () => {
+          draftLevel = button.dataset.t;
+          group.querySelectorAll("[data-t]").forEach(x => x.setAttribute("aria-pressed", x === button));
+          note.textContent = missingOff ? "当前网关未提供此模型的关闭档位。" : "";
+        };
+      });
+    }
+    model.onchange = () => { modelChanged = true; renderThinking(); };
+    renderThinking();
     el.querySelector("[data-close]").onclick = () => close();
     el.querySelector("[data-rtauto]")?.addEventListener("click", async e => { e.target.disabled = true; try { await api.patch(sess.key, { agentRuntime: null }); delete sess.agentRuntime; el.querySelector("#cxmis")?.remove(); toast("已改回自动 ✓"); } catch (x) { e.target.disabled = false; if (/locked/i.test(x?.message || "")) CX_LOCKED.add(sess.key); toast(cxPatchErr(x)); } });
     el.querySelector("#tf").onsubmit = async e => {
@@ -868,8 +906,11 @@ function tuneSheet(sess, models, defaults, policy) {
         patch.model = model.value || null;
         const next = cxModel(models, patch.model || defaultRef);
         if (!noRt && !cxRtFits(sess.agentRuntime, next)) patch.agentRuntime = null;
+        if (next && curM && cxModelRef(next) !== cxModelRef(curM) && levels && sess.thinkingLevel && !levels.some(level => level.id === sess.thinkingLevel)) {
+          patch.thinkingLevel = null;
+        }
       }
-      if (think && think !== (sess.thinkingLevel || sess.thinkingDefault)) patch.thinkingLevel = think;
+      if (draftLevel !== undefined && draftLevel !== sess.thinkingLevel) patch.thinkingLevel = draftLevel;
       if (!Object.keys(patch).length) return close();
       try { await api.patch(sess.key, patch); toast(patch.agentRuntime === null ? "设置已保存，引擎也自动配好了 ✓" : "设置已保存 ✓"); close(true); route(); } catch (x) { if (/locked/i.test(x?.message || "")) CX_LOCKED.add(sess.key); toast(cxPatchErr(x)); }
     };

@@ -40,6 +40,7 @@ npm ci --omit=dev
 | `MEM0_USER_ID` | 默认 `default`；按自己的共享记忆桶显式配置。包内不内置私人别名/QQ身份映射 |
 | `OPENCLAW_BIN` | PATH 中的 `openclaw` |
 | `HOSINO_CLI_HOME` | `$HOME`；CLI 管理的用户目录 |
+| `HOSINO_CLI_DISABLED_MODEL_FAMILIES` | 原生 CLI 聊天暂停的模型系列，用逗号分隔，可选 `claude`、`grok`、`mimo`。默认为空。移除对应词并重新加载控制台进程后即可恢复。 |
 | `CLAUDE_CREDENTIALS` | `$HOME/.claude/.credentials.json`；只在相应功能需要时加载，不随包提供 |
 | `MEDIA_ROOT` / `QQ_RECEIPT_DIR` | 状态根目录下 `media` / `qqbot/delivery-receipts` |
 | `HS_FISH_ENV` | `$HOME/.config/hosino/fish.env`；自己的语音配置文件 |
@@ -47,6 +48,10 @@ npm ci --omit=dev
 | `HOSINO_USAGE_STATE_DIR` | 默认配置文件所在目录；读取所有 agent 的已保留 usage |
 | `HOSINO_USAGE_PRICE_FILE` | 可选精确 provider/model 自定义价格 JSON，始终标记非官方 |
 | `HOSINO_BEIJING_SAMPLE_URL` | 可选北京探测结果的固定 HTTPS 地址，启用北京与洛杉矶双向可达性 |
+
+**临时停用聊天模型。** 在 OpenClaw 2026.12.3 中，`agents.defaults.modelPolicy.allow` 是允许选择的型号列表，空列表表示不限型号。启用限制前先记录原策略，保留仍需使用的 `provider/model` 或 `provider/*`，并检查各 agent 的独立策略、当前聊天的模型覆盖、默认模型和备用模型。恢复时还原原策略。图像、ASR 和 TTS 各自使用独立配置。
+
+控制台的「原生 CLI」直接调用本机工具，单独读取 `HOSINO_CLI_DISABLED_MODEL_FAMILIES`。例如，要暂停 Claude、Grok 和小米 MiMo，可将其设为 `claude,grok,mimo`，然后重启网页控制台。已有 CLI 对话仍可查阅。若 Antigravity 的默认型号也已暂停，请在新建对话时选择可用型号。
 
 用自己的密码在本地生成哈希（输入不回显，不将明文写入文件或命令参数）：
 

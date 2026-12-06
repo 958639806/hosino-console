@@ -15,7 +15,7 @@ import { makeMemorySearch } from "./memory-search.mjs"; // HOSINO-MEMORY-SEARCH 
 import { makeAllowlist } from "./allowlist.mjs";
 import { makeSecrets } from "./secrets.mjs";
 import { makeModelAuth } from "./model-auth.mjs";
-import { providerIds, credentialOf, modelRefs } from "./model-status.mjs";
+import { providerIds, credentialOf, modelRefs, readModelCatalog, chatRouteSelector } from "./model-status.mjs";
 import { makeOpenaiApiModels, oaProviderEntry, OA_PROVIDER } from "./openai-api-models.mjs";
 import { makePluginCenter } from "./plugin-center.mjs";
 import { registerFiveFeatureRoutes, makeSameOrigin } from "./five-features.mjs"; // HOSINO-CONSOLE-5FEATURES v2
@@ -86,7 +86,7 @@ function connect() {
           if (challenged || settled) return; challenged = true;
           const authToken = token(), id = "c" + (++seq);
           pend.set(id, { socket: s, res: p => { clearTimeout(timer); gwHello = p; ws = s; settled = true; resolve(s); }, rej: fail });
-          s.send(JSON.stringify({ type: "req", id, method: "connect", params: { minProtocol: 4, maxProtocol: 4, client: { id: "gateway-client", displayName: "hosino-console", version: "1.0", platform: "linux", mode: "backend" }, role: "operator", scopes: ["operator.admin"], auth: { token: authToken } } }));
+          s.send(JSON.stringify({ type: "req", id, method: "connect", params: { minProtocol: 4, maxProtocol: 4, client: { id: "gateway-client", displayName: "hosino-console", version: "1.0", platform: "linux", mode: "backend" }, role: "operator", scopes: ["operator.admin"], caps: ["model-selection-policy"], auth: { token: authToken } } }));
           return;
         }
         if (d.type === "res" && pend.has(d.id)) { const p = pend.get(d.id); if (p.socket !== s) return; if (p.accepted && d.ok && d.payload?.status === "accepted") { p.accepted(d.payload); return; } pend.delete(d.id); d.ok ? p.res(d.payload) : p.rej(Object.assign(new Error(d.error?.message || "网关错误"), { code: d.error?.code })); }
@@ -702,10 +702,11 @@ function mmCredOf(prov, pc, names, authProv, liveOf = [], allow = {}) { // HOSIN
   return credentialOf({ prov, pc: pc || {}, names, authRow: authProv, oauthSet: MM_OAUTH, envKey: MM_ENVKEY, liveOf, allow, runtimeHealth: cliRuntimeHealth() });
 }
 async function mmOverview() {
-  const [{ cfg, hash }, names, live, auth, oa] = await Promise.all([mmSnapshot(), mmSecretNames(), R["GET /api/models"]().catch(() => ({ models: [] })), call("models.authStatus", {}, 20000).catch(() => null), openaiApiModels.list().catch(() => ({ models: [], error: "拉取 OpenAI 模型失败" }))]);
+  const [{ cfg, hash }, names, live, auth, oa] = await Promise.all([mmSnapshot(), mmSecretNames(), R["GET /api/models"]().catch(() => null), call("models.authStatus", {}, 20000).catch(() => null), openaiApiModels.list().catch(() => ({ models: [], error: "拉取 OpenAI 模型失败" }))]);
   const provs = cfg.models?.providers || {}, d = cfg.agents?.defaults || {}, allow = d.models || {}, prim = typeof d.model === "string" ? d.model : d.model?.primary, fb = d.model?.fallbacks || [];
   const extraOf = p => p === OA_PROVIDER && provs[p] ? oa.models || [] : []; // openai-api：控制台直连 /v1/models 的目录（不经网关）
-  const liveList = live.models || [], liveSet = new Set(liveList.map(m => `${m.provider}/${m.id}`)), inPlug = mmRefsInPlugins(cfg);
+  const liveList = live?.models || [], liveSet = new Set(liveList.map(m => `${m.provider}/${m.id}`)), inPlug = mmRefsInPlugins(cfg);
+  const canSelect = chatRouteSelector(cfg, live);
   const authOf = p => (auth?.providers || []).find(x => x.provider === p) || null;
   const { ids, addable } = providerIds({ provs, allow, auth }); // providerCapabilities 只进 addableProviders，不再生成空卡片
   const providers = ids.map(p => { const pc = provs[p] || {}, liveOf = liveList.filter(m => m.provider === p);
@@ -713,7 +714,7 @@ async function mmOverview() {
     const authInfo = modelAuth.describe(auth, p), credential = mmCredOf(p, pc, names, authOf(p), liveOf, allow);
     if (credential.kind === "oauth" && authInfo.capabilities.login) credential.note = credential.present ? credential.note : "OAuth 凭据由登录向导管理，请用下方登录入口授权或重新登录";
     return { provider: p, configured: !!provs[p], baseUrl: pc.baseUrl || null, api: pc.api || null, auth: pc.auth || null, credential, protected: MM_PROTECT.has(p), usedByPlugins: inPlug(p), ...authInfo,
-      models: [...refs].sort().map(ref => { const id = ref.slice(p.length + 1), pm = (pc.models || []).find(m => m.id === id), a = allow[ref], lm = liveOf.find(m => m.id === id), em = ext.find(m => m.id === id);
+      models: [...refs].filter(ref => canSelect(ref, ext.some(m => `${p}/${m.id}` === ref))).sort().map(ref => { const id = ref.slice(p.length + 1), pm = (pc.models || []).find(m => m.id === id), a = allow[ref], lm = liveOf.find(m => m.id === id), em = ext.find(m => m.id === id);
         return { ref, id, name: pm?.name || lm?.name || em?.name || null, alias: a?.alias || lm?.alias || null, inProvider: !!pm, inAllowlist: !!a, inGateway: liveSet.has(ref), catalogOnly: !pm && !a && !!(lm || em), catalogSource: lm ? "gateway" : em ? "openai-direct" : null, available: lm ? lm.available !== false : em ? true : null, isPrimary: prim === ref, fallbackIndex: fb.indexOf(ref), agentRuntime: a?.agentRuntime?.id || a?.agentRuntime || null,
           contextWindow: pm?.contextWindow ?? lm?.contextWindow ?? null, maxTokens: pm?.maxTokens ?? null, reasoning: pm?.reasoning ?? lm?.reasoning ?? null,
           ...(a && !liveSet.has(ref) ? { problem: "missing_in_gateway", fix: { op: "addModel", provider: p, id } } : {}) }; }) }; });
@@ -775,10 +776,24 @@ function mmApplyOps(cfg, ops, live = new Map()) { // live：ref → 目录来源
 function mmPatch(src, dst, touched) { const patch = {}, replacePaths = []; const under = p => touched.some(x => x.path.length < p.length && x.path.every((k, i) => k === p[i])); for (const { path: p, arr } of touched) { if (under(p)) continue; const v = mmGet(dst, p); mmSet(patch, p, v === undefined ? null : mmClone(v)); if (arr && v !== undefined) replacePaths.push(p.join(".")); } return { patch, replacePaths }; }
 function mmDiff(src, dst, touched) { return touched.map(({ path: p }) => ({ path: p.join("."), keys: p, before: redact(mmClone(mmGet(src, p)) ?? null), after: redact(mmClone(mmGet(dst, p)) ?? null) })).filter(x => JSON.stringify(x.before) !== JSON.stringify(x.after)); }
 function mmPingRefs(ops, next) { const out = new Set(); for (const o of ops) { if (o.op === "addModel") out.add(`${o.provider}/${String(o.id).trim()}`); if (o.op === "updateModel" || o.op === "setPrimary") out.add(mmSplit(o.ref).join("/")); if (o.op === "updateProvider") for (const m of next.models?.providers?.[o.provider]?.models || []) out.add(`${o.provider}/${m.id}`); if (o.op === "setFallbacks") for (const r of o.refs) out.add(r); } return [...out].slice(0, 10); }
-const mmLiveSet = async () => { const m = new Map(); for (const x of (await R["GET /api/models"]().catch(() => ({ models: [] }))).models || []) m.set(`${x.provider}/${x.id}`, { kind: "gateway" });
+const mmLiveSet = async catalog => { const m = new Map(); for (const x of catalog?.models || []) m.set(`${x.provider}/${x.id}`, { kind: "gateway" });
   for (const x of (await openaiApiModels.list().catch(() => ({ models: [] }))).models || []) { const r = `${x.provider}/${x.id}`; if (!m.has(r)) m.set(r, { kind: "openai-direct", name: x.name }); } return m; };
+function mmCheckRoutes(cfg, next, catalog, live) {
+  const before = cfg.agents?.defaults?.model, after = next.agents?.defaults?.model;
+  const primary = model => typeof model === "string" ? model : model?.primary;
+  const added = (after?.fallbacks || []).filter(ref => !before?.fallbacks?.includes(ref));
+  if (primary(after) && primary(before) !== primary(after)) added.push(primary(after));
+  const canSelect = chatRouteSelector(cfg, catalog);
+  for (const ref of added) {
+    if (!catalog) throw httpErr(503, "暂时无法从网关确认聊天模型策略，请稍后重试");
+    if (!canSelect(ref, live.get(ref)?.kind === "openai-direct")) throw Object.assign(httpErr(409, `网关聊天模型策略未允许 ${ref}`), { code: "model_policy_denied" });
+  }
+}
 async function mmPlan(b) {
-  const { cfg, hash } = await mmSnapshot(); const live = await mmLiveSet(); const { next, touched } = mmApplyOps(cfg, b.ops, live); const diff = mmDiff(cfg, next, touched); if (!diff.length) throw httpErr(400, "没有实际改动");
+  const { cfg, hash } = await mmSnapshot(); const catalog = await readModelCatalog(call).catch(() => null);
+  const live = await mmLiveSet(catalog), { next, touched } = mmApplyOps(cfg, b.ops, live);
+  mmCheckRoutes(cfg, next, catalog, live);
+  const diff = mmDiff(cfg, next, touched); if (!diff.length) throw httpErr(400, "没有实际改动");
   const { patch, replacePaths } = mmPatch(cfg, next, touched), inv = mmPatch(next, cfg, touched);
   const reload = await mmReloadPlan(cfg, next); mmBlockRestart(reload, { diff });
   for (const [k, v] of mmPlans) if (v.t + MM_PLAN_TTL < Date.now()) mmPlans.delete(k);
@@ -796,7 +811,10 @@ function mmSaveBackup(o) { fs.mkdirSync(MM_DIR, { recursive: true, mode: 0o700 }
 async function mmApply(b) {
   need(b, "planId"); const pl = mmPlans.get(b.planId); if (!pl || pl.t + MM_PLAN_TTL < Date.now()) throw Object.assign(httpErr(410, "预览已过期，请重新预览"), { code: "plan_expired" });
   mmPlans.delete(b.planId);
-  { const { cfg } = await mmSnapshot(); let nx; try { nx = mmApplyOps(cfg, pl.ops, await mmLiveSet()).next; } catch (e) { throw Object.assign(httpErr(409, "配置在你预览后被改过了，请重新预览"), { code: "baseHash_mismatch", body: { legacyCode: "stale" } }); } mmBlockRestart(await mmReloadPlan(cfg, nx)); }
+  { const { cfg } = await mmSnapshot(); const catalog = await readModelCatalog(call).catch(() => null);
+    const live = await mmLiveSet(catalog);
+    let nx; try { nx = mmApplyOps(cfg, pl.ops, live).next; } catch (e) { throw Object.assign(httpErr(409, "配置在你预览后被改过了，请重新预览"), { code: "baseHash_mismatch", body: { legacyCode: "stale" } }); }
+    mmCheckRoutes(cfg, nx, catalog, live); mmBlockRestart(await mmReloadPlan(cfg, nx)); }
   const backupId = mmSaveBackup({ at: new Date().toISOString(), baseHash: pl.baseHash, ops: pl.ops, diff: pl.diff, inverse: pl.inv, forward: { patch: pl.patch, replacePaths: pl.replacePaths } });
   let r; try { r = await mmCall(pl.patch, pl.replacePaths, pl.baseHash, "model-manage " + backupId); } catch (e) { fs.rmSync(path.join(MM_DIR, backupId + ".json"), { force: true }); throw e; }
   dropCache("models", "cfg", "mauth"); return { ok: true, backupId, diff: pl.diff, ...mmCommitResult(r), pingRefs: pl.pingRefs, pingHint: "保存后可逐个调用 POST /api/models/ping 测试（同一模型 10 秒一次）" };
@@ -805,7 +823,10 @@ async function mmRollback(b) {
   need(b, "backupId"); if (!/^[0-9TZ-]+-[0-9a-f]{6}$/.test(b.backupId)) throw httpErr(400, "backupId 格式不对"); let bk; try { bk = JSON.parse(fs.readFileSync(path.join(MM_DIR, b.backupId + ".json"), "utf8")); } catch { throw httpErr(404, "备份不存在"); }
   const { cfg, hash } = await mmSnapshot(); const conflicts = bk.diff.filter(x => JSON.stringify(redact(mmClone(mmGet(cfg, x.keys)) ?? null)) !== JSON.stringify(x.after));
   if (conflicts.length && b.force !== true) throw Object.assign(httpErr(409, "这些地方之后又被改过，回滚会覆盖：" + conflicts.map(x => x.path).join("、") + "；确认覆盖请带 force:true"), { code: "conflict", body: { conflicts: conflicts.map(x => x.path) } });
-  const rnext = mmClone(cfg); for (const x of bk.diff) mmSet(rnext, x.keys, mmClone(x.before) ?? undefined); const reload = await mmReloadPlan(cfg, rnext); mmBlockRestart(reload);
+  const rnext = mmClone(cfg); for (const x of bk.diff) mmSet(rnext, x.keys, mmClone(x.before) ?? undefined);
+  const catalog = await readModelCatalog(call).catch(() => null);
+  mmCheckRoutes(cfg, rnext, catalog, await mmLiveSet(catalog));
+  const reload = await mmReloadPlan(cfg, rnext); mmBlockRestart(reload);
   if (b.dryRun === true) return { ok: true, dryRun: true, reload, diff: bk.diff.map(x => ({ path: x.path, before: x.after, after: x.before })), conflicts: conflicts.map(x => x.path) };
   confirmOk(b);
   const r = await mmCall(bk.inverse.patch, bk.inverse.replacePaths, hash, "model-manage rollback " + b.backupId); dropCache("models", "cfg", "mauth");
@@ -1001,7 +1022,10 @@ const R = {
   },
   "POST /api/abort": async (u, b) => call("chat.abort", { sessionKey: b.key }),
   "POST /api/patch": async (u, b) => { const p = { key: b.key }; for (const k of ["model", "agentRuntime", "thinkingLevel", "label", "pinned", "fastMode"]) if (k in b) p[k] = b[k]; cache.clear(); return call("sessions.patch", p); },
-  "GET /api/models": async () => cached("models", 60e3, async () => { /* HOSINO-MODELS-UNKNOWN v1：includeDetails 让网关保留三态（available 缺省=未知，如 OAuth 令牌过期待刷新）；未知按可选，只有网关明确 false 才置灰 */ let r; try { r = await call("models.list", { includeDetails: true }); } catch (e) { if (e?.code !== "INVALID_REQUEST") throw e; r = await call("models.list"); } if (!Array.isArray(r?.models)) throw new Error("网关未返回模型列表"); return { models: r.models.map(m => ({ id: m.id, name: m.name, alias: m.alias, provider: m.provider, contextWindow: m.contextWindow, reasoning: m.reasoning, tags: m.tags, available: m.available !== false, availability: m.available === false ? "unavailable" : m.available === true ? "available" : "unknown", ...(m.available === false && ["missing-auth", "auth-failed", "cooldown"].includes(m.unavailableReason) ? { unavailableReason: m.unavailableReason } : {}), runtime: m.agentRuntime?.id, thinkingDefault: m.thinkingDefault })) }; }),
+  "GET /api/models": async u => {
+    const key = u?.searchParams.get("sessionKey")?.trim();
+    return key ? readModelCatalog(call, key) : cached("models", 60e3, () => readModelCatalog(call));
+  },
   "GET /api/usage/openai-api": async () => openaiApiUsage(),
   "GET /api/usage": async () => cached("usage", 120e3, async () => { const [u, c, mi, oa] = await Promise.all([call("usage.status").then(redact), claudeUsage(), mimoUsage(), openaiApiUsage()]); const providers = (u.providers || []).filter(p => p.provider !== "anthropic"); providers.push(c); const xi = providers.findIndex(p => p.provider === "xiaomi-token-plan"); if (xi >= 0) providers[xi] = { ...providers[xi], ...mi }; else providers.push({ provider: "xiaomi-token-plan", displayName: "Xiaomi MiMo Token Plan", ...mi }); const oi = providers.findIndex(p => p.provider === "openai"); if (oi >= 0) providers.splice(oi + 1, 0, oa); else providers.push(oa); return { ...u, providers }; }),
   "GET /api/vpn": async () => vpnStatus(),
@@ -1694,6 +1718,14 @@ const CLI_TOOLS = {
 };
 const cliTimeout = tool => CLI_TOOLS[tool]?.timeout || CLI_TIMEOUT;
 const isModelId = s => typeof s === "string" && /^[\w.:-]{1,80}$/.test(s);
+const cliPausedFamilies = new Set((process.env.HOSINO_CLI_DISABLED_MODEL_FAMILIES || "").toLowerCase().split(/[\s,]+/).filter(Boolean));
+function cliModelPaused(tool, model) {
+  if (tool === "claude" && cliPausedFamilies.has("claude")) return true;
+  const id = model || CLI_TOOLS[tool]?.defaultModel || "";
+  const family = /^(?:(?:anthropic|claude-cli|xai|xiaomi(?:-token-plan)?)[/.:_-])?(claude|grok|mimo)(?=$|[-_.:\s]|\d)/i.exec(id)?.[1];
+  return Boolean(family && cliPausedFamilies.has(family.toLowerCase()));
+}
+const cliPausedError = { code: "model_policy_denied", error: "这个原生 CLI 聊天模型已暂停，可以查看已有对话。" };
 let agyModelsCache = null; // agy models：10 分钟缓存
 async function agyModels() {
   if (agyModelsCache && agyModelsCache.at > Date.now() - 600e3) return agyModelsCache.v;
@@ -1718,7 +1750,8 @@ const run1 = (cmd, args, ms = 8000) => new Promise(r => execFile(cmd, args, { ti
 let cliToolsCache = null;
 async function cliTools(force) {
   if (!force && cliToolsCache && cliToolsCache.at > Date.now() - 60e3) return cliToolsCache.v;
-  const v = await Promise.all(Object.entries(CLI_TOOLS).map(async ([id, t]) => {
+  const tools = Object.entries(CLI_TOOLS).filter(([id]) => id !== "claude" || !cliPausedFamilies.has("claude"));
+  const v = await Promise.all(tools.map(async ([id, t]) => {
     if (id === "gemini") return { id, name: t.name, version: fs.existsSync(t.bin) ? "0.63.0" : null, available: false, authed: false, reason: "Google 已于 2026-06-18 停止个人账号登录 Gemini CLI（IneligibleTierError），请改用 Antigravity", models: [] };
     const available = fs.existsSync(t.bin); if (!available) return { id, name: t.name, version: null, available: false, authed: false, reason: "未安装", models: [] };
     const ver = await run1(t.bin, ["--version"]); const version = (ver.out.match(/\d+\.\d+\.\d+[\w.-]*/) || [null])[0];
@@ -1727,8 +1760,13 @@ async function cliTools(force) {
     if (id === "codex") { const s = await run1(t.bin, ["login", "status"]); authed = s.ok && !/not logged in/i.test(s.out); reason = authed ? null : "未登录（在服务器上运行 codex login）"; }
     if (id === "gemini") { authed = false; reason = "Google 拒绝登录：IneligibleTierError（免费版 Code Assist 个人 OAuth 已不再支持，需改用 API Key 或付费账号）"; if (process.env.GEMINI_API_KEY_FILE && fs.existsSync(process.env.GEMINI_API_KEY_FILE)) { authed = true; reason = null; } }
     let models = [];
-    if (id === "antigravity") { models = await agyModels(); authed = agyModelsCache.ok; reason = authed ? null : "未登录或拉不到模型列表" + (agyModelsCache.err ? "：" + agyModelsCache.err : "（在服务器上运行 agy 登录）"); }
-    return { id, name: t.name, version, available, authed, reason, models, ...(t.defaultModel ? { defaultModel: t.defaultModel } : {}) };
+    if (id === "antigravity") {
+      models = (await agyModels()).filter(m => !cliModelPaused(id, m.id));
+      authed = agyModelsCache.ok; reason = authed ? null : "未登录或拉不到模型列表" + (agyModelsCache.err ? "：" + agyModelsCache.err : "（在服务器上运行 agy 登录）");
+      if (authed && !models.length && cliModelPaused(id)) return { id, name: t.name, version, available: false, authed, reason: cliPausedError.error, models };
+    }
+    const defaultModel = cliModelPaused(id) ? null : t.defaultModel;
+    return { id, name: t.name, version, available, authed, reason, models, ...(defaultModel ? { defaultModel } : {}) };
   }));
   cliToolsCache = { at: Date.now(), v }; return v;
 }
@@ -1786,6 +1824,7 @@ async function cliRun(req, res, id) {
   let prompt = typeof b.prompt === "string" ? b.prompt : ""; if (!prompt.trim() && hasAtt) prompt = "请看看我上传的附件。";
   if (!prompt.trim()) return send(res, 400, { error: "缺少参数：prompt" });
   if (strLen(prompt) > CLI_MAX_PROMPT) return send(res, 413, { error: `prompt 最长 ${CLI_MAX_PROMPT} 字` });
+  if (cliModelPaused(m.tool, m.model)) return send(res, 403, cliPausedError);
   let ups; try { ups = upResolve(b.attachments, "cli", id); } catch (e) { return send(res, e.http || 400, { error: e.message }); }
   const t = (await cliTools()).find(x => x.id === m.tool); if (!t?.available) return send(res, 409, { error: t?.reason || `${m.tool} 未安装`, code: "not_installed" }); if (!t.authed) return send(res, 409, { error: t.reason || `${m.tool} 未登录`, code: "not_authed" });
   // No await is allowed between these checks and registering the spawned run.
@@ -1882,8 +1921,10 @@ async function cliRoute(req, res, u) {
   if (p === "/api/cli/tools" && M === "GET") return send(res, 200, await cliTools(u.searchParams.get("refresh") === "1"));
   if (p === "/api/cli/sessions" && M === "GET") { let fsx = []; try { fsx = fs.readdirSync(CLI_DATA).filter(f => /^[a-f0-9]{16}\.json$/.test(f)); } catch {} return send(res, 200, fsx.map(f => cliLoad(f.slice(0, 16))).filter(Boolean).map(cliPub).sort((a, b) => b.updatedAt - a.updatedAt)); }
   if (p === "/api/cli/sessions" && M === "POST") { const b = await body(req); if (!CLI_TOOLS[b.tool]) return send(res, 400, { error: "tool 只能是 claude / codex / gemini / antigravity" });
+    if (b.model != null && b.model !== "" && !isModelId(b.model)) return send(res, 400, { error: "model 无效" });
+    if (cliModelPaused(b.tool, b.model)) return send(res, 403, cliPausedError);
     { const t = (await cliTools()).find(x => x.id === b.tool); if (!t?.available) return send(res, 409, { error: t?.reason || "未安装", code: "not_installed" }); }
-    let model = null; if (b.model != null && b.model !== "") { if (!isModelId(b.model)) return send(res, 400, { error: "model 无效" }); if (b.tool === "antigravity") { const ms = await agyModels(); if (ms.length && !ms.some(x => x.id === b.model)) return send(res, 400, { error: "Antigravity 没有这个模型：" + b.model }); } model = b.model; }
+    let model = null; if (b.model != null && b.model !== "") { if (b.tool === "antigravity") { const ms = await agyModels(); if (ms.length && !ms.some(x => x.id === b.model)) return send(res, 400, { error: "Antigravity 没有这个模型：" + b.model }); } model = b.model; }
     if (b.tool === "antigravity" && !model) model = CLI_TOOLS.antigravity.defaultModel;
     const now = Date.now(); const m = { id: crypto.randomBytes(8).toString("hex"), tool: b.tool, title: typeof b.title === "string" && b.title.trim() ? b.title.trim().slice(0, 60) : "新会话", createdAt: now, updatedAt: now, cliSessionId: null, model }; cliSave(m); cliAudit(req, { ev: "create", session: m.id, tool: m.tool, model }); return send(res, 200, cliPub(m)); }
   if ((mt = /^\/api\/cli\/sessions\/([a-f0-9]{16})(\/run|\/cancel)?$/.exec(p))) {

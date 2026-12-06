@@ -2,7 +2,7 @@ import { modelCollapse, modelSummary, modelBodyId } from "./model-collapse.js?v=
 import { openUsageDetailPage } from "./usage-detail.js?v=2026.11.26.1-mem-usage";
 import { renderServerStatusCard } from "./server-status-card.js?v=2026.11.21.1-server-status";
 
-import { api, setUnauthedHandler, notReady, mediaOf, rawReq } from "./api.js?v=2026.11.21.1-server-status";
+import { api, setUnauthedHandler, notReady, mediaOf, rawReq } from "./api.js?v=2026.12.7-chat-policy";
 import { makeCred } from "./cred-adapter.js?v=2026.11.11.3";
 const cred = makeCred(rawReq);
 import { makeMemSearch, ALL as MS_ALL, pickDefaultScope } from "./memsearch-adapter.js?v=2026.11.11.3";
@@ -384,7 +384,7 @@ VIEWS.overview = async v => {
 // 会话
 let sessCache = null;
 VIEWS.sessions = async (v, key) => {
-  const [s, models] = await Promise.all([api.sessions(), api.models().catch(() => ({ models: [] }))]);
+  const s = await api.sessions();
   sessCache = s;
   const list = (s.sessions || []).filter(x => !x.archived).sort((a, b) => (b.pinned - a.pinned) || ((b.updatedAt || 0) > (a.updatedAt || 0) ? 1 : -1));
   const wide = matchMedia("(min-width:880px)").matches;
@@ -402,7 +402,7 @@ VIEWS.sessions = async (v, key) => {
   const listHtml = list.length || GROUPS.length ? `<div class="sesslist grouped">${secs.map(({ g, items }) => `<details class="grp" data-gid="${esc(g?.id || "")}" ${col.has(g?.id || "_") ? "" : "open"}><summary><span class="gname">${esc(g ? g.name : GROUPS.length ? "未分组" : "全部会话")}</span><span class="gcount">${items.length}</span>${g ? `<button type="button" class="gmenu iconbtn" data-gmenu="${esc(g.id)}" aria-label="分组操作">${ic("more")}</button>` : ""}</summary><div class="list">${items.length ? items.map(rowHtml).join("") : `<div class="gempty faint">还没有会话，去会话设置里把它移进来吧</div>`}</div></details>`).join("")}<button type="button" class="newgroup" data-newgroup>${ic("plus")} 新建分组</button></div>` : `<div class="card empty"><span class="empty-ic">${ic("paw")}</span>还没有会话呢</div>`;
   if (!key) {
     const lr = paint(v, top("会话", `共 ${s.totalCount ?? list.length} 个`, `<button class="iconbtn" data-act="newsess" aria-label="新建会话">${ic("plus")}</button>`) + (wide ? `<div class="split">${listHtml}<div class="card empty" style="align-self:start"><span class="empty-ic">${ic("chat")}</span>选一个会话，看看大家在聊什么</div></div>` : listHtml));
-    cxListWire(lr, list, models, s);
+    cxListWire(lr, list, s);
     if (lastK) { const y = +sessionStorage.getItem("cx-listy") || 0; requestAnimationFrame(() => { scrollTo(0, y); const r = lr.querySelector(".cx-hl"); if (r && (r.getBoundingClientRect().top < 0 || r.getBoundingClientRect().bottom > innerHeight)) r.scrollIntoView({ block: "center" }); }); setTimeout(() => lr.querySelector(".cx-hl")?.classList.add("cx-fade"), 2400); sessionStorage.removeItem("cx-last"); }
     return;
   }
@@ -499,10 +499,10 @@ VIEWS.sessions = async (v, key) => {
       toast(x.status === 404 && tray.count() ? "附件已过期，点 ↻ 重新上传后再发" : x.code === "too_many_attachments" ? `附件太多了，每条最多 ${(LIMITS || LIMITS0).maxPerMessage} 个` : x.status === 413 ? "附件太大了，网关收不下，删掉几个再试" : x.status === 403 ? "有附件不属于这个会话，移除后重新添加" : x.message); } finally { b.disabled = false; }
   };
   abortB.onclick = async () => { try { await api.abort(key); toast("已经让它停下来了"); abortB.hidden = true; } catch (x) { toast(x.message); } };
-  root.addEventListener("click", e => { const b = e.target.closest("[data-x]"); if (!b) return; if (b.dataset.x === "menu") chatMenu(sess, models.models || [], s.defaults); });
+  root.addEventListener("click", e => { const b = e.target.closest("[data-x]"); if (!b) return; if (b.dataset.x === "menu") chatMenu(sess, s.defaults); });
   root.querySelector("[data-cxback]")?.addEventListener("click", e => { e.preventDefault(); const to = cxFrom(); sessionStorage.removeItem("cx-from"); location.hash = to; });
   sessionStorage.setItem("cx-last", key);
-  if (sessionStorage.getItem("cx-open-tune") === key) { sessionStorage.removeItem("cx-open-tune"); tuneSheet(sess, models.models || [], s.defaults); }
+  if (sessionStorage.getItem("cx-open-tune") === key) { sessionStorage.removeItem("cx-open-tune"); openSessionModels(sess, s.defaults); }
   let lpT = null, lpXY = null;
   const msgOf = el => { const i = el?.closest("[data-mi]")?.dataset.mi; return i != null ? lastMs[+i] : null; };
   msgs.addEventListener("pointerdown", e => { const el = e.target.closest(".msg[data-mi]"); if (!el || e.target.closest("button,a,summary,input,audio,video")) return; lpXY = [e.clientX, e.clientY]; clearTimeout(lpT); lpT = setTimeout(() => { lpT = null; const m = msgOf(el); if (m) { el.classList.add("cx-press"); setTimeout(() => el.classList.remove("cx-press"), 300); msgMenu(m, { ta, isGroup, key, sess, after: () => { lastSig = ""; loadHist(true); } }); } }, 450); });
@@ -803,11 +803,14 @@ function cxModel(models, ref) {
   return slash < 0 ? { id: ref } : { id: ref.slice(slash + 1), provider: ref.slice(0, slash) };
 }
 function cxRtFits(rt, m) {
-  if (cxDefRt(rt)) return true; if (!m) return true;
+  if (cxDefRt(rt) || !m) return true;
+  if (m.runtimeChoices?.length) return m.runtimeChoices.some(choice => choice.runtime === rt && choice.available !== false && choice.manualSelectionAllowed !== false);
+  if (m.runtime === rt) return true;
+  if (m.runtime) return false;
   const pv = String(m.provider || "").toLowerCase(), id = String(m.id || "").toLowerCase();
   if (rt === "codex") return pv === "openai" || pv === "openai-codex";
   if (rt === "claude-cli") return pv === "anthropic" || /claude/.test(id);
-  return m.runtime ? m.runtime === rt : true;
+  return true;
 }
 const cxRtName = r => r === "codex" ? "Codex" : r === "claude-cli" ? "Claude CLI" : r;
 // /api/patch 没有稳定错误码，原样透传网关文字：只按文字里的 acp / lock 给中文提示，其他一律「保存没成功：原文」。不提供解锁入口。
@@ -820,18 +823,33 @@ const cxIsAcp = k => /(^|:)acp(:|$)/i.test(String(k || ""));
 // /api/sessions 返回 runtimeSelectionLocked（模型锁定或 ACP 会话）和 modelSelectionLocked（仅模型锁定）；key 正则只作兜底
 const cxIsLocked = s => s?.modelSelectionLocked === true || CX_LOCKED.has(s?.key);
 const cxRtLocked = s => s?.runtimeSelectionLocked === true || cxIsAcp(s?.key) || cxIsLocked(s);
-function tuneSheet(sess, models, defaults) {
+let latestModelMenu = 0;
+async function openSessionModels(sess, defaults) {
+  const request = ++latestModelMenu, generation = routeGeneration;
+  try {
+    const catalog = await api.models(sess.key);
+    if (request === latestModelMenu && generation === routeGeneration) tuneSheet(sess, catalog.models, defaults, catalog.modelSelectionPolicy);
+  } catch (error) {
+    if (request === latestModelMenu && generation === routeGeneration) toast("读取会话模型失败：" + error.message);
+  }
+}
+function tuneSheet(sess, models, defaults, policy) {
   const thinks = sess.thinkingOptions?.length ? sess.thinkingOptions : ["off", "minimal", "low", "medium", "high"];
   const thinkZh = { off: "关闭", minimal: "极少", low: "少量", medium: "适中", high: "深度", xhigh: "极深", adaptive: "自适应" };
-  const storedModel = cxProviderModel(sess.modelProvider, sess.model);
-  const catalog = new Map(models.map(m => [cxModelRef(m), m]).filter(([ref]) => ref));
+  const effectiveModel = cxProviderModel(sess.modelProvider, sess.model);
+  const storedModel = sess.modelOverrideSource === null ? "" : effectiveModel;
+  const catalog = new Map(models.filter(m => m.manualSelectionAllowed !== false).map(m => [cxModelRef(m), m]).filter(([ref]) => ref));
+  const defaultRef = policy?.restricted ? policy.defaultModel : (sess.modelOverrideSource === null && effectiveModel) || cxProviderModel(defaults?.modelProvider, defaults?.model);
+  const resetAllowed = !policy?.restricted || Boolean(defaultRef);
   const curModel = storedModel && !sess.modelProvider ? cxModelRef(cxModel(models, storedModel)) : storedModel || "";
-  const curM = cxModel(models, curModel || defaults?.model);
+  const curM = cxModel(models, curModel || defaultRef);
   // 预防为主：锁定 / ACP 会话不显示「改回自动」，也从不发 agentRuntime
   const noRt = cxRtLocked(sess);
   const mis = !noRt && !cxRtFits(sess.agentRuntime, curM);
+  const active = cxProviderModel(sess.activeModelProvider, sess.activeModel);
   sheet(`<h2>模型和思考</h2><form id="tf">
-    <label class="field"><span>模型</span><select class="select" name="model"${cxIsLocked(sess) ? " disabled" : ""}><option value=""${curModel ? "" : " selected"}>跟随默认${defaults?.model ? "（" + esc(defaults.model) + "）" : ""}</option>${curModel && !catalog.has(curModel) ? `<option value="${esc(curModel)}" selected>当前模型 · ${esc(curModel)}</option>` : ""}${Array.from(catalog, ([ref, m]) => `<option value="${esc(ref)}" ${ref === curModel ? "selected" : ""} ${m.available === false && ref !== curModel ? "disabled" : ""}>${esc(m.alias || m.name || m.id)}${m.provider ? " · " + esc(m.provider) : ""}</option>`).join("")}</select></label>
+    <label class="field"><span>模型</span><select class="select" name="model"${cxIsLocked(sess) ? " disabled" : ""}><option value=""${curModel ? "" : " selected"}${resetAllowed ? "" : " disabled"}>跟随默认${defaultRef ? "（" + esc(defaultRef) + "）" : ""}</option>${curModel && !catalog.has(curModel) ? `<option value="${esc(curModel)}" selected>当前模型 · ${esc(curModel)}</option>` : ""}${Array.from(catalog, ([ref, m]) => `<option value="${esc(ref)}" ${ref === curModel ? "selected" : ""} ${m.available === false && ref !== curModel ? "disabled" : ""}>${esc(m.alias || m.name || m.id)}${m.provider ? " · " + esc(m.provider) : ""}</option>`).join("")}</select></label>
+    ${active && active !== effectiveModel ? `<div class="faint cx-note">当前实际运行 · ${esc(active)}</div>` : ""}
     ${mis ? `<div class="cx-mis" id="cxmis"><span>⚠ 现在的引擎是 ${esc(cxRtName(sess.agentRuntime))}，和 ${esc(curM?.name || curM?.id || "这个模型")} 不配套</span><button type="button" class="btn sm" data-rtauto>改回自动</button></div>` : ""}
     <div class="faint cx-note">${cxIsLocked(sess) ? "这个会话的模型被锁定了，这里只能调思考强度。" : noRt ? "这是 ACP 会话，模型和引擎由 ACP 那边管理。" : "换模型时会自动配好引擎，不用自己选。"}</div>
     <label class="field"><span>思考强度</span><div class="seg" role="group">${thinks.map(t => `<button type="button" data-t="${esc(t)}" aria-pressed="${t === (sess.thinkingLevel || sess.thinkingDefault)}">${esc(thinkZh[t] || t)}</button>`).join("")}</div></label>
@@ -846,11 +864,12 @@ function tuneSheet(sess, models, defaults) {
     el.querySelector("#tf").onsubmit = async e => {
       e.preventDefault(); const patch = {};
       if (modelChanged && !cxIsLocked(sess) && model.value !== curModel) {
+        if (model.value ? !catalog.has(model.value) || catalog.get(model.value).available === false : !resetAllowed) return toast("当前会话不能选择这个模型");
         patch.model = model.value || null;
-        const next = cxModel(models, patch.model || defaults?.model);
+        const next = cxModel(models, patch.model || defaultRef);
         if (!noRt && !cxRtFits(sess.agentRuntime, next)) patch.agentRuntime = null;
       }
-      if (think && think !== sess.thinkingLevel) patch.thinkingLevel = think;
+      if (think && think !== (sess.thinkingLevel || sess.thinkingDefault)) patch.thinkingLevel = think;
       if (!Object.keys(patch).length) return close();
       try { await api.patch(sess.key, patch); toast(patch.agentRuntime === null ? "设置已保存，引擎也自动配好了 ✓" : "设置已保存 ✓"); close(true); route(); } catch (x) { if (/locked/i.test(x?.message || "")) CX_LOCKED.add(sess.key); toast(cxPatchErr(x)); }
     };
@@ -869,7 +888,7 @@ function cxGroupPick(x, after) {
     el.addEventListener("click", async e => { const b = e.target.closest("[data-g]"); if (!b) return; await close(true); if (b.dataset.g === "__new") return groupEdit(null, async () => { await loadGroups(); cxGroupPick(x, after); }); moveToGroup(x.key, b.dataset.g || null, after); });
   }, "cxgroup");
 }
-function chatMenu(sess, models, defaults) {
+function chatMenu(sess, defaults) {
   const grp = sess.chatType === "group" || qqTarget(sess.key)?.kind === "group";
   const gname = GROUPS.find(g => g.id === groupOf(sess))?.name || "未分组";
   sheet(`<h2>${esc(sessName(sess))}</h2><div class="cx-menu">
@@ -883,7 +902,7 @@ function chatMenu(sess, models, defaults) {
     el.addEventListener("click", async e => {
       const b = e.target.closest("[data-m]"); if (!b) return; const k = b.dataset.m; await close(true);
       if (k === "rename") return cxRename(sess, () => route());
-      if (k === "tune") return tuneSheet(sess, models, defaults);
+      if (k === "tune") return openSessionModels(sess, defaults);
       if (k === "group") return cxGroupPick(sess, () => route());
       if (k === "inter") { location.hash = "#/interactions/" + encodeURIComponent(sess.key); return; }
       if (k === "digest") { location.hash = "#/digest"; return; }
@@ -983,21 +1002,21 @@ function composerSheet({ form, asbot, deliverC, qqOk, onChange }) {
 }
 // ---------- 会话列表：整行打开；⋯ 或长按出菜单；返回高亮 + 恢复滚动 ----------
 const cxFrom = () => sessionStorage.getItem("cx-from") || "#/sessions";
-function cxListWire(lr, list, models, s) {
+function cxListWire(lr, list, s) {
   const find = k => list.find(x => x.key === k) || { key: k };
   let lpT = null, fired = false;
   lr.addEventListener("click", e => {
-    const mb = e.target.closest("[data-rowmenu]"); if (mb) { e.preventDefault(); e.stopPropagation(); return rowMenu(find(mb.dataset.rowmenu), models, s); }
+    const mb = e.target.closest("[data-rowmenu]"); if (mb) { e.preventDefault(); e.stopPropagation(); return rowMenu(find(mb.dataset.rowmenu), s); }
     const r = e.target.closest(".cxrow"); if (!r) return;
     if (fired) { e.preventDefault(); fired = false; return; }
     sessionStorage.setItem("cx-listy", String(scrollY));
   });
-  lr.addEventListener("pointerdown", e => { const r = e.target.closest(".cxrow"); if (!r || e.target.closest("button")) return; fired = false; clearTimeout(lpT); lpT = setTimeout(() => { fired = true; rowMenu(find(r.dataset.skey), models, s); }, 450); });
+  lr.addEventListener("pointerdown", e => { const r = e.target.closest(".cxrow"); if (!r || e.target.closest("button")) return; fired = false; clearTimeout(lpT); lpT = setTimeout(() => { fired = true; rowMenu(find(r.dataset.skey), s); }, 450); });
   ["pointerup", "pointercancel", "pointerleave"].forEach(t => lr.addEventListener(t, () => clearTimeout(lpT)));
   addEventListener("scroll", () => clearTimeout(lpT), { passive: true });
   lr.addEventListener("contextmenu", e => { if (e.target.closest(".cxrow")) e.preventDefault(); });
 }
-function rowMenu(x, models, s) {
+function rowMenu(x, s) {
   const gname = GROUPS.find(g => g.id === groupOf(x))?.name || "未分组";
   sheet(`<h2>${esc(sessName(x))}</h2><div class="cx-menu">
     ${cxItem("open", ic("chat"), "打开会话")}
@@ -1012,7 +1031,7 @@ function rowMenu(x, models, s) {
       if (k === "rename") return cxRename(x, () => route());
       if (k === "pin") { if (await act(() => api.patch(x.key, { pinned: !x.pinned }), x.pinned ? "已取消置顶" : "已置顶")) route(); return; }
       if (k === "group") return cxGroupPick(x, () => route());
-      if (k === "tune") return tuneSheet(x, models.models || [], s.defaults);
+      if (k === "tune") return openSessionModels(x, s.defaults);
     });
   }, "rowmenu");
 }

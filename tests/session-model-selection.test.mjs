@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import { parseHTML } from "linkedom";
+import { readModelCatalog } from "../model-status.mjs";
 
 const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
 const modelSettings = app.slice(app.indexOf("const cxDefRt"), app.indexOf("// ---------- 会话 ⋯ 菜单"));
@@ -10,12 +11,14 @@ const codex = { provider: "openai", id: "gpt-6-luna", runtime: "codex" };
 const apiModel = { provider: "openai-api", id: "gpt-6-luna" };
 const session = { key: "agent:main:qqbot:group:fixture", model: codex.id, modelProvider: codex.provider, thinkingLevel: "low", agentRuntime: "codex" };
 
-function setup(sess, models) {
+function setup(sess, models, policy, defaults) {
   const calls = [];
   let form;
   const context = vm.createContext({
     sess,
     models,
+    policy,
+    defaults,
     esc: value => String(value ?? ""),
     sheet(html, mount) {
       const { document } = parseHTML(`<html><body>${html}</body></html>`);
@@ -26,10 +29,11 @@ function setup(sess, models) {
     toast() {},
     route() {},
   });
-  vm.runInContext(`${modelSettings}\ntuneSheet(sess, models);`, context);
+  vm.runInContext(`${modelSettings}\ntuneSheet(sess, models, defaults, policy);`, context);
   const select = form.querySelector("select");
   return {
     select,
+    form,
     calls,
     selected: () => [...select.querySelectorAll("option[selected]")].map(option => option.value),
     submit: () => form.onsubmit({ preventDefault() {} }),
@@ -93,4 +97,90 @@ test("preserves the lock and sends null only for an explicit switch to the defau
   form.choose("");
   await form.submit();
   assert.deepEqual(form.calls, [{ model: null }]);
+});
+
+test("scoped models use the gateway policy for manual choices and default reset", async () => {
+  const forbidden = { provider: "restricted", id: "automatic", available: true, manualSelectionAllowed: false };
+  const data = await readModelCatalog(async (method, params) => {
+    assert.equal(method, "models.list");
+    assert.deepEqual(params, { sessionKey: session.key, includeDetails: true });
+    return { models: [codex, forbidden], modelSelectionPolicy: { restricted: true, defaultModel: null } };
+  }, session.key);
+  const form = setup(session, data.models, data.modelSelectionPolicy);
+  assert.ok(!form.select.querySelector('option[value="restricted/automatic"]'));
+  assert.ok(form.select.querySelector('option[value=""]').hasAttribute("disabled"));
+  form.choose("");
+  await form.submit();
+  assert.deepEqual(form.calls, []);
+});
+
+test("scoped model errors retain their meaning and old includeDetails schemas still work", async () => {
+  const calls = [];
+  const unsupported = property => Object.assign(new Error("invalid models.list params: unexpected property '" + property + "'"), { code: "INVALID_REQUEST" });
+  const read = async (_, params) => {
+    calls.push(params);
+    if (params.includeDetails) throw unsupported("includeDetails");
+    return { models: [{ ...apiModel, available: false, unavailableReason: "unsupported-runtime" }] };
+  };
+  const result = await readModelCatalog(read, session.key);
+  assert.deepEqual(calls, [{ includeDetails: true, sessionKey: session.key }, { sessionKey: session.key }]);
+  assert.equal(result.models[0].unavailableReason, "unsupported-runtime");
+  let deniedCalls = 0;
+  await assert.rejects(readModelCatalog(async () => {
+    deniedCalls++;
+    throw Object.assign(new Error("session is inaccessible"), { code: "INVALID_REQUEST" });
+  }, session.key), /inaccessible/);
+  assert.equal(deniedCalls, 1);
+});
+
+test("inherited model and thinking settings stay inherited while the active route is visible", async () => {
+  const inherited = { ...session, modelOverrideSource: null, thinkingLevel: undefined, thinkingDefault: "high", activeModelProvider: "openai-api", activeModel: "gpt-6-luna" };
+  const form = setup(inherited, [codex, apiModel]);
+  assert.deepEqual(form.selected(), [""]);
+  assert.match(form.form.textContent, /当前实际运行 · openai-api\/gpt-6-luna/);
+  await form.submit();
+  assert.deepEqual(form.calls, []);
+  form.choose("openai-api/gpt-6-luna");
+  await form.submit();
+  assert.deepEqual(form.calls, [{ model: "openai-api/gpt-6-luna", agentRuntime: null }]);
+});
+
+test("a model available through the current alternative runtime keeps the session runtime", async () => {
+  const alternative = { ...apiModel, runtime: "openclaw", runtimeChoices: [{ runtime: "codex", available: true }] };
+  const form = setup(session, [codex, alternative]);
+  form.choose("openai-api/gpt-6-luna");
+  await form.submit();
+  assert.deepEqual(form.calls, [{ model: "openai-api/gpt-6-luna" }]);
+});
+
+test("only the latest session model request can open a picker on the current route", async () => {
+  const requests = new Map(), shown = [], errors = [];
+  const context = vm.createContext({
+    routeGeneration: 1,
+    api: { models(key) {
+      assert.ok(key);
+      const request = Promise.withResolvers();
+      requests.set(key, request);
+      return request.promise;
+    } },
+    tuneSheet: sess => shown.push(sess.key),
+    toast: error => errors.push(error),
+  });
+  const load = vm.runInContext(modelSettings.slice(modelSettings.indexOf("let latestModelMenu"), modelSettings.indexOf("function tuneSheet")) + "\nopenSessionModels", context);
+  const first = load({ key: "agent:first" });
+  const second = load({ key: "agent:second" });
+  requests.get("agent:second").resolve({ models: [] });
+  await second;
+  requests.get("agent:first").resolve({ models: [] });
+  await first;
+  const departed = load({ key: "agent:departed" });
+  context.routeGeneration++;
+  requests.get("agent:departed").reject(new Error("old request"));
+  await departed;
+  const inaccessible = load({ key: "agent:restricted" });
+  requests.get("agent:restricted").reject(new Error("session inaccessible"));
+  await inaccessible;
+  assert.deepEqual(shown, ["agent:second"]);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /session inaccessible/);
 });

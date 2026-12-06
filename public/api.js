@@ -107,7 +107,7 @@ export const api = {
   send: (key, message, deliver = false, attachments) => post("/api/send", { key, message, deliver, ...(attachments?.length ? { attachments } : {}) }),
   abort: key => post("/api/abort", { key }),
   patch: (key, fields) => post("/api/patch", { key, ...fields }), // model / agentRuntime / thinkingLevel / label / pinned / fastMode
-  models: () => get("/api/models"),
+  models: sessionKey => get("/api/models", sessionKey ? { sessionKey } : null),
   usage: () => get("/api/usage"),
   usageOpenaiApi: () => get("/api/usage/openai-api"), // 2026.11.10.1：只在 /api/usage 没带 openai-api 条目时才用
   channels: () => get("/api/channels"),

@@ -6,6 +6,45 @@ const RANK = { ok: 0, valid: 0, static: 1, expiring: 2, refreshable: 3, expired:
 const best = list => [...list].sort((a, b) => (RANK[a?.status] ?? 9) - (RANK[b?.status] ?? 9))[0] || null;
 const expAt = p => Number.isFinite(p?.expiry?.at) ? p.expiry.at : Number.isFinite(p?.expiresAt) ? p.expiresAt : null;
 
+// A scoped catalog carries the gateway's selection policy for that session.
+export async function readModelCatalog(call, sessionKey) {
+  const params = sessionKey ? { sessionKey, includeDetails: true } : { includeDetails: true };
+  let result;
+  for (;;) {
+    try {
+      result = await call("models.list", { ...params });
+      break;
+    } catch (error) {
+      if (error.code !== "INVALID_REQUEST") throw error;
+      // A rejected session never falls back to the global catalog. Retry only
+      // when the old schema identifies the field itself as unsupported.
+      const unsupported = /unexpected property ['"](includeDetails|sessionKey)['"]/i.exec(error.message)?.[1];
+      if (unsupported && Object.hasOwn(params, unsupported)) delete params[unsupported];
+      else if (!params.sessionKey && params.includeDetails) delete params.includeDetails;
+      else throw error;
+    }
+  }
+  if (!Array.isArray(result?.models)) throw new Error("网关未返回模型列表");
+  const models = result.models.map(m => ({
+    id: m.id, name: m.name, alias: m.alias, provider: m.provider,
+    contextWindow: m.contextWindow, reasoning: m.reasoning, tags: m.tags,
+    available: m.available !== false,
+    availability: m.available === false ? "unavailable" : m.available === true ? "available" : "unknown",
+    manualSelectionAllowed: m.manualSelectionAllowed,
+    unavailableReason: m.available === false ? m.unavailableReason : undefined,
+    unavailableUntil: m.unavailableUntil,
+    runtime: m.agentRuntime?.id,
+    runtimeChoices: m.runtimeChoices?.map(choice => ({
+      runtime: choice.agentRuntime?.id,
+      available: choice.available,
+      manualSelectionAllowed: choice.manualSelectionAllowed,
+    })),
+    thinkingDefault: m.thinkingDefault,
+  }));
+  const policy = result.modelSelectionPolicy;
+  return { models, ...(policy?.restricted === true ? { modelSelectionPolicy: { restricted: true, defaultModel: policy.defaultModel ?? null } } : {}) };
+}
+
 export function providerIds({ provs = {}, allow = {}, auth = null }) {
   const ok = p => typeof p === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(p);
   const ids = new Set([...Object.keys(provs), ...Object.keys(allow).map(r => r.split("/")[0]), ...(auth?.providers || []).map(p => p?.provider)].filter(ok));
@@ -55,4 +94,43 @@ export function credentialOf({ prov, pc = {}, names = new Map(), authRow = null,
 // extra：网关之外的目录（openai-api 直连 /v1/models）
 export function modelRefs({ prov, pc = {}, allow = {}, liveOf = [], extra = [] }) {
   return new Set([...(pc.models || []).map(m => `${prov}/${m.id}`), ...Object.keys(allow).filter(r => r.startsWith(prov + "/")), ...liveOf.map(m => `${prov}/${m.id}`), ...extra.map(m => `${prov}/${m.id}`)]);
+}
+
+// The management page also imports provider inventories. Once a manual policy is in
+// effect, only the gateway's chat catalog can confirm a route, including its aliases.
+function explicitlyAllowsRef(rules, ref) {
+  return rules.some(raw => {
+    const rule = raw.trim();
+    return rule === ref || (rule.includes("/") && rule.endsWith("*") && ref.startsWith(rule.slice(0, -1)));
+  });
+}
+
+export function chatRouteSelector(cfg, catalog) {
+  if (!catalog) return () => false;
+  const agents = cfg.agents || {}, defaults = agents.defaults || {};
+  const entries = agents.entries ? Object.entries(agents.entries) : (agents.list || []).map(a => [a.id, a]);
+  const ownerId = defaults.systemAgent?.agentId;
+  const owner = ownerId ? entries.find(([id]) => id.toLowerCase() === ownerId.toLowerCase())?.[1]
+    : entries.length === 1 ? entries[0][1] : entries.find(([, agent]) => agent.default === true)?.[1];
+  const legacy = !defaults.modelPolicy && !cfg.meta?.migrations?.modelPolicyAllowlist
+    ? Object.keys(defaults.models || {}) : [];
+  const globalPolicy = defaults.modelPolicy?.allow ?? legacy;
+  const ownerPolicy = owner?.modelPolicy?.allow;
+  const unresolvedOwner = !owner && entries.some(([, agent]) => Array.isArray(agent.modelPolicy?.allow));
+  // The catalog evaluates the ambient agent. When it has its own grants, its
+  // decisions cannot authorize a change to a shared default. Unresolved global
+  // aliases fail closed in this case; only the gateway can normalize them.
+  const checkGlobal = globalPolicy.length > 0 && (Array.isArray(ownerPolicy) || unresolvedOwner);
+  const policy = ownerPolicy ?? globalPolicy;
+  const roleRestricted = catalog.modelSelectionPolicy?.restricted === true;
+  const choices = new Map(catalog.models.map(m => [`${m.provider}/${m.id}`, m.manualSelectionAllowed !== false]));
+  return (ref, directChat = false) => {
+    if (checkGlobal && !explicitlyAllowsRef(globalPolicy, ref)) return false;
+    if (choices.has(ref)) return choices.get(ref);
+    if (roleRestricted || unresolvedOwner) return false;
+    if (!policy.length) return true;
+    // A chat model discovered by the dedicated OpenAI API catalog can be adopted
+    // before the gateway knows it. Only honor an explicit matching grant in that case.
+    return directChat && explicitlyAllowsRef(policy, ref);
+  };
 }

@@ -320,15 +320,18 @@ VIEWS.more = async v => {
 };
 
 VIEWS.overview = async v => {
-  let linkHtml = `<div class="card link"><div class="link-h"><div class="avatar">${ic("shield")}</div><div class="grow"><b>线路状态</b><div class="faint" style="font-size:13px"><span class="spin-dot"></span> 正在看看线路的情况…</div></div></div></div>`;
+  const linkHtml = `<div class="card link"><div class="link-h"><div class="avatar">${ic("shield")}</div><div class="grow"><b>线路状态</b><div class="faint" style="font-size:13px"><span class="spin-dot"></span> 正在看看线路的情况…</div></div></div></div>`;
   let serverHtml = `<div class="card server-status"><div class="link-h"><div class="grow"><b>服务器</b><div class="faint fs"><span class="spin-dot"></span> 正在读取服务商状态…</div></div></div></div>`;
-  let hostHtml = `<div class="card faint">正在读取洛杉矶主机资源…</div>`;
-  let beijingHtml = `<div class="card faint">正在读取北京主机资源…</div>`;
+  const hostHtml = `<div class="card faint">正在读取洛杉矶主机资源…</div>`;
+  const beijingHtml = `<div class="card faint">正在读取北京主机资源…</div>`;
   const helpers = { esc, bytes, dur, fmtTime, pill };
   let hostRequest = 0;
+  let lastOverviewHost = null;
+  const lastHostMetrics = new Map();
   const fromOverviewHost = hs => {
     if (!hs || typeof hs !== "object") return null;
     const memTotal = hs.mem?.total, memAvail = hs.mem?.available;
+    const swapTotal = hs.mem?.swapTotal, swapFree = hs.mem?.swapFree;
     const diskTotal = hs.disk?.total, diskFree = hs.disk?.free;
     return {
       status: "ok",
@@ -336,7 +339,7 @@ VIEWS.overview = async v => {
         cpuPercent: Number.isFinite(hs.cpu) ? hs.cpu : null,
         load: Array.isArray(hs.load) ? hs.load : null,
         memory: Number.isFinite(memTotal) ? { total: memTotal, available: Number.isFinite(memAvail) ? memAvail : null } : null,
-        swap: null,
+        swap: Number.isFinite(swapTotal) ? { total: swapTotal, available: Number.isFinite(swapFree) ? swapFree : null } : null,
         disk: Number.isFinite(diskTotal) ? { total: diskTotal, available: Number.isFinite(diskFree) ? diskFree : null } : null,
         tmp: null,
         uptimeSec: Number.isFinite(hs.uptime) ? hs.uptime : null,
@@ -344,25 +347,52 @@ VIEWS.overview = async v => {
       },
     };
   };
-  const loadHost = async (fallbackHost = null) => {
-    const request = ++hostRequest;
-    try {
-      const hosts = await api.hostHealth();
-      if (request !== hostRequest) return;
-      hostHtml = renderHostHealth("洛杉矶主机", hosts?.losAngeles || { status: "pending" }, helpers);
-      beijingHtml = renderHostHealth("北京主机", hosts?.beijing || { status: "pending" }, helpers);
-    } catch {
-      if (request !== hostRequest) return;
-      const la = fromOverviewHost(fallbackHost) || { status: "error" };
-      hostHtml = renderHostHealth("洛杉矶主机", la, helpers);
-      beijingHtml = renderHostHealth("北京主机", { status: "unconfigured" }, helpers);
-    }
-    if (!v.isConnected || current !== "overview") return;
-    const laEl = $("#hostla", v), bjEl = $("#hostbj", v);
-    if (laEl) laEl.innerHTML = hostHtml;
-    if (bjEl) bjEl.innerHTML = beijingHtml;
+  const paintHost = (id, title, report) => {
+    if (report?.status === "unconfigured") lastHostMetrics.delete(id);
+    else if (report?.metrics) lastHostMetrics.set(id, report.metrics);
+    else if (lastHostMetrics.has(id)) report = { status: "stale", metrics: lastHostMetrics.get(id) };
+    const el = $("#" + id, v);
+    if (el) el.innerHTML = renderHostHealth(title, report || { status: "error" }, helpers);
   };
-  const loadLink = async () => { try { linkHtml = linkCard(await api.link()); } catch (x) { linkHtml = linkCard({ error: notReady(x) ? "后台还没开放这个接口" : scrub(x.message), __fail: true }); } const el = $("#linkst"); if (v.isConnected && el && current === "overview") el.innerHTML = linkHtml; };
+  const loadHost = async () => {
+    const request = ++hostRequest;
+    let hosts;
+    try {
+      hosts = await api.hostHealth();
+    } catch (error) {
+      if (notReady(error)) {
+        await initialOverview;
+        hosts = { losAngeles: fromOverviewHost(lastOverviewHost), beijing: { status: "unconfigured" } };
+      }
+    }
+    if (request !== hostRequest || !v.isConnected || current !== "overview") return;
+    paintHost("hostla", "洛杉矶主机", hosts?.losAngeles);
+    paintHost("hostbj", "北京主机", hosts?.beijing);
+  };
+  let linkReport, historyAvailable, checkingHistory = false;
+  const paintLink = () => {
+    const el = $("#linkst", v);
+    if (v.isConnected && el && current === "overview") el.innerHTML = linkCard(linkReport, historyAvailable === true);
+  };
+  const loadLink = async () => {
+    try { linkReport = await api.link(); }
+    catch (x) { linkReport = { error: notReady(x) ? "后台还没开放这个接口" : scrub(x.message), __fail: true }; }
+    if (!v.isConnected || current !== "overview") return;
+    paintLink();
+    // Older servers also publish directions. Check for a usable history response once per visit.
+    if (!linkReport?.reachability?.directions || historyAvailable !== undefined || checkingHistory) return;
+    checkingHistory = true;
+    try {
+      const history = await api.linkHistory();
+      if (history?.storageStatus !== "unconfigured" &&
+          Array.isArray(history?.directions?.beijingToLosAngeles) && Array.isArray(history.directions.losAngelesToBeijing)) {
+        historyAvailable = true;
+        paintLink();
+      }
+    } catch (error) {
+      if (notReady(error)) historyAvailable = false;
+    } finally { checkingHistory = false; }
+  };
   let serverStatusRequest = 0;
   const paintServer = (request, html) => {
     if (request !== serverStatusRequest || !v.isConnected || current !== "overview") return;
@@ -380,12 +410,18 @@ VIEWS.overview = async v => {
     }
   };
   v.addEventListener("click", e => {
-    if (e.target.closest("[data-ss-refresh]")) { e.preventDefault(); loadServer(); loadHost(lastOverviewHost); }
+    if (e.target.closest("[data-ss-refresh]")) { e.preventDefault(); loadServer(); loadHost(); }
     if (e.target.closest("[data-link-history]")) {
       sheet(`<h2>双向线路历史 · 24 小时</h2><div data-history-content class="faint">正在读取采样…</div>`, async el => {
         const content = el.querySelector("[data-history-content]");
         try { content.innerHTML = renderLinkHistory(await api.linkHistory(), helpers); }
-        catch { content.textContent = "历史记录读取失败，请稍后重试。"; }
+        catch (error) {
+          if (notReady(error)) {
+            historyAvailable = false;
+            paintLink();
+            content.textContent = "当前后台未提供线路历史记录。";
+          } else { content.textContent = "历史记录读取失败，请稍后重试。"; }
+        }
       }, "link-history");
     }
   });
@@ -430,7 +466,6 @@ VIEWS.overview = async v => {
       <div class="section">QQ</div>
       <div id="overviewQQ">${initial.overviewQQ}</div>`);
   let gatewayLoading = false;
-  let lastOverviewHost = null;
   const load = async () => {
     if (gatewayLoading) return;
     gatewayLoading = true;
@@ -448,10 +483,10 @@ VIEWS.overview = async v => {
   };
   loadLink(); viewInterval(v, loadLink, 30000);
   loadServer();
+  const initialOverview = load().catch(() => {});
   loadHost();
-  load().then(() => loadHost(lastOverviewHost)).catch(() => {});
   viewInterval(v, () => load().catch(() => {}), 10000);
-  viewInterval(v, () => loadHost(lastOverviewHost), 15000);
+  viewInterval(v, loadHost, 15000);
 };
 
 
@@ -1194,7 +1229,7 @@ function reachabilityDisplay(r) {
   return { label: d.verdict || d.status || "未知", tone: "warn", note: d.message || "" };
 }
 
-function renderReachability(r, { esc, fmtTime }) {
+function renderReachability(r, { esc, fmtTime }, historyAvailable = false) {
   if (!r?.directions) {
     const reach = reachabilityDisplay(r);
     return `<div class="ln reach"><div class="ln-top"><span class="link-dot ${reach.tone === "ok" ? "on" : "idle"}"></span><div class="grow"><b>大陆可达性</b><div class="faint" style="font-size:12.5px">${esc(reach.label)} · ${esc(reach.note)}</div></div></div></div>`;
@@ -1218,10 +1253,11 @@ function renderReachability(r, { esc, fmtTime }) {
     if (time) details.push(`采样于 ${time}`);
     return `<div class="ln-top"><span class="link-dot ${tone}" aria-hidden="true"></span><div class="grow"><b>${esc(name)}</b><div class="faint" style="font-size:12.5px">${esc(details.join(" · "))}</div></div></div>`;
   };
-  return `<div class="ln reach"><div class="link-h"><b class="grow">北京 ↔ 洛杉矶</b><button type="button" class="btn" data-link-history>24 小时历史</button></div>${row("北京 → 洛杉矶", r.directions.beijingToLosAngeles)}${row("洛杉矶 → 北京", r.directions.losAngelesToBeijing)}</div>`;
+  const historyButton = historyAvailable ? '<button type="button" class="btn" data-link-history>24 小时历史</button>' : "";
+  return `<div class="ln reach"><div class="link-h"><b class="grow">北京 ↔ 洛杉矶</b>${historyButton}</div>${row("北京 → 洛杉矶", r.directions.beijingToLosAngeles)}${row("洛杉矶 → 北京", r.directions.losAngelesToBeijing)}</div>`;
 }
 
-function renderLinkCard(d, h) {
+function renderLinkCard(d, h, historyAvailable = false) {
   const esc = h.esc, scrub = h.scrub, pill = h.pill, ic = h.ic, bytes = h.bytes, fmtTime = h.fmtTime;
   d = d || {};
   const instances = Array.isArray(d.instances) ? d.instances : null;
@@ -1236,7 +1272,7 @@ function renderLinkCard(d, h) {
   const overall = allDown ? ["连不上", "bad"] : xOn === false ? ["主线路停了", "bad"] : bakBad ? ["部分异常", "warn"] : d.error ? ["部分数据缺失", "warn"] : ["运行中", "ok"];
   const errBox = d.error ? `<div class="link-err">⚠️ ${allDown ? "暂时拿不到线路状态" : "有一部分信息没取到"}：${esc(scrub(d.error))}</div>` : "";
   const head = sub => `<div class="link-h"><div class="avatar">${ic("shield")}</div><div class="grow"><b>线路状态</b><div class="faint" style="font-size:13px">${sub}</div></div>${pill(overall[0], overall[1], overall[1] === "ok")}</div>`;
-  const reachHtml = renderReachability(d.reachability, { esc, fmtTime });
+  const reachHtml = renderReachability(d.reachability, { esc, fmtTime }, historyAvailable);
   if (allDown && !instances) return `<div class="card link">${head("先别担心，可能只是查询超时，过一会儿会自动再看")}${d.reachability?.directions ? reachHtml : ""}${errBox}</div>`;
   const up = s => { if (!has(s)) return null; const dd = Math.floor(s / 86400), hh = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return dd ? `${dd} 天 ${hh} 小时` : hh ? `${hh} 小时 ${m} 分` : `${m} 分钟`; };
   const kv = (k, v, mono) => has(v) ? `<dt>${k}</dt><dd${mono ? ' class="mono"' : ""}>${v}</dd>` : "";
@@ -1288,9 +1324,9 @@ function renderLinkCard(d, h) {
 }
 
 
-function linkCard(d) {
+function linkCard(d, historyAvailable) {
   // HOSINO-LINK-REAL-STATUS v1：与 link-card.mjs 同步
-  return renderLinkCard(d, { esc, scrub, pill, ic, bytes, fmtTime });
+  return renderLinkCard(d, { esc, scrub, pill, ic, bytes, fmtTime }, historyAvailable);
 }
 
 const fmtSgtHm = t => {

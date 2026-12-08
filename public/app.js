@@ -10,7 +10,7 @@ import { makeMemSearch, ALL as MS_ALL, pickDefaultScope } from "./memsearch-adap
 const memSearch = makeMemSearch(rawReq);
 import { md } from "./md.js?v=2026.11.11.3";
 import { pluginCenter } from "./plugin-center.js?v=2026.11.11.3";
-import { ic, fileIcon } from "./icons.js?v=2026.11.17.1-icons";
+import { ic, fileIcon } from "./icons.js?v=2026.12.8.1-keyline";
 
 // ---------- 小工具 ----------
 const $ = (s, el = document) => el.querySelector(s);

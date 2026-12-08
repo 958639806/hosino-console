@@ -1,16 +1,16 @@
 # 星野·线标
 
-控制台铬层图标的统一圆角线性 SVG 模块（`public/icons.js`、`public/icons.css`）。24×24 网格，线宽 1.8，`currentColor`，不使用 CDN。
+从 v2026.12.8 起，控制台的导航、按钮和费用详情页使用 Keyline 圆角描边 SVG 图标。图标使用 24×24 网格和 2 单位描边，通过 `currentColor` 跟随文字颜色。浏览器从控制台本地加载图标。
 
 ## 来源
 
-路径为 2026-11-17 针对本仓库重绘的原创图标，延续既有 `ic()` 约定。品牌标识 `public/icon.svg` 不在此表中，也未替换。
+`public/icons.keyline.json` 保存 68 个界面图标键及对应的 Keyline 路径。`scripts/fetch-keyline-icons.mjs` 通过 Iconify 更新这份清单。运行时由 `public/icons.js` 提供 `ic()` 和 `fileIcon()`。控制台品牌图标单独位于 `public/icon.svg`。
 
-若与本仓库一并分发，跟随根目录 `LICENSE` 的 MIT 条款。本说明不引入其它第三方图标包授权。
+图标版权为 Copyright (c) 2026 Keyline Icons，采用 MIT 许可证。再分发时请随附许可原文。[随包许可](../LICENSES/Keyline-Icons.txt) · [上游项目](https://github.com/keyline-icons/keyline-icons)
 
-## 对照图
+## 2026-11-17 历史对照图
 
-这些图只展示图标本身，不含业务数据。
+以下图片记录 11 月版图标，在切换至 Keyline 之前生成。
 
 - [浅色旧/新对比](icons/compare-light.png)
 - [深色旧/新对比](icons/compare-dark.png)
@@ -19,7 +19,7 @@
 
 ## 约定
 
-- 装饰性 SVG 使用 `aria-hidden="true"`；纯图标按钮需要 `aria-label`
-- 导航选中态可叠加少量实底（`.hs-fill`）
+- 装饰性 SVG 使用 `aria-hidden="true"`，纯图标按钮需要 `aria-label`
+- 导航和底栏使用背景色标识选中态，图标使用描边
 - 状态同时用形状和颜色区分
 - 会话列表里用户自己的 emoji（`x.emoji`）保持原样

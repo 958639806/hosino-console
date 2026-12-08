@@ -9,12 +9,12 @@
 
 ## 完整安装包
 
-下载发布页的 `hosino-console-v2026.12.3.tar.gz`（或 ZIP）与 `SHA256SUMS`，校验后解包。
+下载发布页的 `hosino-console-v2026.12.8.tar.gz`（或 ZIP）与 `SHA256SUMS`，校验后解包。
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf hosino-console-v2026.12.3.tar.gz
-cd hosino-console-v2026.12.3
+tar -xzf hosino-console-v2026.12.8.tar.gz
+cd hosino-console-v2026.12.8
 npm ci --omit=dev
 ```
 
@@ -78,7 +78,11 @@ python3 tools/sample-link-reachability.py https://your-la-console.example/ /var/
 
 ## 已有部署升级
 
-先备份自己的代码与配置并校验资源版本。此版本的发布副本将默认路径改为当前用户/配置目录派生，不再假定某个 Linux 账号或私人 collection。已有部署应把原本需要的路径、`MEM_COLLECTION`、`MEM0_USER_ID`、`HOSINO_OWNER_OPENID` 等显式保留为环境变量；替换代码不会迁移或覆盖自己的数据。进程重启后旧内存登录 cookie 失效，需要重新登录。
+1. 记录现有启动命令、服务环境变量和数据位置，备份当前程序与自己的配置。自定义过网页或接口的实例先比较 `public/app.js`、`public/api.js` 和 `server.mjs`，保留现有功能及其配套接口。
+2. 校验发布附件，在新目录解包，运行 `npm ci --omit=dev`。沿用自己的状态目录、证书、反向代理及 `MEM_COLLECTION`、`MEM0_USER_ID`、`HOSINO_OWNER_OPENID` 等配置；若曾在程序目录下存放数据，请一并迁移自己的数据。
+3. 将网页控制台服务切到新目录并重启该服务。重新登录，再核对概览、线路和当前会话的模型渠道。恢复旧版时将服务切回已备份的程序和相应配置。
+
+公开后端通过 `/api/overview` 提供本机资源，通过 `/api/link` 提供已配置的双向线路读数。`/api/host-health` 和 `/api/link/history` 属于扩展部署接口。使用公开包自带后端时，概览从旧接口读取本机 CPU、内存、磁盘、Swap 和运行时长，北京主机显示「未配置」。配置北京探测源能启用双向可达性；第二台主机资源和 24 小时历史各自需要对应的后端接口。
 
 ## 自动化验证（不调用真实模型或 QQ）
 

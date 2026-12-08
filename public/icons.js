@@ -1,7 +1,7 @@
 /**
  * 星野·线标 — hosino-console 图标（Keyline Icons，MIT）
  *
- * Keyline Icons © contributors, MIT License — https://keylineicons.com/
+ * Copyright (c) 2026 Keyline Icons. MIT License. See LICENSES/Keyline-Icons.txt.
  * Vendored stroke paths (no runtime CDN). 24×24 viewBox, stroke-width 2, currentColor.
  * 品牌标识 public/icon.svg 不在本表，不在此替换。
  */

@@ -88,6 +88,20 @@ test('app.js and usage-detail.js hook the shared helper, not an inline I table',
   assert.doesNotMatch(app + detail + html, /cdn\.|unpkg|jsdelivr|googleapis/i);
 });
 
+test('an installed client upgrades the entry, usage detail and shared icon module together', () => {
+  const app = read('app.js');
+  const entry = /src="(app\.js\?v=[^"]+)"/.exec(read('index.html'))?.[1];
+  const detail = /from "\.\/(usage-detail\.js\?v=[^"]+)"/.exec(app)?.[1];
+  const iconImport = /from "\.\/(icons\.js\?v=[^"]+)"/;
+  const icons = iconImport.exec(app)?.[1];
+  assert.ok(entry && detail && icons, 'each module needs a versioned URL');
+  // The service worker serves existing versioned cache entries before using the network.
+  assert.notEqual(entry, 'app.js?v=2026.12.8.1-keyline');
+  assert.notEqual(detail, 'usage-detail.js?v=2026.11.26.1-mem-usage');
+  assert.notEqual(icons, 'icons.js?v=2026.12.8.1-keyline');
+  assert.equal(iconImport.exec(read('usage-detail.js'))?.[1], icons);
+});
+
 test('chrome emoji in navigation chrome is replaced, user session emoji is left alone', () => {
   const app = read('app.js');
   assert.match(app, /\$\{ic\("more"\)\}/);

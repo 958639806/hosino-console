@@ -236,6 +236,8 @@ export const api = {
     x.send(blob);
   }),
   link: () => get("/api/link"), // 线路状态：只读，缓存 30s
+  linkHistory: () => get("/api/link/history"),
+  hostHealth: () => get("/api/host-health"),
   serverStatus: () => get("/api/server-status"), // 服务器产品状态：只读，后端 60s 缓存，无 force
   setAlias: (key, alias) => post("/api/aliases/set", { key, alias: String(alias ?? "").slice(0, 40) }),
 };

@@ -1,8 +1,9 @@
 import { modelCollapse, modelSummary, modelBodyId } from "./model-collapse.js?v=2026.11.15.1-model-collapse";
 import { openUsageDetailPage } from "./usage-detail.js?v=2026.11.26.1-mem-usage";
 import { renderServerStatusCard } from "./server-status-card.js?v=2026.11.21.1-server-status";
+import { renderHostHealth, renderLinkHistory } from "./monitoring.js?v=2026.12.7-host-viz";
 
-import { api, setUnauthedHandler, notReady, mediaOf, rawReq } from "./api.js?v=2026.12.7-chat-policy";
+import { api, setUnauthedHandler, notReady, mediaOf, rawReq } from "./api.js?v=2026.12.7-host-viz";
 import { makeCred } from "./cred-adapter.js?v=2026.11.11.3";
 const cred = makeCred(rawReq);
 import { makeMemSearch, ALL as MS_ALL, pickDefaultScope } from "./memsearch-adapter.js?v=2026.11.11.3";
@@ -319,9 +320,79 @@ VIEWS.more = async v => {
 };
 
 VIEWS.overview = async v => {
-  let linkHtml = `<div class="card link"><div class="link-h"><div class="avatar">${ic("shield")}</div><div class="grow"><b>线路状态</b><div class="faint" style="font-size:13px"><span class="spin-dot"></span> 正在看看线路的情况…</div></div></div></div>`;
+  const linkHtml = `<div class="card link"><div class="link-h"><div class="avatar">${ic("shield")}</div><div class="grow"><b>线路状态</b><div class="faint" style="font-size:13px"><span class="spin-dot"></span> 正在看看线路的情况…</div></div></div></div>`;
   let serverHtml = `<div class="card server-status"><div class="link-h"><div class="grow"><b>服务器</b><div class="faint fs"><span class="spin-dot"></span> 正在读取服务商状态…</div></div></div></div>`;
-  const loadLink = async () => { try { linkHtml = linkCard(await api.link()); } catch (x) { linkHtml = linkCard({ error: notReady(x) ? "后台还没开放这个接口" : scrub(x.message), __fail: true }); } const el = $("#linkst"); if (v.isConnected && el && current === "overview") el.innerHTML = linkHtml; };
+  const hostHtml = `<div class="card faint">正在读取洛杉矶主机资源…</div>`;
+  const beijingHtml = `<div class="card faint">正在读取北京主机资源…</div>`;
+  const helpers = { esc, bytes, dur, fmtTime, pill };
+  let hostRequest = 0;
+  let lastOverviewHost = null;
+  const lastHostMetrics = new Map();
+  const fromOverviewHost = hs => {
+    if (!hs || typeof hs !== "object") return null;
+    const memTotal = hs.mem?.total, memAvail = hs.mem?.available;
+    const swapTotal = hs.mem?.swapTotal, swapFree = hs.mem?.swapFree;
+    const diskTotal = hs.disk?.total, diskFree = hs.disk?.free;
+    return {
+      status: "ok",
+      metrics: {
+        cpuPercent: Number.isFinite(hs.cpu) ? hs.cpu : null,
+        load: Array.isArray(hs.load) ? hs.load : null,
+        memory: Number.isFinite(memTotal) ? { total: memTotal, available: Number.isFinite(memAvail) ? memAvail : null } : null,
+        swap: Number.isFinite(swapTotal) ? { total: swapTotal, available: Number.isFinite(swapFree) ? swapFree : null } : null,
+        disk: Number.isFinite(diskTotal) ? { total: diskTotal, available: Number.isFinite(diskFree) ? diskFree : null } : null,
+        tmp: null,
+        uptimeSec: Number.isFinite(hs.uptime) ? hs.uptime : null,
+        sampledAt: null,
+      },
+    };
+  };
+  const paintHost = (id, title, report) => {
+    if (report?.status === "unconfigured") lastHostMetrics.delete(id);
+    else if (report?.metrics) lastHostMetrics.set(id, report.metrics);
+    else if (lastHostMetrics.has(id)) report = { status: "stale", metrics: lastHostMetrics.get(id) };
+    const el = $("#" + id, v);
+    if (el) el.innerHTML = renderHostHealth(title, report || { status: "error" }, helpers);
+  };
+  const loadHost = async () => {
+    const request = ++hostRequest;
+    let hosts;
+    try {
+      hosts = await api.hostHealth();
+    } catch (error) {
+      if (notReady(error)) {
+        await initialOverview;
+        hosts = { losAngeles: fromOverviewHost(lastOverviewHost), beijing: { status: "unconfigured" } };
+      }
+    }
+    if (request !== hostRequest || !v.isConnected || current !== "overview") return;
+    paintHost("hostla", "洛杉矶主机", hosts?.losAngeles);
+    paintHost("hostbj", "北京主机", hosts?.beijing);
+  };
+  let linkReport, historyAvailable, checkingHistory = false;
+  const paintLink = () => {
+    const el = $("#linkst", v);
+    if (v.isConnected && el && current === "overview") el.innerHTML = linkCard(linkReport, historyAvailable === true);
+  };
+  const loadLink = async () => {
+    try { linkReport = await api.link(); }
+    catch (x) { linkReport = { error: notReady(x) ? "后台还没开放这个接口" : scrub(x.message), __fail: true }; }
+    if (!v.isConnected || current !== "overview") return;
+    paintLink();
+    // Older servers also publish directions. Check for a usable history response once per visit.
+    if (!linkReport?.reachability?.directions || historyAvailable !== undefined || checkingHistory) return;
+    checkingHistory = true;
+    try {
+      const history = await api.linkHistory();
+      if (history?.storageStatus !== "unconfigured" &&
+          Array.isArray(history?.directions?.beijingToLosAngeles) && Array.isArray(history.directions.losAngelesToBeijing)) {
+        historyAvailable = true;
+        paintLink();
+      }
+    } catch (error) {
+      if (notReady(error)) historyAvailable = false;
+    } finally { checkingHistory = false; }
+  };
   let serverStatusRequest = 0;
   const paintServer = (request, html) => {
     if (request !== serverStatusRequest || !v.isConnected || current !== "overview") return;
@@ -338,48 +409,86 @@ VIEWS.overview = async v => {
       paintServer(request, renderServerStatusCard({ configured: true, stale: false, sampledAt: null, error: { code: "unknown", message: notReady(x) ? "后台还没开放这个接口" : (x.message || "读取失败") }, service: null, traffic: null, disk: null, rawReadings: null }, { esc }) + serverStatusRefresh);
     }
   };
-  loadLink(); viewInterval(v, loadLink, 30000);
-  loadServer();
-  v.addEventListener("click", e => { if (e.target.closest("[data-ss-refresh]")) { e.preventDefault(); loadServer(); } });
-  const load = async first => {
-    const [o, ch] = await Promise.all([api.overview(), api.channels().catch(() => null)]);
-    const hs = o.host || {}, m = hs.mem || {}, d = hs.disk || {};
-    const memUsed = (m.total || 0) - (m.available || 0), diskUsed = (d.total || 0) - (d.free || 0);
-    const qq = ch?.channels?.qqbot ?? ch?.channelAccounts?.qqbot?.[0] ?? o.health?.channels?.qqbot ?? null;
-    const [qt, qc] = stateOf(qq);
-    const ok = o.health?.ok !== false;
+  v.addEventListener("click", e => {
+    if (e.target.closest("[data-ss-refresh]")) { e.preventDefault(); loadServer(); loadHost(); }
+    if (e.target.closest("[data-link-history]")) {
+      sheet(`<h2>双向线路历史 · 24 小时</h2><div data-history-content class="faint">正在读取采样…</div>`, async el => {
+        const content = el.querySelector("[data-history-content]");
+        try { content.innerHTML = renderLinkHistory(await api.linkHistory(), helpers); }
+        catch (error) {
+          if (notReady(error)) {
+            historyAvailable = false;
+            paintLink();
+            content.textContent = "当前后台未提供线路历史记录。";
+          } else { content.textContent = "历史记录读取失败，请稍后重试。"; }
+        }
+      }, "link-history");
+    }
+  });
+  const gwCard = (title, val, unit, percent, sub) => `<div class="card"><h3>${title}</h3><div class="big">${val}<small>${unit}</small></div>${percent != null ? `<div class="bar ${barCls(percent)}"><i style="width:${Number(percent).toFixed(1)}%"></i></div>` : ""}<div class="faint" style="font-size:12.5px;margin-top:8px">${sub}</div></div>`;
+  const gatewayCards = (o, ch, loading = false) => {
+    const qq = ch?.channels?.qqbot ?? ch?.channelAccounts?.qqbot?.[0] ?? o?.health?.channels?.qqbot ?? null;
+    const qqState = String(pick(qq, "status", "state") || "");
+    const [qt, qc] = !qq?.lastError && !qq?.error && (qq?.connected === false || /^disconnected$/i.test(qqState))
+      ? ["离线", "warn"] : stateOf(qq);
+    const ok = typeof o?.health?.ok === "boolean" ? o.health.ok : null;
+    const state = loading ? "正在读取网关状态…" : ok === null ? "网关状态未知" : ok ? "网关运行中" : "网关异常";
     const hour = new Date().getHours(); const hi = hour < 6 ? "夜深了" : hour < 11 ? "早上好" : hour < 14 ? "中午好" : hour < 18 ? "下午好" : "晚上好";
-    const ver = pick(o.server, "version") || pick(o.status, "runtimeVersion") || pick(o.info, "version") || "";
-    const card = (title, val, unit, p, sub) => `<div class="card"><h3>${title}</h3><div class="big">${val}<small>${unit}</small></div>${p != null ? `<div class="bar ${barCls(p)}"><i style="width:${p.toFixed(1)}%"></i></div>` : ""}<div class="faint" style="font-size:12.5px;margin-top:8px">${sub}</div></div>`;
-    const html = top("概览", "") + `
-      <div class="card hero"><div class="hi">${hi}，管理员 <span class="hi-spark">${ic("sparkle")}</span></div><div class="muted" style="margin:4px 0 14px">${ok ? "星野のねこ 一切安好，正在认真值班。" : "网关好像不太舒服，去日志看看吧。"}</div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">${pill(ok ? "网关运行中" : "网关异常", ok ? "ok" : "bad", ok)}${pill("QQ " + qt, qc, qc === "ok")}${ver ? pill("版本 " + ver) : ""}</div></div>
+    const ver = pick(o?.server, "version") || pick(o?.status, "runtimeVersion") || pick(o?.info, "version") || "";
+    const cpu = o?.gw?.cpu != null && !Number.isNaN(+o.gw.cpu) ? +o.gw.cpu : null;
+    const mem = (() => { const t = bytes(o?.gw?.rssBytes); const p = String(t).split(" "); return { v: p[0] || "—", u: p.slice(1).join(" ") || "" }; })();
+    const up = (() => { const t = dur(o?.gw?.uptimeSec); const p = String(t).split(" "); return { v: p[0] || "—", u: p.slice(1).join(" ") || "" }; })();
+    const duty = loading ? "正在看看星野现在好不好…" : ok === null ? "网关状态还没取到，稍等一下。" : ok ? "星野のねこ 一切安好，正在认真值班。" : "网关好像不太舒服，去日志看看吧。";
+    return {
+      overviewHero: `<div class="card hero"><div class="hi">${hi}，凛 <span class="hi-spark">${ic("sparkle")}</span></div><div class="muted" style="margin:4px 0 14px">${duty}</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">${pill(state, ok === null ? "warn" : ok ? "ok" : "bad", ok === true)}${pill("QQ " + qt, qc, qc === "ok")}${ver ? pill("版本 " + ver) : ""}</div></div>`,
+      overviewGateway: `<div class="grid g4">
+        ${gwCard("状态", loading ? "…" : (ok === null ? "未知" : ok ? "运行中" : "异常"), "", null, ver ? `版本 ${esc(ver)}` : "网关进程")}
+        ${gwCard("内存", mem.v, mem.u, null, `进程 RSS${o?.gw?.pid != null ? " · PID " + esc(o.gw.pid) : ""}`)}
+        ${gwCard("CPU", cpu != null ? cpu.toFixed(0) : "—", "%", cpu, "网关进程占用")}
+        ${gwCard("已运行", up.v, up.u, null, "自上次启动以来")}
+      </div>`,
+      overviewQQ: `<div class="card"><div style="display:flex;align-items:center;gap:12px"><div class="avatar">Q</div><div class="grow" style="flex:1"><b>QQ 机器人</b><div class="faint" style="font-size:13px">${qq?.lastError ? esc(qq.lastError) : qc === "ok" ? "连接稳定，消息收发正常" + (qq?.lastConnectedAt ? " · " + ago(qq.lastConnectedAt) + "连上" : "") : qq ? "目前未确认连接" : "连接状态未知"}</div></div>${pill(qt, qc, qc === "ok")}</div></div>`,
+    };
+  };
+  const initial = gatewayCards(null, null, true);
+  paint(v, top("概览", "") + `
+      <div id="overviewHero">${initial.overviewHero}</div>
       <div class="section">主机</div>
-      <div class="grid g4">
-        ${card("CPU", hs.cpu != null ? hs.cpu.toFixed(0) : "—", "%", hs.cpu, "负载 " + (hs.load || []).map(x => x.toFixed(2)).join(" · "))}
-        ${card("内存", bytes(memUsed).split(" ")[0], bytes(memUsed).split(" ")[1] || "", pct(memUsed, m.total), "共 " + bytes(m.total))}
-        ${card("磁盘", bytes(diskUsed).split(" ")[0], bytes(diskUsed).split(" ")[1] || "", pct(diskUsed, d.total), "剩余 " + bytes(d.free))}
-        ${card("开机时长", dur(hs.uptime).split(" ")[0], dur(hs.uptime).split(" ").slice(1).join(" "), null, "主机持续运行")}
-      </div>
+      <div id="hostla">${hostHtml}</div>
+      <div id="hostbj">${beijingHtml}</div>
       <div class="section">网关进程</div>
-      <div class="card"><dl class="kv">
-        <dt>状态</dt><dd>${ok ? "运行中" : "异常"}</dd>
-        <dt>进程号</dt><dd class="tnum">${esc(o.gw?.pid ?? "—")}</dd>
-        <dt>已运行</dt><dd>${dur(o.gw?.uptimeSec)}</dd>
-        <dt>内存占用</dt><dd class="tnum">${bytes(o.gw?.rssBytes)}</dd>
-        <dt>CPU</dt><dd class="tnum">${o.gw?.cpu != null ? o.gw.cpu + "%" : "—"}</dd>
-        ${ver ? `<dt>版本</dt><dd>${esc(ver)}</dd>` : ""}
-      </dl></div>
+      <div id="overviewGateway">${initial.overviewGateway}</div>
       <div class="section">服务器</div>
       <div id="servst">${serverHtml}</div>
       <div class="section">线路</div>
       <div id="linkst">${linkHtml}</div>
       <div class="section">QQ</div>
-      <div class="card"><div style="display:flex;align-items:center;gap:12px"><div class="avatar">Q</div><div class="grow" style="flex:1"><b>QQ 机器人</b><div class="faint" style="font-size:13px">${qq?.lastError ? esc(qq.lastError) : qc === "ok" ? "连接稳定，消息收发正常" + (qq?.lastConnectedAt ? " · " + ago(qq.lastConnectedAt) + "连上" : "") : "暂时没有连接上"}</div></div>${pill(qt, qc, qc === "ok")}</div></div>`;
-    if (first || current === "overview") paint(v, html);
+      <div id="overviewQQ">${initial.overviewQQ}</div>`);
+  let gatewayLoading = false;
+  const load = async () => {
+    if (gatewayLoading) return;
+    gatewayLoading = true;
+    try {
+      const [o, ch] = await Promise.all([api.overview().catch(() => null), api.channels().catch(() => null)]);
+      if (current !== "overview" || !v.isConnected) return;
+      lastOverviewHost = o?.host || null;
+      for (const [id, html] of Object.entries(gatewayCards(o, ch))) {
+        const el = $("#" + id, v);
+        if (el) el.innerHTML = html;
+      }
+    } finally {
+      gatewayLoading = false;
+    }
   };
-  await load(true); viewInterval(v, () => load().catch(() => {}), 10000);
+  loadLink(); viewInterval(v, loadLink, 30000);
+  loadServer();
+  const initialOverview = load().catch(() => {});
+  loadHost();
+  viewInterval(v, () => load().catch(() => {}), 10000);
+  viewInterval(v, loadHost, 15000);
 };
+
 
 // 会话
 let sessCache = null;
@@ -1120,7 +1229,7 @@ function reachabilityDisplay(r) {
   return { label: d.verdict || d.status || "未知", tone: "warn", note: d.message || "" };
 }
 
-function renderReachability(r, { esc, fmtTime }) {
+function renderReachability(r, { esc, fmtTime }, historyAvailable = false) {
   if (!r?.directions) {
     const reach = reachabilityDisplay(r);
     return `<div class="ln reach"><div class="ln-top"><span class="link-dot ${reach.tone === "ok" ? "on" : "idle"}"></span><div class="grow"><b>大陆可达性</b><div class="faint" style="font-size:12.5px">${esc(reach.label)} · ${esc(reach.note)}</div></div></div></div>`;
@@ -1144,10 +1253,11 @@ function renderReachability(r, { esc, fmtTime }) {
     if (time) details.push(`采样于 ${time}`);
     return `<div class="ln-top"><span class="link-dot ${tone}" aria-hidden="true"></span><div class="grow"><b>${esc(name)}</b><div class="faint" style="font-size:12.5px">${esc(details.join(" · "))}</div></div></div>`;
   };
-  return `<div class="ln reach"><b>北京 ↔ 洛杉矶</b>${row("北京 → 洛杉矶", r.directions.beijingToLosAngeles)}${row("洛杉矶 → 北京", r.directions.losAngelesToBeijing)}</div>`;
+  const historyButton = historyAvailable ? '<button type="button" class="btn" data-link-history>24 小时历史</button>' : "";
+  return `<div class="ln reach"><div class="link-h"><b class="grow">北京 ↔ 洛杉矶</b>${historyButton}</div>${row("北京 → 洛杉矶", r.directions.beijingToLosAngeles)}${row("洛杉矶 → 北京", r.directions.losAngelesToBeijing)}</div>`;
 }
 
-function renderLinkCard(d, h) {
+function renderLinkCard(d, h, historyAvailable = false) {
   const esc = h.esc, scrub = h.scrub, pill = h.pill, ic = h.ic, bytes = h.bytes, fmtTime = h.fmtTime;
   d = d || {};
   const instances = Array.isArray(d.instances) ? d.instances : null;
@@ -1162,7 +1272,7 @@ function renderLinkCard(d, h) {
   const overall = allDown ? ["连不上", "bad"] : xOn === false ? ["主线路停了", "bad"] : bakBad ? ["部分异常", "warn"] : d.error ? ["部分数据缺失", "warn"] : ["运行中", "ok"];
   const errBox = d.error ? `<div class="link-err">⚠️ ${allDown ? "暂时拿不到线路状态" : "有一部分信息没取到"}：${esc(scrub(d.error))}</div>` : "";
   const head = sub => `<div class="link-h"><div class="avatar">${ic("shield")}</div><div class="grow"><b>线路状态</b><div class="faint" style="font-size:13px">${sub}</div></div>${pill(overall[0], overall[1], overall[1] === "ok")}</div>`;
-  const reachHtml = renderReachability(d.reachability, { esc, fmtTime });
+  const reachHtml = renderReachability(d.reachability, { esc, fmtTime }, historyAvailable);
   if (allDown && !instances) return `<div class="card link">${head("先别担心，可能只是查询超时，过一会儿会自动再看")}${d.reachability?.directions ? reachHtml : ""}${errBox}</div>`;
   const up = s => { if (!has(s)) return null; const dd = Math.floor(s / 86400), hh = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return dd ? `${dd} 天 ${hh} 小时` : hh ? `${hh} 小时 ${m} 分` : `${m} 分钟`; };
   const kv = (k, v, mono) => has(v) ? `<dt>${k}</dt><dd${mono ? ' class="mono"' : ""}>${v}</dd>` : "";
@@ -1214,9 +1324,9 @@ function renderLinkCard(d, h) {
 }
 
 
-function linkCard(d) {
+function linkCard(d, historyAvailable) {
   // HOSINO-LINK-REAL-STATUS v1：与 link-card.mjs 同步
-  return renderLinkCard(d, { esc, scrub, pill, ic, bytes, fmtTime });
+  return renderLinkCard(d, { esc, scrub, pill, ic, bytes, fmtTime }, historyAvailable);
 }
 
 const fmtSgtHm = t => {

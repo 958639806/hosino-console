@@ -1354,6 +1354,22 @@ details[open]>.mc-summary::before{transform:rotate(90deg)}
 .card.server-status .ss-actions{margin-top:10px}
 .card.server-status .ss-refresh{font-size:13px}
 .card.server-status .ss-empty{font-size:22px;color:var(--fg3);margin:8px 0}
+#hostbj{margin-top:12px}
+.hs-host-card .grid{margin-top:10px}
+.hs-host-extra{display:grid;grid-template-columns:1fr;gap:8px;margin-top:12px}
+.hs-extra-item{display:grid;grid-template-columns:minmax(4.5em,auto) minmax(0,1fr) auto;align-items:center;gap:8px;font-size:12.5px}
+.hs-extra-item .bar.thin{max-width:none}
+.hs-extra-item > span{color:var(--fg3)}
+.hs-extra-item > b{justify-self:end;font-weight:650}
+@media (min-width:640px){.hs-host-extra{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px}}
+.hs-history-direction{margin:16px 0}
+.hs-history-direction h3,.hs-history-direction p{margin:6px 0}
+.hs-history-bars{display:grid;grid-template-columns:repeat(96,minmax(0,1fr));gap:1px;align-items:end;height:52px;overflow:hidden;border-radius:4px}
+.hs-history-bars span{height:var(--sample-height);min-width:0;border-radius:1px;background:var(--ac,#347f7d)}
+.hs-history-bars .gap{background:var(--fg3,#74796f);opacity:.15}
+.hs-history-bars .failure{background:#ba5547}
+.hs-history-axis{display:flex;justify-content:space-between;color:var(--fg3);font-size:12px;margin-top:3px}
+.hs-qq-timing dd{overflow-wrap:anywhere}
 @media (max-width:639px){
   .card.server-status .kv{grid-template-columns:minmax(4.5em,auto) minmax(0,1fr)}
   .card.server-status .kv dd{text-align:left}

@@ -1,0 +1,52 @@
+import { readFileSync } from "node:fs";
+import { setImmediate as settle } from "node:timers/promises";
+import vm from "node:vm";
+import { parseHTML } from "linkedom";
+import { notReady } from "../../public/api.js";
+import { renderHostHealth } from "../../public/monitoring.js";
+
+const app = readFileSync(new URL("../../public/app.js", import.meta.url), "utf8");
+const overview = app.slice(app.indexOf("VIEWS.overview = "), app.indexOf("let sessCache ="));
+const linkCards = app.slice(app.indexOf("function sessionDisplay("), app.indexOf("const fmtSgtHm"));
+
+export async function mountOverview(mem, firstHealth, { api = {}, renderers = {} } = {}) {
+  const { document } = parseHTML("<html><body><main></main></body></html>");
+  const root = document.querySelector("main");
+  const timers = new Map();
+  const views = {};
+  let health = firstHealth;
+  const fixtures = {
+    overview: async () => ({ host: { mem } }),
+    hostHealth: async () => {
+      if (health instanceof Error) throw health;
+      return health;
+    },
+    link: async () => ({}), serverStatus: async () => ({}), channels: async () => ({}),
+    ...api,
+  };
+  vm.runInNewContext(linkCards + "\n" + overview, {
+    VIEWS: views, current: "overview", api: fixtures, notReady, renderHostHealth,
+    $: (selector, parent = root) => parent.querySelector(selector),
+    paint: (parent, html) => { parent.innerHTML = html; },
+    viewInterval: (_parent, callback, interval) => timers.set(interval, callback),
+    bytes: n => n == null ? "—" : `${n} B`, fmtTime: n => n ? String(n) : "",
+    dur: () => "", esc: String, pill: text => `<span>${text}</span>`,
+    ic: () => "", top: () => "", renderServerStatusCard: () => "",
+    pick: () => undefined, stateOf: () => ["未知", ""], barCls: () => "", scrub: String,
+    ...renderers,
+  });
+  await views.overview(root);
+  await settle();
+  return {
+    root, la: root.querySelector("#hostla"), bj: root.querySelector("#hostbj"),
+    async refresh(nextHealth) {
+      health = nextHealth;
+      await timers.get(15_000)();
+      await settle();
+    },
+    async pollLink() {
+      await timers.get(30_000)();
+      await settle();
+    },
+  };
+}

@@ -27,6 +27,7 @@ import { assembleLinkStatus, resolveHy2Port } from "./link-status.mjs"; // HOSIN
 import { readProbeConfig, planProbeRun, knownLinkPorts, unconfiguredProbeResult } from "./link-probe.mjs";
 import { createLinkReachability } from "./link-reachability.mjs";
 import { createServerStatusService } from "./server-status.mjs"; // HOSINO-SERVER-STATUS v1
+import { createSub2apiStatusService } from "./sub2api-status.mjs"; // HOSINO-SUB2API-STATUS v1
 import { makeAsr } from "./asr-mimo.mjs"; // HOSINO-ASR-MIMO v2
 import { resolveQqSendTo, publicSessionDelivery } from "./qq-target-normalize.mjs"; // QQ-TARGET-NORMALIZE v1
 const bcrypt = require("bcryptjs");
@@ -34,6 +35,7 @@ const bcrypt = require("bcryptjs");
 const PORT = +process.env.PORT || 18890;
 const HASH = process.env.LOGIN_HASH;
 const serverStatusService = createServerStatusService({ env: process.env, fetchImpl: globalThis.fetch.bind(globalThis) });
+const sub2apiStatusService = createSub2apiStatusService(); // HOSINO-SUB2API-STATUS v1 只读
 
 const CFG = process.env.OPENCLAW_CONFIG || path.join(os.homedir(), ".openclaw", "openclaw.json");
 const STATE_DIR = process.env.OPENCLAW_HOME || path.dirname(CFG);
@@ -1031,6 +1033,7 @@ const R = {
   "GET /api/vpn": async () => vpnStatus(),
   "GET /api/link": async () => vpnStatus(), // 线路状态（与旧接口同一份数据；HOSINO-LINK-REAL-STATUS v1）
   "GET /api/server-status": async () => serverStatusService.getStatus(), // HOSINO-SERVER-STATUS v1 只读，忽略 force/refresh
+  "GET /api/sub2api-status": async () => sub2apiStatusService.getStatus(), // HOSINO-SUB2API-STATUS v1 只读，后端 30s 缓存
   "GET /api/link/reachability": async () => linkReachability(),
   "POST /api/link/reachability/run": W("link.reachability.run", b => `${String(b?.host || "").slice(0, 64)} ${(Array.isArray(b?.protos) ? b.protos : []).join(",")}`.slice(0, 200), async b => {
     const cfg = readProbeConfig(process.env);

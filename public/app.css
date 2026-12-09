@@ -1375,3 +1375,17 @@ details[open]>.mc-summary::before{transform:rotate(90deg)}
   .card.server-status .kv{grid-template-columns:minmax(4.5em,auto) minmax(0,1fr)}
   .card.server-status .kv dd{text-align:left}
 }
+
+/* HOSINO-SUB2API-STATUS v1 */
+#sub2st{margin-top:12px}
+.sub2api-status .s2-tiles{margin-top:12px}
+.sub2api-status .s2-tile{padding:12px;box-shadow:none}
+.sub2api-status .s2-tile .big{font-size:24px;overflow-wrap:anywhere}
+.sub2api-status .s2-sub{font-size:12.5px;margin-top:8px}
+.sub2api-status .s2-rows{display:grid;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.sub2api-status .s2-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px}
+.sub2api-status .s2-row > span:first-child{color:var(--fg2)}
+.sub2api-status .s2-row-r{display:inline-flex;align-items:center;gap:8px;font-size:12.5px}
+.sub2api-status .s2-issues{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.sub2api-status .ss-sample{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 12px}
+.sub2api-status .s2-link a{color:var(--accent);text-decoration:none;font-weight:600}

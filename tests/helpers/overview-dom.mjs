@@ -21,17 +21,17 @@ export async function mountOverview(mem, firstHealth, { api = {}, renderers = {}
       if (health instanceof Error) throw health;
       return health;
     },
-    link: async () => ({}), serverStatus: async () => ({}), channels: async () => ({}),
+    link: async () => ({}), serverStatus: async () => ({}), sub2apiStatus: async () => ({}), channels: async () => ({}),
     ...api,
   };
   vm.runInNewContext(linkCards + "\n" + overview, {
     VIEWS: views, current: "overview", api: fixtures, notReady, renderHostHealth,
     $: (selector, parent = root) => parent.querySelector(selector),
     paint: (parent, html) => { parent.innerHTML = html; },
-    viewInterval: (_parent, callback, interval) => timers.set(interval, callback),
+    viewInterval: (_parent, callback, interval) => timers.set(interval, [...(timers.get(interval) || []), callback]),
     bytes: n => n == null ? "—" : `${n} B`, fmtTime: n => n ? String(n) : "",
     dur: () => "", esc: String, pill: text => `<span>${text}</span>`,
-    ic: () => "", top: () => "", renderServerStatusCard: () => "",
+    ic: () => "", top: () => "", renderServerStatusCard: () => "", renderSub2apiStatusCard: () => "",
     pick: () => undefined, stateOf: () => ["未知", ""], barCls: () => "", scrub: String,
     ...renderers,
   });
@@ -41,11 +41,11 @@ export async function mountOverview(mem, firstHealth, { api = {}, renderers = {}
     root, la: root.querySelector("#hostla"), bj: root.querySelector("#hostbj"),
     async refresh(nextHealth) {
       health = nextHealth;
-      await timers.get(15_000)();
+      for (const cb of timers.get(15_000) || []) await cb();
       await settle();
     },
     async pollLink() {
-      await timers.get(30_000)();
+      for (const cb of timers.get(30_000) || []) await cb();
       await settle();
     },
   };

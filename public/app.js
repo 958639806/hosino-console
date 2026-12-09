@@ -1,6 +1,7 @@
 import { modelCollapse, modelSummary, modelBodyId } from "./model-collapse.js?v=2026.11.15.1-model-collapse";
 import { openUsageDetailPage } from "./usage-detail.js?v=2026.12.8.2-keyline";
 import { renderServerStatusCard } from "./server-status-card.js?v=2026.11.21.1-server-status";
+import { renderSub2apiStatusCard } from "./sub2api-status-card.js?v=2026.12.9.1-sub2api";
 import { renderHostHealth, renderLinkHistory } from "./monitoring.js?v=2026.12.7-host-viz";
 
 import { api, setUnauthedHandler, notReady, mediaOf, rawReq } from "./api.js?v=2026.12.7-host-viz";
@@ -322,9 +323,10 @@ VIEWS.more = async v => {
 VIEWS.overview = async v => {
   const linkHtml = `<div class="card link"><div class="link-h"><div class="avatar">${ic("shield")}</div><div class="grow"><b>线路状态</b><div class="faint" style="font-size:13px"><span class="spin-dot"></span> 正在看看线路的情况…</div></div></div></div>`;
   let serverHtml = `<div class="card server-status"><div class="link-h"><div class="grow"><b>服务器</b><div class="faint fs"><span class="spin-dot"></span> 正在读取服务商状态…</div></div></div></div>`;
+  let sub2apiHtml = `<div class="card server-status sub2api-status"><div class="link-h"><div class="avatar">${ic("bolt")}</div><div class="grow"><b>sub2api</b><div class="faint fs"><span class="spin-dot"></span> 正在读取 sub2api 状态…</div></div></div></div>`;
   const hostHtml = `<div class="card faint">正在读取洛杉矶主机资源…</div>`;
   const beijingHtml = `<div class="card faint">正在读取北京主机资源…</div>`;
-  const helpers = { esc, bytes, dur, fmtTime, pill };
+  const helpers = { esc, bytes, dur, fmtTime, pill, ic };
   let hostRequest = 0;
   let lastOverviewHost = null;
   const lastHostMetrics = new Map();
@@ -409,6 +411,17 @@ VIEWS.overview = async v => {
       paintServer(request, renderServerStatusCard({ configured: true, stale: false, sampledAt: null, error: { code: "unknown", message: notReady(x) ? "后台还没开放这个接口" : (x.message || "读取失败") }, service: null, traffic: null, disk: null, rawReadings: null }, { esc }) + serverStatusRefresh);
     }
   };
+  let sub2apiRequest = 0;
+  const loadSub2api = async () => {
+    const request = ++sub2apiRequest;
+    let html;
+    try { html = renderSub2apiStatusCard(await api.sub2apiStatus(), helpers); }
+    catch (x) { html = renderSub2apiStatusCard({ __fail: true, error: notReady(x) ? "后台还没开放这个接口" : scrub(x.message || "读取失败") }, helpers); }
+    if (request !== sub2apiRequest || !v.isConnected || current !== "overview") return;
+    sub2apiHtml = html;
+    const el = v.querySelector("#sub2st");
+    if (el) el.innerHTML = sub2apiHtml;
+  };
   v.addEventListener("click", e => {
     if (e.target.closest("[data-ss-refresh]")) { e.preventDefault(); loadServer(); loadHost(); }
     if (e.target.closest("[data-link-history]")) {
@@ -461,6 +474,7 @@ VIEWS.overview = async v => {
       <div id="overviewGateway">${initial.overviewGateway}</div>
       <div class="section">服务器</div>
       <div id="servst">${serverHtml}</div>
+      <div id="sub2st" class="s2-slot">${sub2apiHtml}</div>
       <div class="section">线路</div>
       <div id="linkst">${linkHtml}</div>
       <div class="section">QQ</div>
@@ -483,6 +497,7 @@ VIEWS.overview = async v => {
   };
   loadLink(); viewInterval(v, loadLink, 30000);
   loadServer();
+  loadSub2api(); viewInterval(v, () => loadSub2api().catch(() => {}), 30000);
   const initialOverview = load().catch(() => {});
   loadHost();
   viewInterval(v, () => load().catch(() => {}), 10000);

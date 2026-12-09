@@ -574,3 +574,27 @@ All routes need a login. POST also needs the `X-HS: 1` header and `"confirm": tr
 ## v2.11.1
 - The sticker generate endpoint now runs sticker_manager with ~/.npm-global/bin on PATH, so the OpenAI image models can be found again.
 - A successful job now includes `fallbackFrom`: the model refs that failed before the one that worked. It is omitted when the first model succeeded.
+
+## sub2api 运行状态（HOSINO-SUB2API-STATUS v1，未部署）
+
+- `GET /api/sub2api-status`：只读，需登录；后端缓存 30 秒；不需要任何密钥；没有任何启停操作。
+- 数据来源：`systemctl show sub2api postgresql@18-main redis-server -p Id,LoadState,ActiveState,SubState,NRestarts,MemoryCurrent,MemoryMax,ExecMainStartTimestampMonotonic`（PostgreSQL 用 `postgresql@18-main`，不用 `postgresql.service`）；`GET http://127.0.0.1:8080/health`；`GET https://api.ume.wiki/health`；版本取 `GET http://127.0.0.1:8080/api/v1/settings/public` 的 `data.version`。HTTP 探测超时 2.5 秒。
+- 已运行时长 = `/proc/uptime` − `ExecMainStartTimestampMonotonic`，不用解析带时区缩写的时间字符串。
+- 返回：
+```
+{ status: "ok"|"bad",                 // 总状态：sub2api、本机/公网 health、PostgreSQL 18、Redis 全部正常才是 ok
+  issues: string[],                   // 异常原因，例如 "sub2api 未运行"、"公网 /health 不正常"
+  service: { unit:"sub2api", found, active, state, sub,
+             uptimeSec, restarts,     // restarts = systemd NRestarts
+             memoryBytes, memoryLimitBytes, memoryLimitSource: "systemd"|"default-1g",
+             version: string|null },
+  health: { local:  { ok, httpStatus, bodyStatus, latencyMs, url, error? },
+            public: { ok, httpStatus, bodyStatus, latencyMs, url, error? } },   // error: "timeout"|"unreachable"
+  dependencies: { postgresql: { unit:"postgresql@18-main", found, active, state, sub },
+                  redis:      { unit:"redis-server", found, active, state, sub } },
+  publicUrl: "https://api.ume.wiki",
+  sampledAt: 毫秒时间戳,
+  cacheTtlSec: 30,
+  errors: string[] }
+```
+- 前端：概览页「服务器」一节，ByteVirt 服务器卡下面新增只读 sub2api 卡（`public/sub2api-status-card.js`），每 30 秒刷新，无按钮。

@@ -239,6 +239,7 @@ export const api = {
   linkHistory: () => get("/api/link/history"),
   hostHealth: () => get("/api/host-health"),
   serverStatus: () => get("/api/server-status"), // 服务器产品状态：只读，后端 60s 缓存，无 force
+  sub2apiStatus: () => get("/api/sub2api-status"), // sub2api 运行状态：只读，后端 30s 缓存
   setAlias: (key, alias) => post("/api/aliases/set", { key, alias: String(alias ?? "").slice(0, 40) }),
 };
 // ---------- 媒体：按 API.md v2.1「前端映射规则」从消息文本里提取 ----------

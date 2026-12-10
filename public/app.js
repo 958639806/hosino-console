@@ -2,6 +2,7 @@ import { modelCollapse, modelSummary, modelBodyId } from "./model-collapse.js?v=
 import { openUsageDetailPage } from "./usage-detail.js?v=2026.12.8.2-keyline";
 import { renderServerStatusCard } from "./server-status-card.js?v=2026.11.21.1-server-status";
 import { renderSub2apiStatusCard } from "./sub2api-status-card.js?v=2026.12.9.1-sub2api";
+import { todayMoodLine } from "./today-mood.js?v=2026.12.10.1-mood";
 import { renderHostHealth, renderLinkHistory } from "./monitoring.js?v=2026.12.7-host-viz";
 
 import { api, setUnauthedHandler, notReady, mediaOf, rawReq } from "./api.js?v=2026.12.7-host-viz";
@@ -453,7 +454,7 @@ VIEWS.overview = async v => {
     const up = (() => { const t = dur(o?.gw?.uptimeSec); const p = String(t).split(" "); return { v: p[0] || "—", u: p.slice(1).join(" ") || "" }; })();
     const duty = loading ? "正在看看星野现在好不好…" : ok === null ? "网关状态还没取到，稍等一下。" : ok ? "星野のねこ 一切安好，正在认真值班。" : "网关好像不太舒服，去日志看看吧。";
     return {
-      overviewHero: `<div class="card hero"><div class="hi">${hi}，凛 <span class="hi-spark">${ic("sparkle")}</span></div><div class="muted" style="margin:4px 0 14px">${duty}</div>
+      overviewHero: `<div class="card hero"><div class="hi">${hi}，凛 <span class="hi-spark">${ic("sparkle")}</span></div><div class="muted" style="margin:4px 0 14px">${duty}</div><div class="muted hero-mood" style="margin:-6px 0 14px">${esc(moodLine())}</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">${pill(state, ok === null ? "warn" : ok ? "ok" : "bad", ok === true)}${pill("QQ " + qt, qc, qc === "ok")}${ver ? pill("版本 " + ver) : ""}</div></div>`,
       overviewGateway: `<div class="grid g4">
         ${gwCard("状态", loading ? "…" : (ok === null ? "未知" : ok ? "运行中" : "异常"), "", null, ver ? `版本 ${esc(ver)}` : "网关进程")}
@@ -463,6 +464,23 @@ VIEWS.overview = async v => {
       </div>`,
       overviewQQ: `<div class="card"><div style="display:flex;align-items:center;gap:12px"><div class="avatar">Q</div><div class="grow" style="flex:1"><b>QQ 机器人</b><div class="faint" style="font-size:13px">${qq?.lastError ? esc(qq.lastError) : qc === "ok" ? "连接稳定，消息收发正常" + (qq?.lastConnectedAt ? " · " + ago(qq.lastConnectedAt) + "连上" : "") : qq ? "目前未确认连接" : "连接状态未知"}</div></div>${pill(qt, qc, qc === "ok")}</div></div>`,
     };
+  };
+  // 今日星野心情：并行读记仇本与互动统计，不阻塞主机/网关卡片。
+  const moodSrc = { grudges: { done: false, failed: false, data: null }, interactions: { done: false, failed: false, data: null } };
+  const moodLine = () => todayMoodLine({
+    loading: !moodSrc.grudges.done || !moodSrc.interactions.done,
+    grudgesFailed: moodSrc.grudges.failed, interactionsFailed: moodSrc.interactions.failed,
+    grudges: moodSrc.grudges.data, interactions: moodSrc.interactions.data,
+  });
+  const paintMood = () => {
+    const el = v.querySelector("#overviewHero .hero-mood");
+    if (el && v.isConnected && current === "overview") el.textContent = moodLine();
+  };
+  const loadMood = () => {
+    for (const [key, fetcher] of [["grudges", () => api.funGrudges()], ["interactions", () => api.interactions()]]) {
+      const src = moodSrc[key];
+      Promise.resolve().then(fetcher).then(d => { src.data = d; src.failed = false; }, () => { src.failed = true; }).then(() => { src.done = true; paintMood(); });
+    }
   };
   const initial = gatewayCards(null, null, true);
   paint(v, top("概览", "") + `
@@ -500,6 +518,7 @@ VIEWS.overview = async v => {
   loadSub2api(); viewInterval(v, () => loadSub2api().catch(() => {}), 30000);
   const initialOverview = load().catch(() => {});
   loadHost();
+  loadMood();
   viewInterval(v, () => load().catch(() => {}), 10000);
   viewInterval(v, loadHost, 15000);
 };

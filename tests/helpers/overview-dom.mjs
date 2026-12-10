@@ -4,6 +4,7 @@ import vm from "node:vm";
 import { parseHTML } from "linkedom";
 import { notReady } from "../../public/api.js";
 import { renderHostHealth } from "../../public/monitoring.js";
+import { todayMoodLine } from "../../public/today-mood.js";
 
 const app = readFileSync(new URL("../../public/app.js", import.meta.url), "utf8");
 const overview = app.slice(app.indexOf("VIEWS.overview = "), app.indexOf("let sessCache ="));
@@ -32,6 +33,7 @@ export async function mountOverview(mem, firstHealth, { api = {}, renderers = {}
     bytes: n => n == null ? "—" : `${n} B`, fmtTime: n => n ? String(n) : "",
     dur: () => "", esc: String, pill: text => `<span>${text}</span>`,
     ic: () => "", top: () => "", renderServerStatusCard: () => "", renderSub2apiStatusCard: () => "",
+    todayMoodLine,
     pick: () => undefined, stateOf: () => ["未知", ""], barCls: () => "", scrub: String,
     ...renderers,
   });

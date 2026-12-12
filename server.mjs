@@ -6,6 +6,7 @@ import path from "node:path";
 import os from "node:os";
 import { loadUsageEstimate } from "./usage-estimate.mjs";
 import { createUsageService } from "./usage-service.mjs";
+import { createNookService, createNookSignals } from "./nook-state.mjs";
 import { execFile } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -445,6 +446,8 @@ const normAliasKey = k => { k = String(k || "").trim(); return /^[0-9a-f]{32}$/i
 
 // ---------- v2.4：控制台自有 JSON 存储（data/*.json，600，原子写 + .bak） ----------
 const DATA = path.join(ROOT, "data");
+const nookSignals = createNookSignals();
+const nook = createNookService({ file: path.join(DATA, "nook.json"), signals: nookSignals });
 function jsonStore(file, init) {
   const f = path.join(DATA, file); let mem = null;
   const save = v => {
@@ -1031,6 +1034,8 @@ async function patchSession(b) {
 }
 
 const R = {
+  "GET /api/nook": () => nook.get(),
+  "POST /api/nook/action": W("nook.action", "nook", b => nook.action(b)),
 
 
 
@@ -1626,7 +1631,9 @@ Object.assign(R, {
     if (key) return cached("ia:" + key, 60e3, () => interactions(key));
     const ss = (await cached("hist-sess", 30e3, () => call("sessions.list", { limit: 500 }))).sessions || [];
     const gs = ss.filter(x => /:qqbot:/.test(x.key) && /:group:/.test(x.key) && !/:c2c:/.test(x.key));
-    return { groups: await Promise.all(gs.map(g => cached("ia:" + g.key, 60e3, () => interactions(g.key)).catch(e => ({ sessionKey: g.key, error: e.message })))) };
+    const groups = await Promise.all(gs.map(g => cached("ia:" + g.key, 60e3, () => interactions(g.key)).catch(e => ({ sessionKey: g.key, error: e.message }))));
+    nookSignals.groups(groups);
+    return { groups };
   },
   "GET /api/stickers": async () => { const st = stickerStats.load(); const items = stickerFiles().map(f => { let s = null; try { s = fs.statSync(path.join(STICKER_DIR, f)); } catch {} return { ...stickerMeta(f), size: s?.size ?? null, mtime: s?.mtimeMs ?? null, uses: st.counts[f]?.total || 0, byVia: st.counts[f]?.byVia || {}, lastUsed: st.counts[f]?.last || null }; }); const extra = Object.entries(st.counts).filter(([f]) => !items.some(i => i.file === f)).map(([f, c]) => ({ file: f, missing: true, uses: c.total, byVia: c.byVia, lastUsed: c.last })); return { since: st.since, lastScan: st.lastScan, items, ranking: [...items, ...extra].filter(i => i.uses).sort((a, b) => b.uses - a.uses), note: "排行从 since 起由控制台累计；来源：tool=她用工具发表情，tag=回复里的 &&分类&& 标签，lurk=插件潜水表情（网关日志，只保留约两天，控制台每 10 分钟扫描）" }; },
   "GET /api/behavior": async () => cached("behavior", 30e3, async () => {
@@ -2378,6 +2385,7 @@ Object.assign(R, {
   }, { confirm: true }),
   "GET /api/fun/grudges": async () => {
     const g = funGrudges(), oo = funEffective(funStored()).optOut;
+    nookSignals.grudges(fs.existsSync(path.join(FUN_DIR, "grudges.json")) ? g.people : null);
     return { people: Object.entries(g.people || {}).map(([id, p]) => ({ id, name: p.name || null, entries: (p.entries || []).map(e => ({ id: e.id, group: e.group, quote: e.quote, at: e.at, count: e.count || 1 })), lastRecallAt: p.lastRecallAt || null, optOut: !!(oo[id] && (oo[id].includes("all") || oo[id].includes("grudge"))) })), updatedAt: g.updatedAt || null };
   },
   "POST /api/fun/grudges/delete": W("fun.grudges.delete", b => `${b.person} ${b.entryId}`, async b => {

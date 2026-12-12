@@ -108,7 +108,7 @@ const TABS0 = ["overview", "sessions", "cli", "models", "logs"];
 // 目前 /api/me 只有 {authed}，没有角色字段 → 默认显示；一旦带了 role/isOwner 就按它来
 let CAN_CLI = true;
 const cliAllowed = me => me?.isOwner != null ? !!me.isOwner : me?.role != null ? me.role === "owner" : true;
-const hidden = k => k === "cli" && !CAN_CLI;
+const hidden = k => (k === "cli" || k === "nook") && !CAN_CLI;
 const TABS = new Proxy([], { get: (_, k) => { const a = TABS0.filter(x => !hidden(x)); const v = a[k]; return typeof v === "function" ? v.bind(a) : v; } });
 
 // ---------- 主题 ----------
@@ -131,6 +131,7 @@ function viewInterval(owner, fn, ms) {
 function replaceView() {
   const old = $("#view"); if (!old) return null;
   old._releaseComposer?.();
+  old._releaseNook?.();
   const next = old.cloneNode(false); old.replaceWith(next); return next;
 }
 
@@ -222,11 +223,13 @@ function discardSuspendedUi() {
   if (!suspendedUi) return;
   cxDrafts.clear();
   for (const node of [...suspendedUi.overlays.childNodes].reverse()) { if (node._v3close) node._v3close(true); else node.remove(); }
+  suspendedUi.content.querySelector("#view")?._releaseNook?.();
   suspendedUi = null;
 }
 function restoreSuspendedUi() {
   const saved = suspendedUi; suspendedUi = null;
   app.replaceChildren(saved.content); document.body.append(saved.overlays);
+  $("#view")?._resumeNook?.();
   for (const node of document.querySelectorAll(authOverlays)) node._authSuspended = false;
   history.replaceState(saved.history, "", saved.hash); current = saved.current;
   for (const spec of saved.intervals) viewInterval(spec.owner, spec.fn, spec.ms);
@@ -245,11 +248,13 @@ async function logout() {
 function showLogin({ preserve = true } = {}) {
   if (preserve && $(".login", app)) return;
   if (preserve && $(".shell", app)) {
+    $("#view")?._pauseNook?.();
     const content = document.createDocumentFragment(), overlays = document.createDocumentFragment();
     suspendedUi = { content, overlays, focus: document.activeElement, current, hash: location.hash, history: history.state, scrollY, canCli: CAN_CLI, intervals: [...timerSpecs.values()] };
     content.append(...app.childNodes);
     for (const node of document.querySelectorAll(authOverlays)) { node._authSuspended = true; overlays.append(node); }
   } else if (!preserve) {
+    $("#view")?._releaseNook?.();
     cxDrafts.clear();
     discardSuspendedUi();
     for (const node of [...document.querySelectorAll(authOverlays)].reverse()) { if (node._v3close) node._v3close(true); else node.remove(); }
@@ -315,6 +320,11 @@ const paint = (v, html) => { v.innerHTML = `<div class="view">${html}</div>`; re
 
 // ---------- 视图 ----------
 const VIEWS = {};
+VIEWS.nook = async v => {
+  if (hidden("nook")) return paint(v, top("星野の小窝") + '<div class="card empty">只有主人可以打开小窝。</div>');
+  const { mountNook } = await import("./nook.js?v=2026.12.13.1-nook");
+  if (v.isConnected) await mountNook(v, { request: rawReq, sheet, toast, isDark });
+};
 
 // 「更多」列表页（替代旧的弹出菜单）
 const MORE_GROUPS = [
@@ -4479,7 +4489,7 @@ const V4HUE = { persona: 14, voice: 172, stickers: 38, memory: 268, groups: 214,
 const V3G = [["她怎么表达", ["persona", "voice", "stickers"]], ["她知道什么、在哪里", ["memory", "groups"]], ["后台", ["abilities", "system"]]];
 const TOPIC = Object.fromEntries(V3T.map(([k, t, i, d, secs]) => [k, { k, t, i, d, secs: secs.map(([id, title, src, sum]) => ({ id, title, src, sum })) }]));
 // 侧栏/搜索/标题：底部导航页 + 主题页
-{ const keep = ROUTES.filter(r => TABS0.includes(r[0])); ROUTES.length = 0; ROUTES.push(...keep, ...V3T.map(([k, t, i]) => [k, t, i])); }
+{ const keep = ROUTES.filter(r => TABS0.includes(r[0])); keep.splice(1, 0, ["nook", "星野の小窝", "paw"]); ROUTES.length = 0; ROUTES.push(...keep, ...V3T.map(([k, t, i]) => [k, t, i])); }
 
 // 旧路由 → 新锚点（d = 详情，用底部弹层打开）
 function v3alias(name, rest) {
@@ -4683,7 +4693,8 @@ VIEWS.more = async v => {
   sessionStorage.removeItem("v4from");
   const last = sessionStorage.getItem("v3last");
   const row = (href, icon, t, d, extra = "", tag = "") => `<a class="mrow" href="${href}" ${extra}><span class="mic">${ic(icon)}</span><span class="grow"><b>${esc(t)}</b>${d ? `<small>${esc(d)}</small>` : ""}</span>${tag}<span class="mchev">${ic("chev")}</span></a>`;
-  const body = V3G.map(([g, ks]) => `<div class="section">${esc(g)}</div><div class="card mlist v4tiles">${ks.map(k => { const T = TOPIC[k]; return row(`#/${k}`, T.i, T.t, T.d, `data-v3t="${k}" style="--hue:${V4HUE[k]}"`, k === "system" ? `<span class="pill" id="v3tmtag" hidden></span>` : ""); }).join("")}</div>`).join("");
+  const nookLink = hidden("nook") ? "" : `<a href="#/nook" class="nk-entry"><span>${ic("paw")}</span><div><b>星野の小窝</b><small>陪星野玩一会儿，翻翻她的日记</small></div>${ic("chev")}</a>`;
+  const body = nookLink + V3G.map(([g, ks]) => `<div class="section">${esc(g)}</div><div class="card mlist v4tiles">${ks.map(k => { const T = TOPIC[k]; return row(`#/${k}`, T.i, T.t, T.d, `data-v3t="${k}" style="--hue:${V4HUE[k]}"`, k === "system" ? `<span class="pill" id="v3tmtag" hidden></span>` : ""); }).join("")}</div>`).join("");
   const root = paint(v, top("更多") + body + `<div class="section">外观与账号</div><div class="card mlist">${row("#", isDark() ? "sun" : "moon", isDark() ? "切换到浅色" : "切换到深色", "跟随你的选择保存在这台设备", 'data-mx="theme"')}${row("#", "out", "退出登录", "", 'data-mx="out"')}</div>`);
   root.addEventListener("click", e => { const a = e.target.closest("[data-mx]"); if (!a) return; e.preventDefault(); if (a.dataset.mx === "theme") { toggleTheme(); route(); } else logout(); });
   api.hlGet().then(d => { const t = root.querySelector("#v3tmtag"); if (!t) return; const on = d.params?.techMode?.enabled === true; t.hidden = false; t.className = "pill" + (on ? " ac" : ""); t.textContent = "技术模式 " + (on ? "开" : "关"); }).catch(() => {});

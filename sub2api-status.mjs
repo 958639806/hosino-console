@@ -5,8 +5,17 @@ import fs from "node:fs";
 export const CACHE_TTL_MS = 30_000;
 export const PROBE_TIMEOUT_MS = 2_500;
 export const MEMORY_LIMIT_FALLBACK_BYTES = 1024 ** 3; // 方案里的内存上限 1G
-export const PUBLIC_URL = "https://api.ume.wiki";
+export const PUBLIC_URL = null;
 export const LOCAL_BASE = "http://127.0.0.1:8080";
+
+export function validPublicOrigin(value) {
+  if (typeof value !== "string" || !value.trim()) return null;
+  try {
+    const u = new URL(value.trim());
+    if (u.protocol !== "https:" || u.username || u.password || u.pathname !== "/" || u.search || u.hash) return null;
+    return u.origin;
+  } catch { return null; }
+}
 
 export const UNITS = Object.freeze({
   sub2api: "sub2api",
@@ -100,8 +109,9 @@ export function createSub2apiStatusService({
   ttlMs = CACHE_TTL_MS,
   timeoutMs = PROBE_TIMEOUT_MS,
   localBase = LOCAL_BASE,
-  publicUrl = PUBLIC_URL,
+  publicUrl = process.env.HOSINO_SUB2API_PUBLIC_URL ?? PUBLIC_URL,
 } = {}) {
+  publicUrl = validPublicOrigin(publicUrl);
   let state = { t: 0, v: null, p: null };
 
   async function collect() {
@@ -110,7 +120,7 @@ export function createSub2apiStatusService({
     const [show, localHealth, publicHealth, versionProbe] = await Promise.all([
       run("systemctl", ["show", ...names, "-p", SHOW_PROPS]),
       probeJson(fetchImpl, localBase + "/health", timeoutMs, healthPick),
-      probeJson(fetchImpl, publicUrl + "/health", timeoutMs, healthPick),
+      publicUrl ? probeJson(fetchImpl, publicUrl + "/health", timeoutMs, healthPick) : { configured: false, ok: null, httpStatus: null, latencyMs: null },
       probeJson(fetchImpl, localBase + "/api/v1/settings/public", timeoutMs, versionPick),
     ]);
     if (show.e) errors.push("systemctl: " + show.e);
@@ -129,7 +139,7 @@ export function createSub2apiStatusService({
       if (!redis.active) issues.push(redis.found === false ? "Redis 服务不存在" : "Redis 未运行");
     }
     if (!localHealth.ok) issues.push("本机 /health 不正常");
-    if (!publicHealth.ok) issues.push("公网 /health 不正常");
+    if (publicUrl && !publicHealth.ok) issues.push("公网 /health 不正常");
 
     return {
       status: issues.length ? "bad" : "ok",

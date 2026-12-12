@@ -9,12 +9,12 @@
 
 ## 完整安装包
 
-下载发布页的 `hosino-console-v2026.12.8.tar.gz`（或 ZIP）与 `SHA256SUMS`，校验后解包。
+下载发布页的 `hosino-console-v2026.12.12.tar.gz`（或 ZIP）与 `SHA256SUMS`，校验后解包。
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf hosino-console-v2026.12.8.tar.gz
-cd hosino-console-v2026.12.8
+tar -xzf hosino-console-v2026.12.12.tar.gz
+cd hosino-console-v2026.12.12
 npm ci --omit=dev
 ```
 
@@ -47,6 +47,7 @@ npm ci --omit=dev
 | `HS_VOICES_DATA` | 状态根目录下 `console-data/voices` |
 | `HOSINO_USAGE_STATE_DIR` | 默认配置文件所在目录；读取所有 agent 的已保留 usage |
 | `HOSINO_USAGE_PRICE_FILE` | 可选精确 provider/model 自定义价格 JSON，始终标记非官方 |
+| `HOSINO_SUB2API_PUBLIC_URL` | 可选的公网 HTTPS 源地址，例如 `https://relay.example.com`。控制台访问该地址下的 `/health`。不配置时跳过公网探测，仍可读取本机状态。 |
 | `HOSINO_BEIJING_SAMPLE_URL` | 可选北京探测结果的固定 HTTPS 地址，启用北京与洛杉矶双向可达性 |
 
 **临时停用聊天模型。** 在 OpenClaw 2026.12.3 中，`agents.defaults.modelPolicy.allow` 是允许选择的型号列表，空列表表示不限型号。启用限制前先记录原策略，保留仍需使用的 `provider/model` 或 `provider/*`，并检查各 agent 的独立策略、当前聊天的模型覆盖、默认模型和备用模型。恢复时还原原策略。图像、ASR 和 TTS 各自使用独立配置。
@@ -76,11 +77,19 @@ python3 tools/sample-link-reachability.py https://your-la-console.example/ /var/
 
 用北京现有的 HTTPS 服务把该文件提供在一个固定路径，仅允许洛杉矶探测主机访问，并设置 `Cache-Control: no-store`。将该路径的 URL 设为洛杉矶控制台的 `HOSINO_BEIJING_SAMPLE_URL`。控制台读取它时同时采样洛杉矶到北京的 HTTPS 状态。若无法取到北京的新样本，最后一次北京到洛杉矶的结果会保留，并在超过四分钟后标为过期。两项结果各自带采样时间，延迟计算到收到 HTTP 响应头为止。
 
+## 会话模型与关闭思考
+
+先从会话行或聊天页的三点菜单进入「模型和思考」。订阅版 `openai/gpt-6-luna` 与同名 API 型号按服务商区分。「低」对应 `low`，「关闭思考」对应会话档位 `off`。
+
+优先使用网关公布的原生档位。当订阅版 Luna 的 Codex 路由未公布 `off` 时，控制台只在会话允许切换引擎、型号可选、能确认唯一可用的订阅 OAuth 账号等条件满足时提供替代入口。选择该入口并保存会为当前会话指定 OpenClaw 内嵌引擎，保留网关原有的失败回退策略，回退时仍可能走 API。可在同一页恢复自动引擎和默认思考设置。
+
+保存后控制台尝试读回设置。若提示无法确认，请重新打开选择器核对。只有网关上报了实际运行信息时，页面才显示实际渠道。已保存的 `off` 不能证明某次请求的上游推理参数或计费渠道。
+
 ## 已有部署升级
 
 1. 记录现有启动命令、服务环境变量和数据位置，备份当前程序与自己的配置。自定义过网页或接口的实例先比较 `public/app.js`、`public/api.js` 和 `server.mjs`，保留现有功能及其配套接口。
 2. 校验发布附件，在新目录解包，运行 `npm ci --omit=dev`。沿用自己的状态目录、证书、反向代理及 `MEM_COLLECTION`、`MEM0_USER_ID`、`HOSINO_OWNER_OPENID` 等配置；若曾在程序目录下存放数据，请一并迁移自己的数据。
-3. 将网页控制台服务切到新目录并重启该服务。重新登录，再核对概览、线路和当前会话的模型渠道。恢复旧版时将服务切回已备份的程序和相应配置。
+3. 同时更新后端与网页资源。先处理未发送的草稿，等待正在执行的控制台任务结束，再将网页控制台服务切到新目录并重启该服务。重新登录，再核对概览、线路和当前会话的模型渠道。恢复旧版时将服务切回已备份的程序和相应配置。
 
 公开后端通过 `/api/overview` 提供本机资源，通过 `/api/link` 提供已配置的双向线路读数。`/api/host-health` 和 `/api/link/history` 属于扩展部署接口。使用公开包自带后端时，概览从旧接口读取本机 CPU、内存、磁盘、Swap 和运行时长，北京主机显示「未配置」。配置北京探测源能启用双向可达性；第二台主机资源和 24 小时历史各自需要对应的后端接口。
 

@@ -11,7 +11,7 @@ const codex = { provider: "openai", id: "gpt-6-luna", runtime: "codex" };
 const apiModel = { provider: "openai-api", id: "gpt-6-luna" };
 const session = { key: "agent:main:qqbot:group:fixture", model: codex.id, modelProvider: codex.provider, thinkingLevel: "low", thinkingLevels: [{ id: "low", label: "Low" }, { id: "high", label: "High" }], agentRuntime: "codex" };
 
-function setup(sess, models, policy, defaults) {
+function setup(sess, models, policy, defaults, lunaSubscriptionOffAvailable) {
   const calls = [];
   let form;
   const context = vm.createContext({
@@ -19,6 +19,7 @@ function setup(sess, models, policy, defaults) {
     models,
     policy,
     defaults,
+    lunaSubscriptionOffAvailable,
     esc: value => String(value ?? ""),
     sheet(html, mount) {
       const { document } = parseHTML(`<html><body>${html}</body></html>`);
@@ -29,7 +30,7 @@ function setup(sess, models, policy, defaults) {
     toast() {},
     route() {},
   });
-  vm.runInContext(`${modelSettings}\ntuneSheet(sess, models, defaults, policy);`, context);
+  vm.runInContext(`${modelSettings}\ntuneSheet(sess, models, defaults, policy, lunaSubscriptionOffAvailable);`, context);
   const select = form.querySelector("select");
   return {
     select,
@@ -173,6 +174,10 @@ test("Luna off uses the OpenClaw level ID and reopens as a saved choice", async 
   reopened.think("low");
   await reopened.submit();
   assert.deepEqual(reopened.calls, [{ thinkingLevel: "low" }]);
+  const revert = setup({ ...session, agentRuntime: "openclaw", thinkingLevel: "off", thinkingLevels: levels }, [model], undefined, undefined, true);
+  assert.match(revert.form.querySelector("[data-rtauto]").textContent, /恢复自动引擎和默认思考/);
+  revert.form.querySelector("[data-rtauto]").click();
+  assert.deepEqual(revert.calls, [{ agentRuntime: null, thinkingLevel: null }]);
 });
 
 test("a missing native off level is unavailable on Luna even when legacy labels or the API catalog suggest off", async () => {
@@ -224,6 +229,35 @@ test("switching models clears an unsupported stored level, keeps compatible leve
   assert.equal(inherited.form.querySelector("[data-t]"), null);
   await inherited.submit();
   assert.deepEqual(inherited.calls, [{ model: "openai-api/gpt-6-luna", agentRuntime: null }]);
+});
+
+test("an explicit Luna off selection uses the subscription route with the OpenClaw engine", async () => {
+  const previous = { provider: "deepseek", id: "deepseek-flash", runtime: "openclaw" };
+  const luna = { ...codex, thinkingLevels: [{ id: "low" }, { id: "high" }], thinkingDefault: "low" };
+  const api = { ...apiModel, thinkingLevels: [{ id: "off" }, { id: "low" }] };
+  const saved = { ...session, model: previous.id, modelProvider: previous.provider, agentRuntime: "openclaw", thinkingLevel: "off", thinkingLevels: [{ id: "off" }, { id: "low" }] };
+  const form = setup(saved, [previous, luna, api], undefined, undefined, true);
+  form.choose("openai/gpt-6-luna");
+  assert.equal(form.form.querySelector('[data-t="off"]').disabled, false);
+  assert.match(form.form.textContent, /OpenClaw 引擎.*Codex 订阅/);
+  await form.submit();
+  assert.deepEqual(form.calls, [{ model: "openai/gpt-6-luna", thinkingLevel: null }]);
+
+  form.think("off");
+  await form.submit();
+  assert.deepEqual(form.calls[1], { model: "openai/gpt-6-luna", thinkingLevel: "off", lunaSubscriptionOff: true });
+  form.choose("openai-api/gpt-6-luna");
+  form.think("off");
+  await form.submit();
+  assert.deepEqual(form.calls[2], { model: "openai-api/gpt-6-luna", thinkingLevel: "off" });
+
+  const locked = setup({ ...session, runtimeSelectionLocked: true }, [luna], undefined, undefined, true);
+  assert.equal(locked.form.querySelector('[data-t="off"]').disabled, true);
+  const reopened = setup({ ...session, agentRuntime: "openclaw", thinkingLevel: "off", thinkingLevels: [{ id: "off" }, { id: "low" }] }, [luna], undefined, undefined, true);
+  assert.equal(reopened.form.querySelector('[data-t="off"]').getAttribute("aria-pressed"), "true");
+  reopened.think("low");
+  await reopened.submit();
+  assert.deepEqual(reopened.calls, [{ thinkingLevel: "low" }]);
 });
 
 test("only the latest session model request can open a picker on the current route", async () => {

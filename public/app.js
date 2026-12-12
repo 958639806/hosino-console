@@ -1,11 +1,11 @@
 import { modelCollapse, modelSummary, modelBodyId } from "./model-collapse.js?v=2026.11.15.1-model-collapse";
 import { openUsageDetailPage } from "./usage-detail.js?v=2026.12.8.2-keyline";
 import { renderServerStatusCard } from "./server-status-card.js?v=2026.11.21.1-server-status";
-import { renderSub2apiStatusCard } from "./sub2api-status-card.js?v=2026.12.9.1-sub2api";
+import { renderSub2apiStatusCard } from "./sub2api-status-card.js?v=2026.12.12.3-maint";
 import { todayMoodLine } from "./today-mood.js?v=2026.12.10.1-mood";
 import { renderHostHealth, renderLinkHistory } from "./monitoring.js?v=2026.12.7-host-viz";
 
-import { api, setUnauthedHandler, notReady, mediaOf, rawReq } from "./api.js?v=2026.12.7-host-viz";
+import { api, setUnauthedHandler, notReady, mediaOf, rawReq } from "./api.js?v=2026.12.12.3-maint";
 import { makeCred } from "./cred-adapter.js?v=2026.11.11.3";
 const cred = makeCred(rawReq);
 import { makeMemSearch, ALL as MS_ALL, pickDefaultScope } from "./memsearch-adapter.js?v=2026.11.11.3";
@@ -34,7 +34,17 @@ function findKey(o, re, depth = 0) { if (!o || typeof o !== "object" || depth > 
 const pick = (o, ...ks) => { for (const k of ks) if (o?.[k] != null) return o[k]; };
 let toastT; function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("show"), 2600); }
 const pill = (txt, cls = "", live) => h`<span class="pill ${cls}"><span class="dot ${live ? "live" : ""}"></span>${txt}</span>`;
-const stateOf = o => { if (o == null) return ["未知", ""]; if (typeof o === "boolean") return o ? ["正常", "ok"] : ["未连接", "bad"]; const c = pick(o, "connected", "ok", "running", "healthy", "enabled"); const st = String(pick(o, "status", "state") || "").toLowerCase(); if (o.lastError || o.error || /error|fail|down/.test(st)) return ["异常", "bad"]; if (c === true || /ok|run|connect|ready|online|loaded|active/.test(st)) return ["在线", "ok"]; if (c === false || /stop|off|disconn|idle/.test(st)) return ["离线", "warn"]; return [st || "未知", ""]; };
+const stateOf = o => {
+  if (o == null) return ["未知", ""];
+  if (typeof o === "boolean") return o ? ["正常", "ok"] : ["未连接", "bad"];
+  const st = String(pick(o, "status", "state") || "").trim().toLowerCase().replace(/[ -]+/g, "_");
+  const connected = pick(o, "connected", "ok", "running", "healthy");
+  if (o.lastError || o.error || /^(?:error|fail(?:ed|ure)?|down|unhealthy|.*_error|.*_failed)$/.test(st)) return ["异常", "bad"];
+  if (connected === false || o.enabled === false || /^(?:stop(?:ped)?|off(?:line)?|disconn(?:ected)?|inactive|idle|not_ready|disabled|unloaded)$/.test(st)) return ["离线", "warn"];
+  if (/^(?:connecting|reconnecting|starting|loading|pending)$/.test(st)) return ["连接中", ""];
+  if (connected === true || /^(?:ok|run(?:ning)?|connect(?:ed)?|ready|online|loaded|active|healthy)$/.test(st)) return ["在线", "ok"];
+  return [st || "未知", ""];
+};
 
 // 图标：见 icons.js（星野·线标草稿）
 const ROUTES = [
@@ -120,6 +130,7 @@ function viewInterval(owner, fn, ms) {
 }
 function replaceView() {
   const old = $("#view"); if (!old) return null;
+  old._releaseComposer?.();
   const next = old.cloneNode(false); old.replaceWith(next); return next;
 }
 
@@ -171,7 +182,7 @@ function sheet(html, onMount, kind) {
   const snap = new WeakMap(); const valueOf = t => t.type === "checkbox" || t.type === "radio" ? t.checked : t.value;
   const take = e => { const t = e.target; if (t.matches?.("input,textarea,select") && !snap.has(t)) snap.set(t, valueOf(t)); };
   for (const ev of ["focusin", "pointerdown", "keydown", "beforeinput"]) s.addEventListener(ev, take, true);
-  s._v3dirty = () => !s.dataset.confirm && !s.querySelector("#gq") && ([...s.querySelectorAll("[data-save]:not([disabled])")].some(b => !b.closest("[hidden]")) || [...s.querySelectorAll("input:not([readonly]),textarea:not([readonly]),select")].some(t => snap.has(t) && snap.get(t) !== valueOf(t)));
+  s._v3dirty = () => !s.dataset.confirm && !s.querySelector("#gq") && (close.isDirty?.() || [...s.querySelectorAll("[data-save]:not([disabled])")].some(b => !b.closest("[hidden]")) || [...s.querySelectorAll("input:not([readonly]),textarea:not([readonly]),select")].some(t => snap.has(t) && snap.get(t) !== valueOf(t)));
   let closing = null, dismissed = false;
   const dismiss = () => {
     if (!dismissed) {
@@ -183,7 +194,7 @@ function sheet(html, onMount, kind) {
     return true;
   };
   const close = force => {
-    if (s._authSuspended && force !== true) return Promise.resolve(false);
+    if ((s._authSuspended || close.isBusy?.()) && force !== true) return Promise.resolve(false);
     if (force === true || !s.isConnected || !s._v3dirty()) return Promise.resolve(dismiss());
     if (!closing) closing = confirmDialog({ title: "还有改动没保存", body: "确定关掉吗？改动会丢掉。", ok: "关掉", danger: true }).then(ok => ok ? dismiss() : false).finally(() => { closing = null; });
     return closing;
@@ -209,6 +220,7 @@ let suspendedUi = null, loggingOut = false;
 const authOverlays = "[data-v3sheet], .lightbox, .undo";
 function discardSuspendedUi() {
   if (!suspendedUi) return;
+  cxDrafts.clear();
   for (const node of [...suspendedUi.overlays.childNodes].reverse()) { if (node._v3close) node._v3close(true); else node.remove(); }
   suspendedUi = null;
 }
@@ -238,6 +250,7 @@ function showLogin({ preserve = true } = {}) {
     content.append(...app.childNodes);
     for (const node of document.querySelectorAll(authOverlays)) { node._authSuspended = true; overlays.append(node); }
   } else if (!preserve) {
+    cxDrafts.clear();
     discardSuspendedUi();
     for (const node of [...document.querySelectorAll(authOverlays)].reverse()) { if (node._v3close) node._v3close(true); else node.remove(); }
     V3 = null; v3pageHash = "";
@@ -454,7 +467,7 @@ VIEWS.overview = async v => {
     const up = (() => { const t = dur(o?.gw?.uptimeSec); const p = String(t).split(" "); return { v: p[0] || "—", u: p.slice(1).join(" ") || "" }; })();
     const duty = loading ? "正在看看星野现在好不好…" : ok === null ? "网关状态还没取到，稍等一下。" : ok ? "星野のねこ 一切安好，正在认真值班。" : "网关好像不太舒服，去日志看看吧。";
     return {
-      overviewHero: `<div class="card hero"><div class="hi">${hi}，凛 <span class="hi-spark">${ic("sparkle")}</span></div><div class="muted" style="margin:4px 0 14px">${duty}</div><div class="muted hero-mood" style="margin:-6px 0 14px">${esc(moodLine())}</div>
+      overviewHero: `<div class="card hero"><div class="hi">${hi}，管理员 <span class="hi-spark">${ic("sparkle")}</span></div><div class="muted" style="margin:4px 0 14px">${duty}</div><div class="muted hero-mood" style="margin:-6px 0 14px">${esc(moodLine())}</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">${pill(state, ok === null ? "warn" : ok ? "ok" : "bad", ok === true)}${pill("QQ " + qt, qc, qc === "ok")}${ver ? pill("版本 " + ver) : ""}</div></div>`,
       overviewGateway: `<div class="grid g4">
         ${gwCard("状态", loading ? "…" : (ok === null ? "未知" : ok ? "运行中" : "异常"), "", null, ver ? `版本 ${esc(ver)}` : "网关进程")}
@@ -526,25 +539,78 @@ VIEWS.overview = async v => {
 
 // 会话
 let sessCache = null;
+// Drafts and attachment objects stay in this page only. Never carry over a QQ delivery mode.
+const cxDrafts = new Map();
+function cxComposer(key, v, root, ta, form) {
+  const draft = cxDrafts.get(key) || {
+    text: "", revision: 0, sending: false,
+    tray: attachTray({ scope: "chat", ensureSession: async () => key }),
+  };
+  cxDrafts.set(key, draft);
+  const tray = draft.tray, button = $("#sendb", root);
+  const fit = () => {
+    ta.style.height = "auto";
+    ta.style.height = ta.value ? Math.min(160, ta.scrollHeight) + "px" : "";
+  };
+  const sync = () => {
+    button.disabled = !draft.ready || draft.sending || tray.busy();
+    button.title = draft.sending ? "正在发送" : tray.busy() ? "附件还在上传" : "";
+    if (ta.value !== draft.text) { ta.value = draft.text; fit(); }
+  };
+  ta.value = draft.text;
+  if (ta.value) fit();
+  ta.addEventListener("input", () => { draft.text = ta.value; draft.revision++; fit(); });
+  draft.ready = false;
+  draft.sync = tray.onChange = sync;
+  tray.mount($("#tray", root)); tray.bind(form, ta); loadLimits();
+  v._releaseComposer = () => {
+    if (draft.sync !== sync) return;
+    draft.sync = tray.onChange = null;
+    tray.unmount();
+    if (!draft.sending && !tray.busy() && !draft.text && !tray.count() && cxDrafts.get(key) === draft) cxDrafts.delete(key);
+  };
+  return draft;
+}
+async function cxSessionList() {
+  const first = await api.sessions();
+  const rows = first.sessions || [], total = first.totalCount;
+  if (Number.isFinite(total) ? rows.length >= total : rows.length < 200) return first;
+  const byKey = new Map(rows.map(x => [x.key, x]));
+  let offset = rows.length, partial = false;
+  while (offset && (!Number.isFinite(total) || offset < total)) {
+    let page;
+    try { page = (await api.sessions(offset)).sessions || []; }
+    catch (e) { if (e.status === 401) throw e; partial = true; break; }
+    if (!page.length) break;
+    const oldSize = byKey.size;
+    for (const row of page) if (!byKey.has(row.key)) byKey.set(row.key, row);
+    if (byKey.size === oldSize) { partial = true; break; }
+    offset += page.length;
+    if (!Number.isFinite(total) && page.length < 200) break;
+  }
+  return { ...first, sessions: [...byKey.values()], partial: partial || byKey.size < total };
+}
 VIEWS.sessions = async (v, key) => {
-  const s = await api.sessions();
+  const s = await cxSessionList();
+  if (!v.isConnected) return;
   sessCache = s;
-  const list = (s.sessions || []).filter(x => !x.archived).sort((a, b) => (b.pinned - a.pinned) || ((b.updatedAt || 0) > (a.updatedAt || 0) ? 1 : -1));
+  const list = (s.sessions || []).filter(x => !x.archived).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || (b.updatedAt || 0) - (a.updatedAt || 0));
   const wide = matchMedia("(min-width:880px)").matches;
   await loadAliases();
   const name = sessName;
   await loadGroups();
+  if (!v.isConnected) return;
   const lastK = !key && sessionStorage.getItem("cx-last");
   const rowHtml = x => `<a class="row cxrow ${x.key === lastK ? "cx-hl" : ""}" data-skey="${esc(x.key)}" href="#/sessions/${encodeURIComponent(x.key)}" ${x.key === key ? 'style="background:var(--accent-soft)"' : ""}>
       <div class="avatar">${esc([...name(x)][0] || "猫")}</div>
       <div class="grow"><div class="t"><span class="nm">${x.pinned ? `<span class="pin-ic">${ic("pin")}</span>`  : ""}${esc(sessName(x))}</span></div><div class="rid mono">${esc(rawId(x))}</div><div class="d">${esc([x.channel, x.chatType === "group" ? "群聊" : x.chatType === "direct" ? "私聊" : x.chatType, x.model].filter(Boolean).join(" · "))}</div></div>
-      <div class="r">${fmtTime(x.updatedAt)}<br>${x.hasActiveRun ? pill("思考中", "ac", 1) : x.unread ? pill(x.unread, "ac") : ""}</div><button type="button" class="iconbtn cx-rowm" data-rowmenu="${esc(x.key)}" aria-label="会话操作：${esc(sessName(x))}">${ic("more")}</button></a>`;
+      <div class="r">${fmtTime(x.updatedAt)}<br>${x.hasActiveRun ? pill("思考中", "ac", 1) : x.unread ? pill(x.unread === true ? "未读" : x.unread, "ac") : ""}</div><button type="button" class="iconbtn cx-rowm" data-rowmenu="${esc(x.key)}" aria-label="会话操作：${esc(sessName(x))}">${ic("more")}</button></a>`;
   const col = collapsed(), byG = new Map([[null, []], ...GROUPS.map(g => [g.id, []])]);
   for (const x of list) { const g = groupOf(x); (byG.has(g) ? byG.get(g) : byG.get(null)).push(x); }
   const secs = [...GROUPS.map(g => ({ g, items: byG.get(g.id) })), { g: null, items: byG.get(null) }].filter(o => o.g || o.items.length);
   const listHtml = list.length || GROUPS.length ? `<div class="sesslist grouped">${secs.map(({ g, items }) => `<details class="grp" data-gid="${esc(g?.id || "")}" ${col.has(g?.id || "_") ? "" : "open"}><summary><span class="gname">${esc(g ? g.name : GROUPS.length ? "未分组" : "全部会话")}</span><span class="gcount">${items.length}</span>${g ? `<button type="button" class="gmenu iconbtn" data-gmenu="${esc(g.id)}" aria-label="分组操作">${ic("more")}</button>` : ""}</summary><div class="list">${items.length ? items.map(rowHtml).join("") : `<div class="gempty faint">还没有会话，去会话设置里把它移进来吧</div>`}</div></details>`).join("")}<button type="button" class="newgroup" data-newgroup>${ic("plus")} 新建分组</button></div>` : `<div class="card empty"><span class="empty-ic">${ic("paw")}</span>还没有会话呢</div>`;
   if (!key) {
-    const lr = paint(v, top("会话", `共 ${s.totalCount ?? list.length} 个`, `<button class="iconbtn" data-act="newsess" aria-label="新建会话">${ic("plus")}</button>`) + (wide ? `<div class="split">${listHtml}<div class="card empty" style="align-self:start"><span class="empty-ic">${ic("chat")}</span>选一个会话，看看大家在聊什么</div></div>` : listHtml));
+    const lr = paint(v, top("会话", s.partial ? `已加载 ${list.length} 个，部分会话未加载` : `共 ${list.length} 个`, `<button class="iconbtn" data-act="newsess" aria-label="新建会话">${ic("plus")}</button>`) + (wide ? `<div class="split">${listHtml}<div class="card empty" style="align-self:start"><span class="empty-ic">${ic("chat")}</span>选一个会话，看看大家在聊什么</div></div>` : listHtml));
     cxListWire(lr, list, s);
     if (lastK) { const y = +sessionStorage.getItem("cx-listy") || 0; requestAnimationFrame(() => { scrollTo(0, y); const r = lr.querySelector(".cx-hl"); if (r && (r.getBoundingClientRect().top < 0 || r.getBoundingClientRect().bottom > innerHeight)) r.scrollIntoView({ block: "center" }); }); setTimeout(() => lr.querySelector(".cx-hl")?.classList.add("cx-fade"), 2400); sessionStorage.removeItem("cx-last"); }
     return;
@@ -566,39 +632,108 @@ VIEWS.sessions = async (v, key) => {
         <div class="cx-dest" id="cxdest" aria-live="polite">只发在控制台</div>
       </form>
     </div>` + (wide ? "</div></div>" : ""));
+  const sidebar = wide && root.querySelector(".sesslist");
+  if (sidebar) cxListWire(sidebar, list, s);
   const msgs = $("#msgs", root), ta = $("textarea", root), form = $("#comp", root), abortB = $("#abort", root);
   const asbot = $("#asbot", root), deliverC = $("#deliver", root);
   const optb = $("#optb", root); let qqOk = false;
   const destTxt = () => { const d = $("#cxdest", root); if (!d) return; d.className = "cx-dest" + (asbot.checked ? " bad" : deliverC.checked ? " ok" : ""); d.textContent = asbot.checked ? "⚠ 会以星野のねこ身份直发 QQ（发送前还会再确认）" : deliverC.checked ? "控制台 + 同时发到 QQ" : "只发在控制台"; };
   optb.onclick = () => composerSheet({ form, asbot, deliverC, qqOk, onChange: destTxt });
-  const tray = attachTray({ scope: "chat", ensureSession: async () => key, onChange: () => { const sb = $("#sendb", root); if (sb) { sb.disabled = tray.busy(); sb.title = tray.busy() ? "附件还在上传" : ""; } } }); tray.mount($("#tray", root)); tray.bind(form, ta); loadLimits();
+  if (!v.isConnected) return;
+  // Enter must never fall through to a native form navigation during the initial history load.
+  form.onsubmit = e => e.preventDefault();
+  const draft = cxComposer(key, v, root, ta, form), tray = draft.tray;
   api.features().then(f => { CXF = f || {}; if (f?.qqSend === true) { qqOk = true; $(".tg-bot", root).hidden = false; } }).catch(() => {});
   asbot.onchange = () => { const on = asbot.checked; form.classList.toggle("botmode", on); $(".qqwarn", root).hidden = !on; deliverC.disabled = on; if (on) deliverC.checked = false; ta.placeholder = on ? "以星野のねこ的身份说…" : "以管理员的身份说点什么…"; $("#sendb", root).setAttribute("aria-label", on ? "发到 QQ" : "发送"); destTxt(); };
   deliverC.onchange = destTxt;
   msgs.addEventListener("click", e => { const im = e.target.closest("[data-full]"); if (im) lightbox(im.dataset.full, im.getAttribute("aria-label")); });
-  let lastMs = [], lastSig = "", older = [], olderNext, olderMore; const openK = new Set(), revealK = new Set(), isGroup = sess.chatType === "group" || qqTarget(key)?.kind === "group";
+  let lastMs = [], lastSig = "", historyPage, historyRequest = 0, historyBusy = false;
+  const openK = new Set(), revealK = new Set(), isGroup = sess.chatType === "group" || qqTarget(key)?.kind === "group";
+  const historyKey = m => m.id != null ? "id:" + m.id : "pos:" + m.index + ":" + m.ts + ":" + m.role;
+  const appendPage = (first, second) => {
+    const seen = new Set(second.messages.map(historyKey));
+    return { ...second, messages: [...first.messages.filter(m => !seen.has(historyKey(m))), ...second.messages],
+      hasMore: first.hasMore, nextBefore: first.nextBefore, nextAfter: second.nextAfter };
+  };
+  // Refresh only the overlapping tail. Never silently join disconnected ranges.
+  const mergeTail = (prev, latest, follow) => {
+    if (!prev?.messages.length || !latest.messages.length || !latest.hasMore ||
+        (follow && prev.messages.length <= 80)) return latest;
+    const start = prev.messages.findIndex(m => historyKey(m) === historyKey(latest.messages[0]));
+    if (start < 0) {
+      const last = prev.messages.at(-1);
+      if (last.ts && latest.messages[0].ts && last.ts > latest.messages[0].ts) return latest;
+      return { ...prev, nextAfter: last.id ?? last.index, gap: true };
+    }
+    if (!start) return latest;
+    const merged = appendPage({ ...prev, messages: prev.messages.slice(0, start) }, latest);
+    if (merged.messages.length > 1000) {
+      merged.messages = merged.messages.slice(-1000);
+      merged.hasMore = true;
+      merged.nextBefore = merged.messages[0].id ?? merged.messages[0].index;
+    }
+    return merged;
+  };
   msgs.addEventListener("toggle", e => { const k = e.target.dataset?.k; if (k) e.target.open ? openK.add(k) : openK.delete(k); }, true);
   msgs.addEventListener("click", async e => {
     const cp = e.target.closest("[data-copy]");
     if (cp) { const ok = await copyText(cp.closest(".codewrap")?.querySelector("code")?.textContent || ""); toast(ok ? "已复制" : "复制没成功，可以长按选中后再复制"); if (ok) { const sp = cp.querySelector("span"); sp.textContent = "已复制 ✓"; cp.classList.add("done"); setTimeout(() => { sp.textContent = "复制"; cp.classList.remove("done"); }, 1800); } return; }
     const pf = e.target.closest("[data-prof]"); if (pf) return profileSheet(pf.dataset.prof, () => { lastSig = ""; loadHist(true); }, isGroup ? key : null);
-    const ob = e.target.closest("[data-older]"); if (!ob) return; ob.disabled = true; ob.textContent = "正在翻找…";
-    try { const r = await api.history(key, 60, ob.dataset.older); older = [...(r.messages || []), ...older]; olderNext = r.nextBefore ?? null; olderMore = !!r.hasMore; const h = msgs.scrollHeight; lastSig = ""; await loadHist(true); msgs.scrollTop += msgs.scrollHeight - h; }
-    catch (x) { toast(x.message); ob.disabled = false; ob.textContent = "加载更早的消息"; }
+    const ob = e.target.closest("[data-older], [data-newer], [data-latest]");
+    if (!ob || ob.disabled) return;
+    ob.disabled = true;
+    try {
+      if (ob.hasAttribute("data-latest")) {
+        if (await loadHist(false, { latest: true })) msgs.scrollTop = msgs.scrollHeight;
+      } else if (ob.hasAttribute("data-newer")) await loadHist(true, { after: ob.dataset.newer });
+      else await loadHist(true, { before: ob.dataset.older });
+    } catch (x) { toast(x.message); } finally { ob.disabled = false; }
   });
-  const loadHist = async keep => {
-    const hst = await api.history(key, 80); const latest = hst.messages || [];
-    const seen = new Set(latest.map(m => m.id).filter(Boolean)), ms = [...older.filter(m => !m.id || !seen.has(m.id)), ...latest];
-    const sig = JSON.stringify([ms, hst.hasMore, hst.nextBefore, hst.gatewayHasMore, hst.totalMessages, hst.windowCount, hst.sendLogFrom]); if (sig === lastSig) return; lastSig = sig;
+  const paintHistory = (hst, keep, prepend) => {
+    historyPage = hst;
+    const ms = hst.messages;
+    const sig = JSON.stringify([ms, hst.hasMore, hst.nextBefore, hst.nextAfter, hst.gap, hst.gatewayHasMore, hst.totalMessages, hst.windowCount, hst.sendLogFrom]);
+    if (sig === lastSig) return;
     const atBottom = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80;
-    const ctx = { sendLogFrom: hst.sendLogFrom, openK, revealK, group: isGroup };
-    const more = older.length ? olderMore : !!hst.hasMore, next = older.length ? olderNext : hst.nextBefore ?? null;
+    const y = msgs.scrollTop, height = msgs.scrollHeight;
+    const ctx = { sendLogFrom: hst.sendLogFrom, openK, revealK, group: isGroup, model: sess.model };
+    const more = hst.hasMore, next = hst.nextBefore;
     const head = (more && next != null ? `<button type="button" class="older" data-older="${esc(next)}">加载更早的消息</button>`
       : more || hst.gatewayHasMore ? `<div class="oldnote">🌙 网关只保留最近一个窗口的记录，更早的聊天在这里翻不到了</div>` : ms.length ? `<div class="oldnote">这就是最早的消息啦</div>` : "")
       + (ms.length ? `<div class="histnote faint">共 ${hst.totalMessages ?? ms.length} 条消息${hst.windowCount ? `，网关窗口内 ${hst.windowCount} 条` : ""}，已显示 ${ms.length} 条${hst.sendLogFrom ? ` · 发送日志从 ${esc(hst.sendLogFrom)} 起才有，更早的「已发到 QQ」是推断的` : ""}</div>` : "");
-    ctx.model = sess.model; ms.forEach((m, i) => { m._i = i; }); lastMs = ms;
-    msgs.innerHTML = ms.length ? head + renderList(ms, ctx) : `<div class="empty"><span class="empty-ic">${ic("sleep")}</span>这里还很安静</div>`; wrapCode(msgs);
-    if (!keep && (atBottom || !msgs.dataset.init)) msgs.scrollTop = msgs.scrollHeight; msgs.dataset.init = 1;
+    const tail = hst.nextAfter != null || hst.gap ? `<div class="oldnote">${hst.gap ? "有较新的消息尚未加载" : "正在查看历史消息"}</div>
+      ${hst.nextAfter != null ? `<button type="button" class="older" data-newer="${esc(hst.nextAfter)}">加载较新的消息</button>` : ""}
+      <button type="button" class="older" data-latest>回到最新消息</button>` : "";
+    lastMs = ms.map((m, i) => ({ ...m, _i: i }));
+    msgs.innerHTML = ms.length ? head + renderList(lastMs, ctx) + tail : `<div class="empty"><span class="empty-ic">${ic("sleep")}</span>这里还很安静</div>`;
+    wrapCode(msgs); lastSig = sig;
+    if (prepend) msgs.scrollTop = y + msgs.scrollHeight - height;
+    else if (!keep && (atBottom || !msgs.dataset.init)) msgs.scrollTop = msgs.scrollHeight;
+    else msgs.scrollTop = y;
+    msgs.dataset.init = 1;
+  };
+  const loadHist = async (keep = false, { before, after, around, latest = false } = {}) => {
+    const request = ++historyRequest;
+    historyBusy = true;
+    try {
+      if (keep && before == null && after == null && around == null && (historyPage?.nextAfter != null || historyPage?.gap)) {
+        paintHistory(historyPage, true); return true;
+      }
+      const hst = await api.history(key, before != null || after != null ? 60 : 80, before, { around, after });
+      if (request !== historyRequest || !msgs.isConnected) return false;
+      const follow = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80;
+      let page = hst;
+      if (before != null) page = appendPage(hst, historyPage);
+      else if (after != null) page = appendPage(historyPage, hst);
+      else if (around == null && !latest && !historyPage?.gap && historyPage?.nextAfter == null) page = mergeTail(historyPage, hst, follow);
+      paintHistory(page, keep, before != null);
+      return true;
+    } catch (e) {
+      if (request === historyRequest && msgs.isConnected) throw e;
+      return false;
+    } finally {
+      if (request === historyRequest) historyBusy = false;
+    }
   };
   // 内部通知「查看原文」：先二次确认；原文只在内存里，确认后才渲染进页面；收起 / 切走 / 离开页面就清掉
   msgs.addEventListener("click", async e => {
@@ -608,40 +743,108 @@ VIEWS.sessions = async (v, key) => {
     if (!ok) return; revealK.add(rv.dataset.reveal); lastSig = ""; loadHist(true);
   });
   ["copy", "cut", "dragstart"].forEach(t => msgs.addEventListener(t, e => { if (e.target.closest?.(".annbox")) e.preventDefault(); }, true));
-  const wipeRaw = e => { if (!msgs.isConnected) { document.removeEventListener("visibilitychange", wipeRaw); removeEventListener("pagehide", wipeRaw); return; } if (!revealK.size || (e.type === "visibilitychange" && !document.hidden)) return; revealK.clear(); msgs.querySelectorAll(".annraw").forEach(n => n.remove()); lastSig = ""; loadHist(true).catch(() => {}); };
-  document.addEventListener("visibilitychange", wipeRaw); addEventListener("pagehide", wipeRaw);
-  // 搜索跳转：先试 before=messageId，400 等失败就只打开会话
-  let jump = null; try { jump = JSON.parse(sessionStorage.getItem("hs-before") || "null"); } catch {} sessionStorage.removeItem("hs-before");
-  if (jump && jump.href === location.hash && jump.mid) {
-    try { const r = await api.history(key, 60, jump.mid); older = r.messages || []; olderNext = r.nextBefore ?? null; olderMore = !!r.hasMore; }
-    catch (x) { if (x.status !== 400) toast("没能定位到那条消息，先帮你打开会话"); }
-  }
-  await loadHist(!!older.length);
-  if (older.length) { const ids = new Set(older.map(m => m.id)); const els = [...msgs.querySelectorAll(".msg")]; void ids; const el = els[Math.max(0, Math.min(older.length, els.length) - 1)]; el?.scrollIntoView({ block: "center" }); el?.classList.add("flash"); }
-  viewInterval(v, async () => { try { await loadHist(); const ss = await api.sessions(); const x = ss.sessions.find(y => y.key === key); abortB.hidden = !x?.hasActiveRun; } catch {} }, 4000);
-  ta.addEventListener("input", () => { ta.style.height = "auto"; ta.style.height = Math.min(160, ta.scrollHeight) + "px"; });
-  ta.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && wide) { e.preventDefault(); form.requestSubmit(); } });
-  form.onsubmit = async e => {
-    e.preventDefault(); const text = ta.value.trim(); if (!text && !tray.count()) return;
-    if (asbot.checked && tray.count()) return toast("以星野のねこ身份发到 QQ 暂不支持附件，先移除附件");
-    const blk = tray.blocker(); if (blk) return toast(blk);
-    const b = $("#sendb", root); b.disabled = true;
-    const deliver = deliverC.checked;
-    if (asbot.checked) {
-      b.disabled = false;
-      if (!qqDestResolved(sess)) { toast("投递目标无法解析，已取消发送"); return; }
-      if (!await confirmDialog({ title: "以星野のねこ身份发到 QQ？", body: `这条消息会<b>以机器人的身份</b>直接发出，<b>不会</b>经过星野のねこ思考，发出后无法撤回。<div class="dest">${qqDest(sess, true)}</div><div class="quote">${esc(text.slice(0, 300))}</div>`, ok: "确认发送", danger: true })) return;
-      if (!qqDestResolved(sess)) { toast("投递目标无法解析，已取消发送"); return; }
-      b.disabled = true;
-      try { const rr = await api.qqSend(key, text); void rr; ta.value = ""; ta.style.height = ""; toast("已以星野のねこ的身份发到 QQ"); asbot.checked = false; asbot.onchange(); lastSig = ""; await loadHist(); msgs.scrollTop = msgs.scrollHeight; }
-      catch (x) { toast(x.code === "attachments_unsupported" ? "以星野のねこ身份发到 QQ 不支持附件" : notReady(x) ? "这个功能后台还没开放" : x.message); } finally { b.disabled = false; }
-      return;
-    }
-    try { await api.send(key, text, deliver, tray.ids()); tray.clear(); ta.value = ""; ta.style.height = ""; toast(deliver ? "已发送，也同步到 QQ 了" : "已发送（仅在控制台）"); abortB.hidden = false; lastSig = ""; await loadHist(); msgs.scrollTop = msgs.scrollHeight; }
-    catch (x) { if (x.status === 404 && tray.count()) tray.expire();
-      toast(x.status === 404 && tray.count() ? "附件已过期，点 ↻ 重新上传后再发" : x.code === "too_many_attachments" ? `附件太多了，每条最多 ${(LIMITS || LIMITS0).maxPerMessage} 个` : x.status === 413 ? "附件太大了，网关收不下，删掉几个再试" : x.status === 403 ? "有附件不属于这个会话，移除后重新添加" : x.message); } finally { b.disabled = false; }
+  let polling = false, lastPollAt = Date.now();
+  const poll = async (wake = false) => {
+    if (polling || historyBusy || document.hidden || !msgs.isConnected) return;
+    if (!wake && abortB.hidden && Date.now() - lastPollAt < 16000) return;
+    polling = true; lastPollAt = Date.now();
+    try {
+      if (historyPage?.nextAfter == null && !historyPage?.gap && !await loadHist()) return;
+      if (!msgs.isConnected || historyBusy || document.hidden) return;
+      const request = historyRequest, ss = await api.sessions();
+      const x = ss.sessions.find(y => y.key === key);
+      if (x && request === historyRequest && msgs.isConnected) abortB.hidden = !x.hasActiveRun;
+    } catch {} finally { polling = false; }
   };
-  abortB.onclick = async () => { try { await api.abort(key); toast("已经让它停下来了"); abortB.hidden = true; } catch (x) { toast(x.message); } };
+  msgs._historyVisibility = e => {
+    if (e.type === "visibilitychange" && !document.hidden) { void poll(true); return; }
+    if (!revealK.size) return;
+    revealK.clear(); msgs.querySelectorAll(".annraw").forEach(n => n.remove()); lastSig = "";
+    if (historyPage) paintHistory(historyPage, true);
+  };
+  // Use the exact ID, since preceding messages may have been collapsed or hidden.
+  msgs._jumpToMessage = async mid => {
+    try {
+      if (!await loadHist(true, { around: mid })) return;
+      const index = lastMs.findIndex(m => m.id != null && String(m.id) === String(mid));
+      const hit = index >= 0 && msgs.querySelector(`[data-mi="${index}"]`);
+      msgs.querySelectorAll(".flash").forEach(el => el.classList.remove("flash"));
+      if (hit) { hit.scrollIntoView?.({ block: "center" }); hit.classList.add("flash"); }
+      else toast(index >= 0 ? "这条消息已折叠或隐藏" : "当前历史窗口内没有找到这条消息");
+    } catch (e) {
+      if (!historyPage) await loadHist();
+      toast(e.status === 404 ? "这条消息不在当前历史窗口内" : "没能定位到那条消息，请稍后再试");
+    }
+  };
+  let jump = null; try { jump = JSON.parse(sessionStorage.getItem("hs-before") || "null"); } catch {} sessionStorage.removeItem("hs-before");
+  if (jump && jump.href === location.hash && jump.mid != null) await msgs._jumpToMessage(jump.mid);
+  else await loadHist();
+  viewInterval(v, () => poll(), 4000);
+  if (!form.isConnected) return;
+  draft.ready = true; draft.sync();
+  ta.addEventListener("keydown", e => {
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing || !wide) return;
+    e.preventDefault();
+    if (!draft.sending && !e.repeat) form.requestSubmit();
+  });
+  form.onsubmit = async e => {
+    e.preventDefault();
+    if (!draft.ready || draft.sending || !form.isConnected) return;
+    const text = ta.value.trim(), direct = asbot.checked, deliver = deliverC.checked;
+    if (!text && !tray.count()) return;
+    if (direct && tray.count()) return toast("以星野のねこ身份发到 QQ 暂不支持附件，先移除附件");
+    const blk = tray.blocker(); if (blk) return toast(blk);
+    const ids = tray.ids(), revision = draft.revision;
+    const signature = JSON.stringify([text, ids, !!direct, !!deliver]);
+    const requestId = draft.retry?.signature === signature ? draft.retry.requestId : globalThis.crypto?.randomUUID?.();
+    draft.sending = true; draft.sync();
+    try {
+      if (direct) {
+        if (!qqDestResolved(sess)) return toast("投递目标无法解析，已取消发送");
+        if (!await confirmDialog({ title: "以星野のねこ身份发到 QQ？", body: `这条消息会<b>以机器人的身份</b>直接发出，<b>不会</b>经过星野のねこ思考，发出后无法撤回。<div class="dest">${qqDest(sess, true)}</div><div class="quote">${esc(text.slice(0, 300))}</div>`, ok: "确认发送", danger: true })) return;
+        if (!form.isConnected || !qqDestResolved(sess) || draft.revision !== revision || tray.count()) return toast("内容或目标已变化，已取消发送");
+        await api.qqSend(key, text, requestId);
+      } else {
+        await api.send(key, text, deliver, ids, requestId);
+      }
+      draft.retry = null;
+      if (draft.revision === revision) draft.text = "";
+      tray.removeSent(ids);
+      if (direct) { asbot.checked = false; asbot.onchange(); }
+      else abortB.hidden = false;
+    } catch (x) {
+      const uncertain = x.status === 0 || x.status >= 500;
+      draft.retry = uncertain ? { signature, requestId } : null;
+      if (x.status === 404 && ids.length) tray.expire(ids);
+      if (x.status === 401 || !form.isConnected) return;
+      return toast(uncertain ? "发送结果尚未确认，请先查看会话记录" :
+        direct ? x.code === "attachments_unsupported" ? "以星野のねこ身份发到 QQ 不支持附件" : notReady(x) ? "这个功能后台还没开放" : x.message :
+        x.status === 404 && ids.length ? "附件已过期，点 ↻ 重新上传后再发" :
+        x.code === "too_many_attachments" ? `附件太多了，每条最多 ${(LIMITS || LIMITS0).maxPerMessage} 个` :
+        x.status === 413 ? "附件太大了，网关收不下，删掉几个再试" :
+        x.status === 403 && ids.length ? "有附件不属于这个会话，移除后重新添加" : x.message);
+    } finally {
+      draft.sending = false;
+      draft.sync?.();
+      if (!draft.sync && !tray.busy() && !draft.text && !tray.count() && cxDrafts.get(key) === draft) cxDrafts.delete(key);
+    }
+    if (!form.isConnected) return;
+    toast(direct ? "已以星野のねこ的身份发到 QQ" : deliver ? "已提交，已请求同步到 QQ" : "已发送（仅在控制台）");
+    lastSig = "";
+    try { if (await loadHist(false, { latest: true })) msgs.scrollTop = msgs.scrollHeight; }
+    catch (x) { if (x.status !== 401 && form.isConnected) toast("已发送，聊天记录暂未刷新，请勿重复发送"); }
+  };
+  abortB.onclick = async () => {
+    if (abortB.disabled) return;
+    abortB.disabled = true;
+    try {
+      const r = await api.abort(key);
+      if (r?.aborted === false) { abortB.hidden = true; return toast("这次没有中止任何任务，请核对运行状态"); }
+      toast(r?.aborted === true ? "已中止" : "已请求中止，等待状态更新");
+      if (r?.aborted === true) abortB.hidden = true;
+    } catch (x) { toast(x.message); }
+    finally { abortB.disabled = false; }
+  };
   root.addEventListener("click", e => { const b = e.target.closest("[data-x]"); if (!b) return; if (b.dataset.x === "menu") chatMenu(sess, s.defaults); });
   root.querySelector("[data-cxback]")?.addEventListener("click", e => { e.preventDefault(); const to = cxFrom(); sessionStorage.removeItem("cx-from"); location.hash = to; });
   sessionStorage.setItem("cx-last", key);
@@ -654,6 +857,10 @@ VIEWS.sessions = async (v, key) => {
   msgs.addEventListener("contextmenu", e => { if (e.target.closest(".msg[data-mi]") && !getSelection()?.toString()) e.preventDefault(); });
   msgs.addEventListener("click", e => { const b = e.target.closest("[data-mact]"); if (b) { const m = msgOf(b); if (m) msgMenu(m, { ta, isGroup, key, sess, after: () => { lastSig = ""; loadHist(true); } }); return; } const td = e.target.closest("[data-tool]"); if (td) toolSheet(td.dataset.tool); });
 };
+// Delegate once so a closed conversation is not retained by a window listener.
+const visibleHistory = e => document.querySelector("#msgs")?._historyVisibility?.(e);
+document.addEventListener("visibilitychange", visibleHistory);
+addEventListener("pagehide", visibleHistory);
 document.addEventListener("click", e => {
   const gm = e.target.closest("[data-gmenu]"), ng = e.target.closest("[data-newgroup]");
   if (gm) { e.preventDefault(); e.stopPropagation(); const g = GROUPS.find(x => x.id === gm.dataset.gmenu); if (g) groupMenu(g, () => route()); return; }
@@ -741,7 +948,7 @@ async function thumbOf(file) {
   try { const bm = await createImageBitmap(file); const k = Math.min(1, 160 / Math.max(bm.width, bm.height)); const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(bm.width * k)); c.height = Math.max(1, Math.round(bm.height * k)); c.getContext("2d").drawImage(bm, 0, 0, c.width, c.height); bm.close?.(); return c.toDataURL("image/jpeg", .8); } catch { return null; }
 }
 function attachTray({ scope, ensureSession, onChange }) {
-  const items = []; let el = null, seq = 0;
+  const items = []; let el = null, seq = 0, preparing = 0;
   const lim = () => LIMITS || LIMITS0;
   const capOf = f => scope === "chat" ? (isImgType(f.type) ? lim().chat.maxImageBytes : Math.min(lim().maxBytes, lim().chat.maxBytes || lim().maxBytes)) : (lim().cli.maxBytes || lim().maxBytes);
   const errTxt = x => x.code === "too_large" || x.status === 413 ? "文件超过上限了" : x.status === 404 ? "会话已经不在了" : x.status === 403 ? (x.code === "forbidden" ? "没有权限" : "这个附件不属于当前会话") : x.status === 400 ? "文件是空的或参数不对" : x.message;
@@ -765,14 +972,20 @@ function attachTray({ scope, ensureSession, onChange }) {
     render();
   };
   const add = async files => {
-    await loadLimits();
-    for (const f of [...files]) {
-      if (items.length >= lim().maxPerMessage) { toast(`每条消息最多 ${lim().maxPerMessage} 个附件`); break; }
-      if (!f.size) { toast(`「${f.name}」是空文件`); continue; }
-      const cap = capOf(f); if (f.size > cap) { toast(`「${f.name || "图片"}」有 ${bytes(f.size)}，超过${scope === "chat" && isImgType(f.type) ? "聊天图片" : "单个文件"}上限 ${bytes(cap)}`); continue; }
-      const it = { k: ++seq, file: f, st: "up", pct: 0, thumb: isImgType(f.type) ? await thumbOf(f) : null };
-      items.push(it); up(it);
-    }
+    const picked = [...files];
+    if (!picked.length) return;
+    preparing++;
+    render();
+    try {
+      await loadLimits();
+      for (const f of picked) {
+        if (items.length >= lim().maxPerMessage) { toast(`每条消息最多 ${lim().maxPerMessage} 个附件`); break; }
+        if (!f.size) { toast(`「${f.name}」是空文件`); continue; }
+        const cap = capOf(f); if (f.size > cap) { toast(`「${f.name || "图片"}」有 ${bytes(f.size)}，超过${scope === "chat" && isImgType(f.type) ? "聊天图片" : "单个文件"}上限 ${bytes(cap)}`); continue; }
+        const it = { k: ++seq, file: f, st: "up", pct: 0, thumb: null };
+        items.push(it); up(it);
+      }
+    } finally { preparing--; render(); }
   };
   const remove = k => { const i = items.findIndex(x => x.k === +k); if (i < 0) return; const it = items[i]; it.x?.abort(); if (it.res?.id) api.uploadDelete(it.res.id).catch(() => {}); items.splice(i, 1); render(); };
   const self = {
@@ -780,21 +993,28 @@ function attachTray({ scope, ensureSession, onChange }) {
     mount(container) { el = container; el.classList.add("att-tray"); el.onclick = e => { const r = e.target.closest("[data-rm]"), t = e.target.closest("[data-retry]"); if (r) remove(r.dataset.rm); if (t) { const it = items.find(x => x.k === +t.dataset.retry); if (it) up(it); } }; render(); },
     bind(form, ta) {
       form.querySelectorAll("[data-att]").forEach(b => b.onclick = () => form.querySelector(`[data-pick=${b.dataset.att}]`).click());
-      form.querySelectorAll("[data-pick]").forEach(i => i.onchange = () => { add(i.files); i.value = ""; });
+      form.querySelectorAll("[data-pick]").forEach(i => i.onchange = () => { add([...i.files]); i.value = ""; });
       ta?.addEventListener("paste", e => { const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); add(fs); } });
       form.addEventListener("dragover", e => { if ([...(e.dataTransfer?.types || [])].includes("Files")) { e.preventDefault(); form.classList.add("dropping"); } });
       form.addEventListener("dragleave", e => { if (!form.contains(e.relatedTarget)) form.classList.remove("dropping"); });
       form.addEventListener("drop", e => { if (!e.dataTransfer?.files?.length) return; e.preventDefault(); form.classList.remove("dropping"); add(e.dataTransfer.files); });
     },
     ids: () => items.filter(x => x.st === "ok").map(x => x.res.id),
-    busy: () => items.some(x => x.st === "up"),
+    busy: () => preparing > 0 || items.some(x => x.st === "up"),
     failed: () => items.some(x => x.st === "err"),
     count: () => items.length,
     payload: () => items.reduce((a, x) => a + Math.ceil(x.file.size / 3) * 4, 0),
+    unmount() { el = null; },
     clear() { items.splice(0); render(); },
-    expire() { for (const it of items) if (it.st === "ok") { it.st = "err"; it.err = "已过期，点 ↻ 重新上传"; it.retry = true; it.res = null; } render(); },
+    removeSent(ids) {
+      for (let i = items.length - 1; i >= 0; --i) {
+        if (items[i].st === "ok" && ids.includes(items[i].res.id)) items.splice(i, 1);
+      }
+      render();
+    },
+    expire(ids) { for (const it of items) if (it.st === "ok" && (!ids || ids.includes(it.res.id))) { it.st = "err"; it.err = "已过期，点 ↻ 重新上传"; it.retry = true; it.res = null; } render(); },
     // 发送前检查：上传中 / 失败 / 合计超限 → 返回提示文字
-    blocker() { if (items.some(x => x.st === "up")) return "附件还在上传，等它传完再发"; if (items.some(x => x.st === "err")) return "有附件没传上去，重试或移除后再发"; if (scope === "chat" && this.payload() > lim().chat.maxPayload) return `附件合计太大了（编码后超过 ${bytes(lim().chat.maxPayload)}），删掉几个再发`; return ""; },
+    blocker() { if (this.busy()) return "附件还在上传，等它传完再发"; if (items.some(x => x.st === "err")) return "有附件没传上去，重试或移除后再发"; if (scope === "chat" && this.payload() > lim().chat.maxPayload) return `附件合计太大了（编码后超过 ${bytes(lim().chat.maxPayload)}），删掉几个再发`; return ""; },
   };
   return self;
 }
@@ -981,12 +1201,16 @@ async function openSessionModels(sess, defaults) {
   const request = ++latestModelMenu, generation = routeGeneration;
   try {
     const catalog = await api.models(sess.key);
-    if (request === latestModelMenu && generation === routeGeneration) tuneSheet(sess, catalog.models, defaults, catalog.modelSelectionPolicy);
+    if (request !== latestModelMenu || generation !== routeGeneration) return;
+    const fresh = catalog.sessionSelection;
+    const current = fresh ? { ...sess, ...fresh, key: sess.key } :
+      fresh === null ? { ...sess, activeModel: null, activeModelProvider: null } : sess;
+    tuneSheet(current, catalog.models, defaults, catalog.modelSelectionPolicy, catalog.lunaSubscriptionOffAvailable === true);
   } catch (error) {
     if (request === latestModelMenu && generation === routeGeneration) toast("读取会话模型失败：" + error.message);
   }
 }
-function tuneSheet(sess, models, defaults, policy) {
+function tuneSheet(sess, models, defaults, policy, lunaSubscriptionOffAvailable = false) {
   const effectiveModel = cxProviderModel(sess.modelProvider, sess.model);
   const storedModel = sess.modelOverrideSource === null ? "" : effectiveModel;
   const catalog = new Map(models.filter(m => m.manualSelectionAllowed !== false).map(m => [cxModelRef(m), m]).filter(([ref]) => ref));
@@ -997,18 +1221,22 @@ function tuneSheet(sess, models, defaults, policy) {
   // 预防为主：锁定 / ACP 会话不显示「改回自动」，也从不发 agentRuntime
   const noRt = cxRtLocked(sess);
   const mis = !noRt && !cxRtFits(sess.agentRuntime, curM);
-  const active = cxProviderModel(sess.activeModelProvider, sess.activeModel);
+  const embeddedLuna = effectiveModel === "openai/gpt-6-luna" && sess.agentRuntime === "openclaw";
+  const active = sess.activeModelProvider && cxProviderModel(sess.activeModelProvider, sess.activeModel);
   sheet(`<h2>模型和思考</h2><form id="tf">
     <label class="field"><span>模型</span><select class="select" name="model"${cxIsLocked(sess) ? " disabled" : ""}><option value=""${curModel ? "" : " selected"}${resetAllowed ? "" : " disabled"}>跟随默认${defaultRef ? "（" + esc(defaultRef) + "）" : ""}</option>${curModel && !catalog.has(curModel) ? `<option value="${esc(curModel)}" selected>当前模型 · ${esc(curModel)}</option>` : ""}${Array.from(catalog, ([ref, m]) => `<option value="${esc(ref)}" ${ref === curModel ? "selected" : ""} ${m.available === false && ref !== curModel ? "disabled" : ""}>${esc(m.alias || m.name || m.id)}${m.provider ? " · " + esc(m.provider) : ""}</option>`).join("")}</select></label>
-    ${active && active !== effectiveModel ? `<div class="faint cx-note">当前实际运行 · ${esc(active)}</div>` : ""}
-    ${mis ? `<div class="cx-mis" id="cxmis"><span>⚠ 现在的引擎是 ${esc(cxRtName(sess.agentRuntime))}，和 ${esc(curM?.name || curM?.id || "这个模型")} 不配套</span><button type="button" class="btn sm" data-rtauto>改回自动</button></div>` : ""}
+    <div class="faint cx-note">${active ? "当前实际运行 · " + esc(active) : "网关尚未报告实际运行渠道"}</div>
+    ${mis || embeddedLuna ? `<div class="cx-mis" id="cxmis"><span>${embeddedLuna ? "当前会话使用 OpenClaw 引擎" : `⚠ 现在的引擎是 ${esc(cxRtName(sess.agentRuntime))}，和 ${esc(curM?.name || curM?.id || "这个模型")} 不配套`}</span>${noRt ? "" : `<button type="button" class="btn sm" data-rtauto>${embeddedLuna && sess.thinkingLevel === "off" ? "恢复自动引擎和默认思考" : "改回自动"}</button>`}</div>` : ""}
     <div class="faint cx-note">${cxIsLocked(sess) ? "这个会话的模型被锁定了，这里只能调思考强度。" : noRt ? "这是 ACP 会话，模型和引擎由 ACP 那边管理。" : "换模型时会自动配好引擎，不用自己选。"}</div>
     <div class="field"><span>思考强度</span><div class="seg" role="group" aria-label="思考强度" data-thinking></div><small class="faint" data-thinking-note></small></div>
     <div style="display:flex;gap:10px;margin-top:20px"><button type="button" class="btn" data-close style="flex:1">取消</button><button class="btn primary" style="flex:2">保存</button></div></form>`, (el, close) => {
     const model = el.querySelector('select[name="model"]');
-    let modelChanged = false;
+    let modelChanged = false, saving = false;
     const group = el.querySelector("[data-thinking]"), note = el.querySelector("[data-thinking-note]");
-    let draftLevel, levels;
+    let draftLevel, levels, lunaOffViaOpenClaw;
+    close.isBusy = () => saving;
+    close.isDirty = () => saving || (modelChanged && model.value !== curModel) ||
+      (draftLevel !== undefined && (draftLevel !== sess.thinkingLevel || (lunaOffViaOpenClaw && draftLevel === "off" && !embeddedLuna)));
     function renderThinking() {
       const nextModel = cxIsLocked(sess) ? curM : cxModel(models, model.value || defaultRef);
       const sameModel = (nextModel && cxModelRef(nextModel)) === (curM && cxModelRef(curM));
@@ -1017,14 +1245,21 @@ function tuneSheet(sess, models, defaults, policy) {
       const options = levels || [];
       const supports = id => options.some(level => level.id === id);
       const stored = sess.thinkingLevel;
-      const selected = supports(stored) ? stored : undefined;
       const missingOff = nextModel && cxModelRef(nextModel) === "openai/gpt-6-luna" && !supports("off");
-      group.innerHTML = (missingOff ? '<button type="button" data-t="off" disabled aria-pressed="false">关闭思考</button>' : "") +
+      lunaOffViaOpenClaw = missingOff && !noRt && lunaSubscriptionOffAvailable && nextModel.available !== false &&
+        catalog.has("openai/gpt-6-luna");
+      // A saved override is a preference, not evidence that a model turn ran without reasoning.
+      const savedEmbeddedOff = sameModel && embeddedLuna && stored === "off" && missingOff;
+      const selected = supports(stored) || savedEmbeddedOff ? stored : undefined;
+      const offNote = savedEmbeddedOff ? "已保存关闭思考，当前会话使用 OpenClaw 引擎。"
+        : lunaOffViaOpenClaw ? "关闭思考会将本会话切到 OpenClaw 引擎，优先使用 Codex 订阅。失败时仍按网关配置回退，可能走 API。"
+        : missingOff ? "当前网关未提供此模型的关闭档位。" : "";
+      group.innerHTML = (missingOff ? `<button type="button" data-t="off"${lunaOffViaOpenClaw ? "" : " disabled"} aria-pressed="${!!savedEmbeddedOff}">关闭思考</button>` : "") +
         options.map(({ id, label }) => `<button type="button" data-t="${esc(id)}" aria-pressed="${id === selected}">${esc(cxThinkingLabels[id] || label || id)}</button>`).join("");
       const messages = [];
-      if (missingOff) messages.push("当前网关未提供此模型的关闭档位。");
+      if (offNote) messages.push(offNote);
       else if (!options.length) messages.push("网关未提供此模型的思考档位。");
-      if (sameModel && stored && !supports(stored)) messages.push("已保存的会话设置：" + (cxThinkingLabels[stored] || stored) + "。");
+      if (sameModel && stored && !selected) messages.push("已保存的会话设置：" + (cxThinkingLabels[stored] || stored) + "。");
       if (!selected && !(sameModel && stored)) {
         const fallback = (sameModel && sess.thinkingDefault) || nextModel?.thinkingDefault;
         if (supports(fallback)) messages.push("跟随模型默认：" + (cxThinkingLabels[fallback] || fallback) + "。");
@@ -1032,18 +1267,47 @@ function tuneSheet(sess, models, defaults, policy) {
       note.textContent = messages.join(" ");
       group.querySelectorAll("button:not([disabled])").forEach(button => {
         button.onclick = () => {
+          if (saving) return;
           draftLevel = button.dataset.t;
           group.querySelectorAll("[data-t]").forEach(x => x.setAttribute("aria-pressed", x === button));
-          note.textContent = missingOff ? "当前网关未提供此模型的关闭档位。" : "";
+          note.textContent = draftLevel === "off" ? offNote : "";
         };
       });
     }
-    model.onchange = () => { modelChanged = true; renderThinking(); };
+    model.onchange = () => { if (!saving) { modelChanged = true; renderThinking(); } };
     renderThinking();
     el.querySelector("[data-close]").onclick = () => close();
-    el.querySelector("[data-rtauto]")?.addEventListener("click", async e => { e.target.disabled = true; try { await api.patch(sess.key, { agentRuntime: null }); delete sess.agentRuntime; el.querySelector("#cxmis")?.remove(); toast("已改回自动 ✓"); } catch (x) { e.target.disabled = false; if (/locked/i.test(x?.message || "")) CX_LOCKED.add(sess.key); toast(cxPatchErr(x)); } });
+    async function saveSelection(patch, success) {
+      if (saving) return;
+      saving = true;
+      const controls = [...el.querySelectorAll("button:not([disabled]), select:not([disabled])")];
+      controls.forEach(control => { control.disabled = true; });
+      const form = el.querySelector("#tf");
+      form.setAttribute("aria-busy", "true");
+      try {
+        const result = await api.patch(sess.key, patch, { verifySelection: true });
+        if (!el.isConnected) return;
+        toast(result?.verification === "confirmed" ? success :
+          result?.verification === "mismatch" ? "网关读回的设置与选择不一致，请重新打开核对" : "设置已提交，暂时无法确认结果，请刷新核对");
+        close(true);
+        route();
+      } catch (x) {
+        if (/locked/i.test(x?.message || "")) CX_LOCKED.add(sess.key);
+        if (el.isConnected) toast(cxPatchErr(x));
+      } finally {
+        saving = false;
+        controls.forEach(control => { control.disabled = false; });
+        form.removeAttribute("aria-busy");
+      }
+    }
+    el.querySelector("[data-rtauto]")?.addEventListener("click", () => {
+      const patch = { agentRuntime: null };
+      if (embeddedLuna && sess.thinkingLevel === "off") patch.thinkingLevel = null;
+      return saveSelection(patch, "已改回自动 ✓");
+    });
     el.querySelector("#tf").onsubmit = async e => {
-      e.preventDefault(); const patch = {};
+      e.preventDefault(); if (saving) return;
+      const patch = {};
       if (modelChanged && !cxIsLocked(sess) && model.value !== curModel) {
         if (model.value ? !catalog.has(model.value) || catalog.get(model.value).available === false : !resetAllowed) return toast("当前会话不能选择这个模型");
         patch.model = model.value || null;
@@ -1053,9 +1317,16 @@ function tuneSheet(sess, models, defaults, policy) {
           patch.thinkingLevel = null;
         }
       }
-      if (draftLevel !== undefined && draftLevel !== sess.thinkingLevel) patch.thinkingLevel = draftLevel;
+      if (lunaOffViaOpenClaw && draftLevel === "off" && (!embeddedLuna || sess.thinkingLevel !== "off" || "model" in patch)) {
+        patch.model = "openai/gpt-6-luna";
+        delete patch.agentRuntime;
+        patch.thinkingLevel = "off";
+        patch.lunaSubscriptionOff = true;
+      } else if (draftLevel !== undefined && (draftLevel !== sess.thinkingLevel || "model" in patch)) {
+        patch.thinkingLevel = draftLevel;
+      }
       if (!Object.keys(patch).length) return close();
-      try { await api.patch(sess.key, patch); toast(patch.agentRuntime === null ? "设置已保存，引擎也自动配好了 ✓" : "设置已保存 ✓"); close(true); route(); } catch (x) { if (/locked/i.test(x?.message || "")) CX_LOCKED.add(sess.key); toast(cxPatchErr(x)); }
+      return saveSelection(patch, patch.lunaSubscriptionOff ? "已保存关闭思考 · OpenClaw 引擎" : "设置已保存 ✓");
     };
   });
 }
@@ -1195,9 +1466,22 @@ function cxListWire(lr, list, s) {
     if (fired) { e.preventDefault(); fired = false; return; }
     sessionStorage.setItem("cx-listy", String(scrollY));
   });
-  lr.addEventListener("pointerdown", e => { const r = e.target.closest(".cxrow"); if (!r || e.target.closest("button")) return; fired = false; clearTimeout(lpT); lpT = setTimeout(() => { fired = true; rowMenu(find(r.dataset.skey), s); }, 450); });
-  ["pointerup", "pointercancel", "pointerleave"].forEach(t => lr.addEventListener(t, () => clearTimeout(lpT)));
-  addEventListener("scroll", () => clearTimeout(lpT), { passive: true });
+  const cancelHold = () => {
+    clearTimeout(lpT); lpT = null;
+    removeEventListener("scroll", cancelHold, true);
+  };
+  lr.addEventListener("pointerdown", e => {
+    cancelHold(); fired = false;
+    const r = e.target.closest(".cxrow");
+    if (!r || e.target.closest("button")) return;
+    addEventListener("scroll", cancelHold, { capture: true, passive: true });
+    lpT = setTimeout(() => {
+      cancelHold();
+      if (!r.isConnected) return;
+      fired = true; rowMenu(find(r.dataset.skey), s);
+    }, 450);
+  });
+  ["pointerup", "pointercancel", "pointerleave"].forEach(t => lr.addEventListener(t, cancelHold));
   lr.addEventListener("contextmenu", e => { if (e.target.closest(".cxrow")) e.preventDefault(); });
 }
 function rowMenu(x, s) {
@@ -2928,12 +3212,12 @@ async function sessionOp(op, sess, closeSheet) {
   if (op === "compact") { if (await act(() => api.sessionCompact(sess.key), "上下文已压缩，轻装上阵 ✨")) closeSheet(); return; }
   if (op === "reset") {
     if (!await confirmDialog({ title: "重置这个会话？", body: `「${esc(nm)}」的对话会从头开始，之前的上下文不再带入。`, ok: "重置" })) return;
-    if (await act(() => api.sessionReset(sess.key), "会话已重置")) { closeSheet(); route(); } return;
+    if (await act(() => api.sessionReset(sess.key), "会话已重置")) { cxDrafts.delete(sess.key); closeSheet(); route(); } return;
   }
   if (op === "delete") {
     if (!await confirmDialog({ title: "删除会话", body: `「${esc(nm)}」和它的全部聊天记录会被永久删除，无法恢复。`, ok: "继续", danger: true })) return;
     if (!await confirmDialog({ title: "最后确认一次", body: "真的要删掉吗？星野のねこ 会忘记这里发生过的一切。", ok: "永久删除", danger: true, typeText: "删除" })) return;
-    if (await act(() => api.sessionDelete(sess.key), "会话已删除")) { closeSheet(); location.hash = "#/sessions"; }
+    if (await act(() => api.sessionDelete(sess.key), "会话已删除")) { cxDrafts.delete(sess.key); closeSheet(); location.hash = "#/sessions"; }
   }
 }
 function newSessionSheet() {
@@ -2977,25 +3261,64 @@ function cronSheet(j, sched) {
   });
 }
 function cronEdit(j) {
-  const s = j?.schedule || { kind: "cron", expr: "0 9 * * *", tz: "Asia/Shanghai" };
-  const kind = s.kind === "every" || s.everyMs ? "every" : "cron";
+  const s = j ? j.schedule : { kind: "cron", expr: "0 9 * * *", tz: "Asia/Shanghai" };
+  const kind = s?.kind === "cron" && typeof s.expr === "string" ? "cron"
+    : s?.kind === "every" && Number.isSafeInteger(s.everyMs) && s.everyMs > 0 ? "every" : null;
+  const unit = kind === "every" && s.everyMs % 60000 !== 0 ? 1000 : 60000;
+  const original = j ? j.payload : { kind: "agentTurn", message: "" };
+  const field = original?.kind === "agentTurn" ? "message" : original?.kind === "systemEvent" ? "text" : null;
+  const canEditText = field && typeof original[field] === "string" && original[field] !== "••••••（已隐藏）";
+  const frequency = kind ? `
+    <div class="field"><span>频率</span><div class="seg" role="group"><button type="button" data-k="cron" aria-pressed="${kind === "cron"}">按时间表</button><button type="button" data-k="every" aria-pressed="${kind === "every"}">每隔一段时间</button></div></div>
+    <label class="field" data-show="cron"><span>Cron 表达式（分 时 日 月 周）</span><input class="input mono" name="expr" required value="${esc(kind === "cron" ? s.expr : "0 9 * * *")}"></label>
+    <label class="field" data-show="every"><span>间隔（${unit === 1000 ? "秒" : "分钟"}）</span><input class="input" type="number" min="${unit === 1000 ? "0.001" : "1"}" step="${unit === 1000 ? "0.001" : "1"}" name="interval" required value="${kind === "every" ? s.everyMs / unit : 60}"></label>`
+    : `<div class="field"><span>频率（只读）</span><div>${s?.kind === "at" ? "单次 · " + esc(s.at ?? s.atMs) : esc(s?.kind || "其他类型")}，保存时保留原执行计划。</div></div>`;
   sheet(`<h2>${j ? "编辑任务" : "新建定时任务"}</h2><form id="ce">
     <label class="field"><span>名称</span><input class="input" name="name" required value="${esc(j?.name || "")}" placeholder="比如：每日晨报"></label>
-    <label class="field"><span>频率</span><div class="seg" role="group"><button type="button" data-k="cron" aria-pressed="${kind === "cron"}">按时间表</button><button type="button" data-k="every" aria-pressed="${kind === "every"}">每隔一段时间</button></div></label>
-    <label class="field" data-show="cron"><span>Cron 表达式（分 时 日 月 周）</span><input class="input mono" name="expr" value="${esc(s.expr || "0 9 * * *")}"></label>
-    <label class="field" data-show="every"><span>间隔（分钟）</span><input class="input" type="number" min="1" name="mins" value="${s.everyMs ? Math.round(s.everyMs / 60000) : 60}"></label>
-    <label class="field"><span>让星野のねこ做什么</span><textarea class="input" name="msg" rows="3" style="height:auto;padding:10px 13px" placeholder="比如：整理今天群里的待办">${esc(j?.payload?.message || "")}</textarea></label>
-    <div class="faint" style="font-size:12.5px;margin:-4px 0 12px">在独立会话里运行，结果默认不会发到 QQ。</div>
+    ${frequency}
+    ${canEditText ? `<label class="field"><span>${field === "text" ? "系统事件内容" : "让星野のねこ做什么"}</span><textarea class="input" name="msg" rows="3" style="height:auto;padding:10px 13px" placeholder="比如：整理今天群里的待办">${esc(original[field])}</textarea></label>`
+      : `<div class="field"><span>任务内容（只读）</span><div>保存时保留原任务内容。</div></div>`}
+    ${j ? "" : `<div class="faint" style="font-size:12.5px;margin:-4px 0 12px">在独立会话里运行，结果默认不会发到 QQ。</div>`}
     <div style="display:flex;gap:10px"><button type="button" class="btn" data-close style="flex:1">取消</button><button class="btn primary" style="flex:2">${j ? "保存" : "创建"}</button></div></form>`, (el, close) => {
-    let k = kind; const sync = () => el.querySelectorAll("[data-show]").forEach(x => x.hidden = x.dataset.show !== k); sync();
+    const form = el.querySelector("#ce"), save = form.querySelector(".primary");
+    const name = form.querySelector('[name="name"]'), msg = form.querySelector('[name="msg"]');
+    const expr = form.querySelector('[name="expr"]'), interval = form.querySelector('[name="interval"]');
+    // Compare the rendered inputs, including the browser's textarea newline normalization.
+    const initial = { name: name.value, msg: msg?.value, expr: expr?.value, interval: interval?.value };
+    let k = kind;
+    close.isDirty = () => k !== kind;
+    close.isBusy = () => save.disabled;
+    const sync = () => el.querySelectorAll("[data-show]").forEach(x => {
+      x.hidden = x.dataset.show !== k;
+      x.querySelector("input").disabled = x.hidden;
+    });
+    sync();
     el.querySelectorAll("[data-k]").forEach(b => b.onclick = () => { k = b.dataset.k; el.querySelectorAll("[data-k]").forEach(x => x.setAttribute("aria-pressed", x === b)); sync(); });
-    el.querySelector("[data-close]").onclick = close;
-    el.querySelector("#ce").onsubmit = async e => {
-      e.preventDefault(); const f = e.target;
-      const schedule = k === "cron" ? { kind: "cron", expr: f.expr.value.trim(), tz: s.tz || "Asia/Shanghai" } : { kind: "every", everyMs: Math.max(1, +f.mins.value) * 60000 };
-      const body = { name: f.name.value.trim(), schedule, payload: { kind: "agentTurn", message: f.msg.value.trim() } };
+    el.querySelector("[data-close]").onclick = () => close();
+    form.onsubmit = async e => {
+      e.preventDefault();
+      if (save.disabled) return;
+      const body = {};
+      if (!name.value.trim()) return toast("名称不能为空");
+      if (!j || name.value !== initial.name) body.name = name.value.trim();
+      if (k === "cron" && (!j || k !== kind || expr.value !== initial.expr)) {
+        if (!expr.value.trim()) return toast("请填写时间表");
+        body.schedule = { ...(kind === k ? s : { kind: k, tz: "Asia/Shanghai" }), expr: expr.value.trim() };
+      }
+      if (k === "every" && (!j || k !== kind || interval.value !== initial.interval)) {
+        const everyMs = Math.round(Number(interval.value) * unit);
+        if (!Number.isSafeInteger(everyMs) || everyMs < 1) return toast("请填写有效间隔");
+        body.schedule = { ...(kind === k ? s : { kind: k }), everyMs };
+      }
+      if (msg && (!j || msg.value !== initial.msg)) {
+        if (!msg.value.trim()) return toast("任务内容不能为空");
+        body.payload = { kind: original.kind, [field]: msg.value };
+      }
+      if (!Object.keys(body).length) return close(true);
+      save.disabled = true;
       const ok = await act(() => j ? api.cronUpdate(j.id, body) : api.cronAdd({ ...body, sessionTarget: "isolated", wakeMode: "now", enabled: true, delivery: { mode: "none" } }), j ? "任务已保存" : "任务已创建 ⏰");
       if (ok) { close(true); route(); }
+      else save.disabled = false;
     };
   });
 }
@@ -3005,17 +3328,20 @@ function costSection(el) {
   return section(el, "API 等价估价 · 近 30 天", () => api.usageCost(30), d => {
     const daily = d.daily || [], t = d.totals || {}, equivalent = d.billingMode === "api-equivalent";
     const max = Math.max(...daily.map(x => +x.totalCost || 0), .0001), low = +t.totalCost || 0, high = Math.max(low, +t.totalCostUpper || 0);
-    const amount = low.toFixed(2) + (high - low > .000001 ? "–" + high.toFixed(2) : "");
+    const unpriced = x => !x.pricedEntries && !x.pricedTokens && !x.totalCost && !!(x.missingCostEntries || x.missingUsageEntries || x.invalidUsageEntries);
+    const unknown = unpriced(t) || (!t.pricedEntries && !t.totalCost && d.sourceErrors?.length && !t.totalTokens);
+    const price = n => n > 0 && n < .005 ? n.toFixed(6) : n.toFixed(2);
+    const amount = price(low) + (high - low > .000001 ? "–" + price(high) : "");
     const parts = [["输入", t.inputCost], ["输出", t.outputCost], ["缓存读取", t.cacheReadCost], ["缓存写入", t.cacheWriteCost]].filter(x => x[1] > 0);
     const issues = (d.models || []).filter(m => m.missingCostEntries || m.missingUsageEntries || m.invalidUsageEntries);
     const assumptions = new Set(d.assumptions || []), sourceErrors = d.sourceErrors || [];
     const coverage = Number.isFinite(t.tokenCoverage) ? (t.tokenCoverage * 100).toFixed(1) + "%" : "无 token 数据";
-    return `<div class="grid g2"><div class="card uc"><div class="uc-head"><b>${equivalent ? "API 等价估价" : "旧版统计"}</b>${pill(num(t.totalTokens) + " tokens")}</div><div class="big tnum"><span class="uc-sym">$</span>${amount}<small>USD</small></div>
+    return `<div class="grid g2"><div class="card uc"><div class="uc-head"><b>${equivalent ? "API 等价估价" : "旧版统计"}</b>${pill(num(t.totalTokens) + " tokens")}</div><div class="big tnum">${unknown ? "无法计算" : equivalent && t.totalTokens === 0 ? "—" : `<span class="uc-sym">$</span>${amount}<small>USD</small>`}</div>
       <div class="uc-sub" style="min-height:0">${equivalent ? "非实际账单，不含订阅费；全部 " + (d.agents || []).length + " 个 agent · 新加坡时间" : "旧版后端尚未统一按官方 API 价格估算，请先更新后端。"}</div>
       ${equivalent ? `<div class="uc-sub" style="min-height:0">合计已包含上线后采集到的记忆抽取。采集上线前的抽取没有 token 记录，无法补计，未计入。</div>` : ""}
-      <div class="spark" aria-label="每日 API 等价估价">${daily.map(x => `<i style="height:${Math.max(3, (+x.totalCost || 0) / max * 100)}%" title="${esc(x.date)} $${(+x.totalCost || 0).toFixed(2)}"></i>`).join("")}</div>
+      <div class="spark" aria-label="每日 API 等价估价">${daily.map(x => `<i style="height:${Math.max(3, (+x.totalCost || 0) / max * 100)}%" title="${esc(x.date)} ${unpriced(x) ? "无法计算" : "$" + price(+x.totalCost || 0)}"></i>`).join("")}</div>
       <div class="uc-sub" style="min-height:0;display:flex;justify-content:space-between"><span>${esc(daily[0]?.date || "")}</span><span>${esc(daily.at(-1)?.date || "")}</span></div></div>
-      <div class="card uc"><div class="uc-head"><b>Token 估价明细${high - low > .000001 ? "（区间下界）" : ""}</b></div>${parts.map(([k,v]) => `<div class="uc-mini" style="grid-template-columns:5em 1fr auto;border:0;padding-top:0"><span>${k}</span><div class="bar thin"><i style="width:${v / (low || 1) * 100}%"></i></div><b class="tnum">$${v.toFixed(2)}</b></div>`).join("") || `<div class="faint">暂无已记录用量</div>`}
+      <div class="card uc"><div class="uc-head"><b>Token 估价明细${high - low > .000001 ? "（区间下界）" : ""}</b></div>${parts.map(([k,v]) => `<div class="uc-mini" style="grid-template-columns:5em 1fr auto;border:0;padding-top:0"><span>${k}</span><div class="bar thin"><i style="width:${v / (low || 1) * 100}%"></i></div><b class="tnum">$${v.toFixed(2)}</b></div>`).join("") || `<div class="faint">${unknown ? "有记录缺少价格或用量，暂时无法估价" : t.totalTokens ? "没有可展示的分项费用" : "暂无已记录用量"}</div>`}
       ${equivalent ? `<div class="uc-sub" style="min-height:0">已记录 token 计价覆盖 ${coverage}${Number.isFinite(t.officialTokenCoverage) ? "；同型号官方价覆盖 " + (t.officialTokenCoverage * 100).toFixed(1) + "%" : ""} · 当前价目 ${esc(d.priceDate || "")}；不代表全部上游消费，不含独立工具、音视频等费用。</div>` : ""}
       ${high - low > .000001 ? `<div class="uc-sub" style="min-height:0">区间按公开价格上下界计算：${assumptions.has("cache_ttl_unknown") ? "部分缓存写入 TTL 未记录（5 分钟至 1 小时）；" : ""}${assumptions.has("openai_cache_ttl_unknown") ? "部分 OpenAI 缓存写入 TTL 未记录（30 分钟至 12 小时）；" : ""}${assumptions.has("deepseek_peak_offpeak_range") ? "DeepSeek 峰谷时段价格；" : ""}没有跳过这些 token。</div>` : ""}
       ${assumptions.has("grok_build_fast_reference") ? `<div class="uc-sub" style="min-height:0">Grok Build Fast 按官方 Fast 变体公开价参考计算；不是公共 API 的同名型号。</div>` : ""}
@@ -3191,7 +3517,7 @@ async function fileEditor(name) {
 let searchIdx = null;
 async function buildIndex() {
   await loadAliases();
-  const [s, sk, cfg] = await Promise.all([api.sessions().catch(() => null), api.skills().catch(() => null), api.config().catch(() => null)]);
+  const [s, sk, cfg] = await Promise.all([cxSessionList().catch(() => null), api.skills().catch(() => null), api.config().catch(() => null)]);
   const out = ROUTES.map(([k, t, i]) => ({ kind: "页面", t, d: "", href: "#/" + k, icon: i }));
   for (const x of s?.sessions || []) out.push({ kind: "会话", t: sessName(x), d: [rawId(x), x.channel, x.model].filter(Boolean).join(" · "), q: [x.key, x.label, x.displayName, aliasFor(x.key)].filter(Boolean).join(" "), href: "#/sessions/" + encodeURIComponent(x.key), icon: "chat" });
   for (const x of asArr(sk?.skills ?? sk)) out.push({ kind: "技能", t: (x.emoji ? x.emoji + " " : "") + (x.name || x.id), d: x.description === "••" ? "" : x.description || "", skill: x.name || x.id, icon: "plug" });
@@ -3612,7 +3938,7 @@ const collapsed = () => { try { return new Set(JSON.parse(localStorage.getItem("
 async function groupEdit(g, after) {
   const name = await promptSheet(g ? "重命名分组" : "新建分组", g?.name || "", "比如：家人、读书会");
   if (name == null) return; if (!name.trim()) return toast("名字不能为空");
-  if (await act(() => api.groupSet({ id: g?.id, name: name.trim(), sessionKeys: g?.sessionKeys || [] }), g ? "已重命名" : `已新建「${name.trim()}」`)) after?.();
+  if (await act(() => g ? api.groupRename(g.id, name.trim()) : api.groupSet({ name: name.trim(), sessionKeys: [] }), g ? "已重命名" : `已新建「${name.trim()}」`)) after?.();
 }
 async function groupDelete(g, after) {
   if (!await confirmDialog({ title: `删除分组「${esc(g.name)}」？`, body: `里面的 ${(g.sessionKeys || []).length} 个会话不会被删除，只是回到「未分组」。`, ok: "删除分组", danger: true })) return;
@@ -3621,12 +3947,10 @@ async function groupDelete(g, after) {
 async function moveToGroup(key, gid, after) {
   const cur = GROUPS.find(g => (g.sessionKeys || []).includes(key));
   if ((cur?.id || "") === (gid || "")) return;
-  const ok = await act(async () => {
-    // 后端会自动把这些 key 从其他组移除；移出分组则重发旧组（去掉该 key）
-    if (gid) { const g = GROUPS.find(x => x.id === gid); await api.groupSet({ id: g.id, name: g.name, sessionKeys: [...new Set([...(g.sessionKeys || []), key])] }); }
-    else if (cur) await api.groupSet({ id: cur.id, name: cur.name, sessionKeys: cur.sessionKeys.filter(k => k !== key) });
-  }, gid ? `已移到「${GROUPS.find(x => x.id === gid)?.name}」` : "已移出分组");
-  if (ok) { await loadGroups(); after?.(); }
+  const result = await act(() => api.groupMove(key, cur?.id ?? null, gid || null));
+  if (!result) return;
+  toast(result.groupId ? `已移到「${result.name}」` : "已移出分组");
+  await loadGroups(); after?.();
 }
 function promptSheet(title, val, ph) {
   return new Promise(res => { let done = false; const fin = v => { if (!done) { done = true; res(v); } };
@@ -3654,18 +3978,30 @@ function searchSheet() {
     const sessHit = x => ({ kind: "会话", t: sessName(x), d: [rawId(x), x.channel, x.model].filter(Boolean).join(" · "), href: "#/sessions/" + encodeURIComponent(x.key), icon: "chat" });
     const msgHit = r => { const sx = (sessCache?.sessions || []).find(y => y.key === r.sessionKey); const g = GROUPS.find(x => x.id === r.groupId);
       return { mid: r.messageId, kind: "消息", t: String(r.snippet || "").replace(/\s+/g, " ").slice(0, 140), d: [r.alias || r.displayName || (sx ? sessName(sx) : r.sessionKey), g?.name, r.role === "assistant" ? "星野のねこ" : r.role === "user" ? "用户" : r.role, r.timestamp ? fmtTime(r.timestamp) : ""].filter(Boolean).join(" · "), href: "#/sessions/" + encodeURIComponent(r.sessionKey), icon: "chat", msg: true }; };
-    const fetchSrv = s => { clearTimeout(tmr); if (!s) { srv = null; return; } const my = ++seq; tmr = setTimeout(async () => {
+    const fetchSrv = s => { clearTimeout(tmr); const my = ++seq; if (!s) { srv = null; return; } tmr = setTimeout(async () => {
       const [a, b] = await Promise.allSettled([api.sessions(0, s), s.length >= 2 ? api.search(s, 15) : Promise.resolve({ results: [] })]);
       if (my !== seq) return; srv = [...(a.status === "fulfilled" ? (a.value.sessions || []).map(sessHit) : []), ...(b.status === "fulfilled" ? (b.value.results || []).map(msgHit) : [])];
       if (b.status === "fulfilled" && b.value.truncated) srv.push({ kind: "提示", t: "结果太多，只显示前 15 条，换个更具体的词试试", d: "", icon: "search", none: true }); draw(); }, 260); };
     const draw = () => {
       const s = q.value.trim().toLowerCase();
-      const local = s ? searchIdx.filter(x => (srv ? x.kind !== "会话" : true) && (x.t + " " + x.d + " " + (x.q || "")).toLowerCase().includes(s)) : searchIdx.filter(x => x.kind === "页面");
-      hits = (s && srv ? [...srv, ...local] : local).slice(0, 40);
+      const local = s ? searchIdx.filter(x => (x.t + " " + x.d + " " + (x.q || "")).toLowerCase().includes(s)) : searchIdx.filter(x => x.kind === "页面");
+      const found = new Set(srv?.filter(x => x.kind === "会话").map(x => x.href));
+      hits = (s && srv ? [...srv, ...local.filter(x => x.kind !== "会话" || !found.has(x.href))] : local).slice(0, 40);
       sel = Math.min(sel, Math.max(0, hits.length - 1));
       box.innerHTML = hits.length ? hits.map((x, i) => `<button class="row" data-i="${i}" ${i === sel ? 'aria-selected="true"' : ""}>${ic(x.icon)}<div class="grow"><div class="t ${x.msg ? "snip" : ""}" style="font-weight:500">${x.msg ? hl(x.t, q.value.trim()) : esc(x.t)}</div>${x.d ? `<div class="d">${esc(x.d)}</div>` : ""}</div><span class="pill">${x.kind}</span></button>`).join("") : `<div class="empty">没有找到「${esc(q.value)}」</div>`;
     };
-    const go = x => { if (!x || x.none) return; close(); if (x.skill) { location.hash = "#/plugins"; setTimeout(() => skillSheet(x.skill, searchIdx.find(y => y.skill === x.skill)), 400); } else { if (x.mid) sessionStorage.setItem("hs-before", JSON.stringify({ href: x.href, mid: x.mid })); location.hash = x.href; if (x.cfg) sessionStorage.setItem("hs-cfg", x.cfg); } };
+    const go = x => {
+      if (!x || x.none) return;
+      close();
+      if (x.skill) { location.hash = "#/plugins"; setTimeout(() => skillSheet(x.skill, searchIdx.find(y => y.skill === x.skill)), 400); return; }
+      if (x.mid != null) {
+        const jump = x.href === location.hash && $("#msgs")?._jumpToMessage;
+        if (jump) return jump(x.mid);
+        sessionStorage.setItem("hs-before", JSON.stringify({ href: x.href, mid: x.mid }));
+      }
+      location.hash = x.href;
+      if (x.cfg) sessionStorage.setItem("hs-cfg", x.cfg);
+    };
     q.oninput = () => { sel = 0; srv = null; fetchSrv(q.value.trim()); draw(); };
     q.onkeydown = e => { if (e.key === "ArrowDown") { sel = Math.min(sel + 1, hits.length - 1); draw(); e.preventDefault(); } if (e.key === "ArrowUp") { sel = Math.max(sel - 1, 0); draw(); e.preventDefault(); } if (e.key === "Enter") go(hits[sel]); };
     box.onclick = e => { const b = e.target.closest("[data-i]"); if (b) go(hits[+b.dataset.i]); };

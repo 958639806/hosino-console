@@ -1,6 +1,6 @@
 # 星野控制台 REST API（hosino-console）
 
-Base: `https://hosino.ume.wiki`，后端 127.0.0.1:18890。所有响应 `application/json; charset=utf-8`，`cache-control: no-store`。
+Base: `https://console.example.com`，后端 127.0.0.1:18890。所有响应 `application/json; charset=utf-8`，`cache-control: no-store`。
 
 ## 通用约定
 - **认证**：登录后下发 Cookie `hs_sid`（HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=604800 即 7 天）。前端 `fetch(..., {credentials:"include"})`。
@@ -28,21 +28,26 @@ Base: `https://hosino.ume.wiki`，后端 127.0.0.1:18890。所有响应 `applica
 QQ 状态见 `health`/`status` 中的 channels 字段，或用 /api/channels。
 
 ### GET /api/sessions?offset=0
+如果网关报告了当前实际运行渠道，`activeModelProvider` 和 `activeModel` 会与会话选择的 `modelProvider`、`model` 分开返回。活动字段缺失时无法确认实际渠道。
 `{ "totalCount": n, "defaults": {...}, "sessions": [ { "key","displayName","label","kind","chatType","channel","updatedAt","pinned","unread","archived","status","hasActiveRun","model","modelProvider","modelOverrideSource","agentRuntime","thinkingLevel","thinkingDefault","thinkingOptions":[...],"totalTokens","contextTokens","participantCount","isMain","sessionId","runtimeMs" } ] }`（每页 200）
 
 ### GET /api/history?key=SESSION_KEY&limit=60  (limit ≤ 200)
 `{ "sessionKey": "...", "messages": [ { "role","content","ts","model","toolName","isError","owner","sender","kind" } ] }`
 
 ### POST /api/send
+网页为每次发送生成可选的 `requestId`（UUID v4）。网络异常、结果未确认时，重试相同内容沿用这个标识。普通发送和 QQ 直发都会结合目标、正文、附件及投递方式生成网关去重键。实际去重时限取决于网关。成功后再次发送同一句话会使用新标识，旧客户端省略此字段时仍由后端生成。
+
 请求 `{ "key": "SESSION_KEY", "message": "文本", "deliver": false }` —— **deliver 默认 false**（不投递到 QQ）；只有显式 `true` 才投递。响应：网关 chat.send 原样结果。
 
 ### POST /api/abort
 `{ "key": "SESSION_KEY" }` → 网关 chat.abort 结果。
 
 ### POST /api/patch
+模型、引擎或思考档位写入可以额外传 `verifySelection: true`，网关接受后按会话读取设置，仅返回 `{ok:true, verification}`。值为 `confirmed` 表示读回一致，`mismatch` 表示读回不同，`unavailable` 表示暂时不能核对。后两种情况请刷新确认，避免重复写入。同一会话已有模型设置正在保存时，第二次写入返回 409。此核对只覆盖会话选择，实际使用的模型以网关回合为准。
 `{ "key": "SESSION_KEY", "model"?: "provider/id", "agentRuntime"?: "id", "thinkingLevel"?: "off|low|medium|high|...", "label"?: str, "pinned"?: bool, "fastMode"?: bool }` → sessions.patch 结果。
 
 ### GET /api/models
+传 `sessionKey` 时，`sessionSelection` 返回刚读取的会话模型、引擎和思考设置。若网关不支持按会话查询或读取失败，该字段为 `null`。实际运行渠道未上报时，对应字段为 `null`。
 `{ "models": [ { "id","name","alias","provider","contextWindow","reasoning","tags","available","runtime","thinkingDefault" } ] }`
 ### GET /api/usage
 网关 usage.status（已脱敏），并合并后端自查的 Claude 条目（缓存 120s）：
@@ -70,13 +75,13 @@ limit ≤ 500；level 可选 TRACE/DEBUG/INFO/WARN/ERROR/FATAL（返回该级别
 非 /api 路径从 public/ 提供；无扩展名路径回退 index.html。
 
 ---
-# v2（2026-10-20 新增，李批准第 1–5、7–11 项）
+# v2（2026-10-20 新增）
 
 ## 通用规则（v2）
 - 所有写操作：`POST` + Cookie 登录 + 请求头 `X-HS: 1`。
 - **危险操作必须带 `"confirm": true`**，否则 `400 {"error":"需要 confirm:true 确认"}`：删除会话、重置会话、删除定时任务、撤销授权、编辑 agent 文件。
 - 写操作成功后清掉相关缓存（sessions / cron / approvals / files 等）。
-- 每个写操作都记审计日志：`/opt/hosino-console/logs/ops.log`（0600，每行一个 JSON：`{t, ip, ep, target, ok, err?}`，不含任何密钥/文件内容）。
+- 每个写操作都记审计日志：`<控制台目录>/logs/ops.log`（0600，每行一个 JSON：`{t, ip, ep, target, ok, err?}`，不含任何密钥/文件内容）。
 - 网关错误统一 `502 {"error":"…","code":"INVALID_REQUEST|UNAVAILABLE|…"}`。
 - 标 🅦 = 写操作；未标 = 只读（GET）。
 
@@ -141,7 +146,7 @@ limit ≤ 500；level 可选 TRACE/DEBUG/INFO/WARN/ERROR/FATAL（返回该级别
 ## 11. Agent 文件
 | GET | /api/agent-files?agentId=main | – | `{agentId,workspace,files:[{name,path,missing,size,updatedAtMs}]}` |
 | GET | /api/agent-files/get?agentId=main&name=AGENTS.md | – | `{agentId,file:{name,path,size,updatedAtMs,content,hash?}}` |
-| 🅦 POST | /api/agent-files/set | `{agentId, name, content, confirm:true}` | `{ok:true,file:{…},backup:"/opt/hosino-console/backups/main__AGENTS.md__20261020T151800.md"}`。写前先经网关读出旧内容存备份（文件名时间为 UTC），并用 expectedHash 防并发覆盖。name 只能是网关列出的文件（AGENTS.md / SOUL.md / USER.md / MEMORY.md 等），其他名字网关返回 unsupported file |
+| 🅦 POST | /api/agent-files/set | `{agentId, name, content, confirm:true}` | `{ok:true,file:{…},backup:"<控制台目录>/backups/main__AGENTS.md__20261020T151800.md"}`。写前先经网关读出旧内容存备份（文件名时间为 UTC），并用 expectedHash 防并发覆盖。name 只能是网关列出的文件（AGENTS.md / SOUL.md / USER.md / MEMORY.md 等），其他名字网关返回 unsupported file |
 
 ## 不开放的项目
 - **skills.install / skills.update**：update 的配置路径调用 `mutateConfigFileWithRetry` 直接改 openclaw.json（等同 config 写，触发配置重载）；install 从 ClawHub 下载并安装第三方技能代码。按规则不开放。
@@ -158,7 +163,7 @@ limit ≤ 500；level 可选 TRACE/DEBUG/INFO/WARN/ERROR/FATAL（返回该级别
 
 ## 媒体预览 GET /api/media
 - 需要登录（Cookie）。两种用法：
-  - `GET /api/media?path=<绝对路径>`：只允许 `/home/ubuntu/.openclaw/media/` 内的文件（服务端 realpath 解析，`..`、符号链接逃逸、目录外路径一律 403）。支持 `Range`（视频/音频拖动，返回 206）。
+  - `GET /api/media?path=<绝对路径>`：只允许 `$MEDIA_ROOT/` 内的文件（服务端 realpath 解析，`..`、符号链接逃逸、目录外路径一律 403）。支持 `Range`（视频/音频拖动，返回 206）。
   - `GET /api/media?url=<https URL>`：只允许已在历史中出现过的主机（当前仅 `qqbot.ugcimg.cn`），不跟随重定向，≤20MB。
 - 响应头：`Cache-Control: private, max-age=3600`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: default-src 'none'; sandbox`。图片（jpeg/png/gif/webp/bmp）、音频、视频为 `inline`；其他（txt/md/zip/pdf/html…）一律 `attachment`，html/svg 等按 `application/octet-stream` 下载，不会在页面里执行。
 - 错误：400（参数）、401、403（目录外/域名不允许）、404、413、502。
@@ -166,9 +171,9 @@ limit ≤ 500；level 可选 TRACE/DEBUG/INFO/WARN/ERROR/FATAL（返回该级别
 ### 媒体在 chat.history 里长什么样（实测）
 历史消息里**没有专门的 media 类型 part**（全部 part 类型只有 text / toolCall / toolcall / tool_result / toolResult / thinking），媒体都以**本地绝对路径写在文本里**：
 1. 用户发来的图片/视频等（QQ 入站）：`role:"user"` 的 text 里有一段
-   `- Attachment origins (host metadata; …): {"path":"/home/ubuntu/.openclaw/media/qqbot/downloads/<HASH>---<uuid>.jpg","senderId":"…","messageId":"…"}`
-2. 机器人发出的文件：assistant 的 `toolCall`/`toolcall` 参数 `{"action":"send","target":"qqbot:group:…","media":"/home/ubuntu/.openclaw/media/qq-text-files/…/xxx.txt"}`，以及工具结果里的 `"mediaPath"` / `"mediaUrl"` / `"mediaUrls":[…]`。
-3. 生成图片：`/home/ubuntu/.openclaw/media/tool-image-generation/…png`。
+   `- Attachment origins (host metadata; …): {"path":"$MEDIA_ROOT/qqbot/downloads/<HASH>---<uuid>.jpg","senderId":"…","messageId":"…"}`
+2. 机器人发出的文件：assistant 的 `toolCall`/`toolcall` 参数 `{"action":"send","target":"qqbot:group:…","media":"$MEDIA_ROOT/qq-text-files/…/xxx.txt"}`，以及工具结果里的 `"mediaPath"` / `"mediaUrl"` / `"mediaUrls":[…]`。
+3. 生成图片：`$MEDIA_ROOT/tool-image-generation/…png`。
 4. 远程图：偶见 `https://qqbot.ugcimg.cn/…`。
 
 媒体目录：`qqbot/downloads`（入站，jpg/png/gif/mp4/mp3…）、`qq-text-files`、`tool-image-generation`、`outbound`、`inbound`、`qq-sticker-cache`、`controlled-jobs`。
@@ -188,7 +193,7 @@ const src = m => m.startsWith("http") ? `/api/media?url=${encodeURIComponent(m)}
 ## 🅦 POST /api/qq/send（以机器人「星野のねこ」身份直发）
 请求：`{ "sessionKey": "agent:main:qqbot:group:b4ee…", "text": "…", "confirm": true }` 或 `{ "target": "qqbot:group:<ID>" | "qqbot:c2c:<openid>", "text": "…", "confirm": true }`
 - 走网关 `send` 方法（`{to, channel:"qqbot", accountId, message, sessionKey?, idempotencyKey}`），**直接由机器人发出，不触发 agent 回合**；带 sessionKey 时，投递目标取该会话的 `deliveryContext.to`，发出的内容会镜像进该会话记录。
-- ⚠️ 注意：`agent:main:main` 这类主会话的 `deliveryContext` 也指向 QQ（凛（李）的 QQ 私聊 `qqbot:c2c:…`），同样会真实发出。前端发送前务必展示解析出的目标。
+- 主会话也可能配置了 QQ 私聊或群聊目标。直发前应向用户展示解析出的实际投递目标。
 - 响应：`{ "runId", "messageId": "ROBOT1.0_…", "channel": "qqbot" }`
 - 错误：403 功能未开启；400 缺 confirm / 缺 text / text>4000 / 缺目标 / target 格式不对 / 会话不存在 / 非 QQ 会话；502 网关失败。
 - 每次调用写 ops.log：`{ep:"qq.send", target:"<to> len=<字数>", ok, err?}`，不记正文。
@@ -196,12 +201,12 @@ const src = m => m.startsWith("http") ? `/api/media?url=${encodeURIComponent(m)}
 
 ---
 # v2.2 会话别名（2026-10-20 15:38 UTC+8）
-别名存在控制台自己的文件 `/opt/hosino-console/data/aliases.json`（0600，先写临时文件再原子改名，覆盖前备份为 `aliases.json.bak`），**不写网关**。键可以是完整 sessionKey，也可以是 QQ 的 32 位 openid/群 id（小写，自动从 sessionKey 末尾解析）；sessionKey 键优先。
+别名存在控制台自己的文件 `<控制台目录>/data/aliases.json`（0600，先写临时文件再原子改名，覆盖前备份为 `aliases.json.bak`），**不写网关**。键可以是完整 sessionKey，也可以是 QQ 的 32 位 openid/群 id（小写，自动从 sessionKey 末尾解析）；sessionKey 键优先。
 
 | 方法 | 路径 | 请求 | 响应 |
 |---|---|---|---|
 | GET | /api/aliases | – | `{ "aliases": { "<sessionKey 或 32位id>": "别名" } }` |
-| 🅦 POST | /api/aliases/set | `{ "key": "...", "alias": "凛" }`；`alias` 为空串 = 清除；≤40 字 | `{ "ok": true, "key", "alias": "凛" \| null }`（写 ops.log：key 与别名字数） |
+| 🅦 POST | /api/aliases/set | `{ "key": "...", "alias": "示例用户" }`；`alias` 为空串 = 清除；≤40 字 | `{ "ok": true, "key", "alias": "示例用户" \| null }`（写 ops.log：key 与别名字数） |
 
 `GET /api/sessions?offset=0&q=关键词` 的每条会话新增：
 - `alias`：别名或 null
@@ -209,7 +214,7 @@ const src = m => m.startsWith("http") ? `/api/media?url=${encodeURIComponent(m)}
 - `gatewayDisplayName`：网关原始 displayName（如 `qqbot:g-b4ee…`）
 - `q`：按 alias / displayName / label / key 不区分大小写子串过滤
 
-预置：`4330bbc5…` = 凛、`249bdb14…` = 春、`7fe244b1…` = 离（c2c 和 direct 会话都会匹配）。群名：QQ 官方机器人接口和网关都不提供群名称（会话里只有 openid），所以群默认显示 id，需要手动设别名。
+公开版没有预设个人别名。群名：QQ 官方机器人接口和网关都不提供群名称（会话里只有 openid），所以群默认显示 id，需要手动设别名。
 
 ## v2.3 — 聊天记录：工具调用链 + 投递标注（2026-10-20）
 
@@ -248,17 +253,19 @@ const src = m => m.startsWith("http") ? `/api/media?url=${encodeURIComponent(m)}
 | final-reply-inferred | sent | medium | QQ 触发轮次的最终文本，无日志可证（私聊没有 qq-send-ok 日志；群聊超出日志期） |
 
 ## v2.4 — 发言人 / 翻页 / 个人档案 / 全文搜索 / 会话分组（2026-10-20）
-所有 POST 照旧要 `X-HS: 1`；写操作记 ops.log（只记 id 和长度，不记内容）。档案和分组只存控制台 `/opt/hosino-console/data/*.json`（600，原子写 + `.bak`），**不写网关、不写 USER.md、不进她的上下文**。不调用任何网关写方法。
+所有 POST 照旧要 `X-HS: 1`；写操作记 ops.log（只记 id 和长度，不记内容）。档案和分组只存控制台 `<控制台目录>/data/*.json`（600，原子写 + `.bak`），**不写网关、不写 USER.md、不进她的上下文**。不调用任何网关写方法。
 
 ### GET /api/history?key=&limit=&before=（变更）
+- 可选的 `before`、`around`、`after` 互斥。未传入时返回最新一页。向前翻页传 `nextBefore`，向后翻页传 `nextAfter`，游标本身不重复返回。没有较新的消息时 `nextAfter` 为 null。
+- 全文搜索定位用 `around=消息ID`，按 ID 匹配，返回含该消息及相邻上下文的一页。命中在网关历史窗口外时返回 404，数字 ID 也不按序号猜测。
 - `limit` 1–200，默认 60。`before` = 消息 `id` 或 `index`（整数）；返回该条**之前**的 `limit` 条。无效 before → 400。
 - 网关 `chat.history` 的 schema 有 `cursor/offset/limit`，但实测（只读，2026-10-20）它对 limit 5 / offset 5 / limit 1000 都返回同样的整窗口（如 476 条/共 650 条，不返回 nextCursor），所以后端一次取整窗口（limit:1000，缓存 3 秒）后在本地切片。**上限**：最多到网关窗口最旧那条（网关条目上限 1000 条、单条 128KB，另有字节预算）；更早的看不到，此时 `hasMore` 由 `gatewayHasMore` 决定、`nextBefore` 为 null。
 - 新增字段：
 ```json
 { "...v2.3 字段": "...",
   "messages": [{ "id":"u299", "index":897, "role":"user",
-     "sender": {"id":"4330BBC5…","name":"凛","source":"alias"},   // 仅 user 消息；无 senderId 时为 null
-     "senderId":"4330BBC5…", "senderName":null, "...": "..." }],
+     "sender": {"id":"<示例标识>","name":"示例用户","source":"alias"},   // 仅 user 消息；无 senderId 时为 null
+     "senderId":"<示例标识>", "senderName":null, "...": "..." }],
   "windowCount": 900,        // 网关窗口内（工具结果合并后）的消息总数
   "gatewayHasMore": false,
   "hasMore": true,           // start>0 || gatewayHasMore
@@ -277,12 +284,14 @@ const src = m => m.startsWith("http") ? `/api/media?url=${encodeURIComponent(m)}
 { "truncated": true,
   "results": [{ "sessionKey":"agent:main:main","sessionId":"…","messageId":"…","role":"assistant",
                 "timestamp":1791456034422,"snippet":"整条消息文本","score":7.37,
-                "alias":"凛","displayName":"凛","groupId":"g_1a2b3c4d"|null }] }
+                "alias":"示例用户","displayName":"示例用户","groupId":"g_1a2b3c4d"|null }] }
 ```
 
 ### 会话分组
 - `GET /api/groups` → `{groups:[{id:"g_xxxxxxxx", name, sessionKeys:[…], order, createdAt, updatedAt}]}`（按 order 升序）
 - 🅦 `POST /api/groups/set {id?, name, sessionKeys[], order?}` → `{ok, group}`。无 id 新建（最多 50 组，order 默认排最后）；有 id 则整体替换 name/sessionKeys。name ≤40 字；sessionKeys ≤500 项、每项 ≤300 字符；**一个会话只属于一个组**：放进本组的 key 会自动从其他组移除。
+- 🅦 `POST /api/groups/rename {id, name}` → `{ok, group}`。只改名称，保留服务器当前成员和顺序。名称限 1 至 40 字。
+- 🅦 `POST /api/groups/move {key, fromGroupId, groupId}` → `{ok, groupId, name}`。一次只移动指定会话。来源和目标字段都要提供，未分组用 `null`。已在目标组时返回成功。来源已改变返回 409，目标组不存在返回 404，目标组已满返回 400。
 - 🅦 `POST /api/groups/delete {id, confirm:true}` → `{ok, id}`；缺 confirm → 400，不存在 → 404。
 - `GET /api/sessions` 每项新增 `groupId`（未分组为 null）。
 
@@ -350,7 +359,7 @@ const src = m => m.startsWith("http") ? `/api/media?url=${encodeURIComponent(m)}
 
 ## v2.7（2026-10-20）表情库管理
 
-需要先部署 `hosino-console.service.d/20-stickers-rw.conf`（`ReadWritePaths=/home/ubuntu/.openclaw/workspace/stickers`），否则下面的写接口都会报 “read-only file system”。所有 POST 都要带 `X-HS: 1`；标了 confirm 的要在 body 里带 `confirm:true`（导入是 `?confirm=1`）。图片写进库后，群聊里 5–30 秒内生效，不用重载插件。
+需要先部署 `hosino-console.service.d/20-stickers-rw.conf`（`ReadWritePaths=$OPENCLAW_HOME/workspace/stickers`），否则下面的写接口都会报 “read-only file system”。所有 POST 都要带 `X-HS: 1`；标了 confirm 的要在 body 里带 `confirm:true`（导入是 `?confirm=1`）。图片写进库后，群聊里 5–30 秒内生效，不用重载插件。
 
 - `POST /api/stickers/import?category=<分类>&confirm=1`：请求体是**原始图片字节**（`Content-Type` 随意，不要 JSON，不要 multipart）。
   - 限制：≤5MB；按文件头字节识别 png / jpg / webp / gif；按 sha256 去重。
@@ -407,10 +416,10 @@ All routes need a login. POST also needs the `X-HS: 1` header and `"confirm": tr
 - `GET /api/mem/backups` → `{retention:{days:90,maxFiles:500},backups:[{file,id,backedUpAt,restoredAt,reason,entities,preview,user_id,source_session_key}]}`. Backups older than 90 days, or beyond the newest 500, are pruned on each delete.
 
 ## v2.8.2 Memory attribution fix (not deployed yet)
-- The mem0 plugin's configured `userId` (read at runtime from `plugins.entries["openclaw-mem0"].config.userId`; falls back to `凛`) is the **name of the shared store bucket**, not a person. Points whose `user_id` equals this value are no longer counted under the person 凛.
+- The mem0 plugin's configured `userId` (read at runtime from `plugins.entries["openclaw-mem0"].config.userId`; falls back to `default`) is the **name of the shared store bucket**, not a person. Records with this shared ID are excluded from individual attribution.
 - A bare `user_id` is no longer mapped to a person through aliases. `peer:<openid>` / `peer:group:<id>` are still recognised as before.
 - Attribution order: session/source fields (`source_session_key` / `source_openid_or_peer`) give the group and DM partner. A non-bucket `user_id` gives the speaker. Only when there is still no person, the `[name (OPENID)]` at the start of the text is used to infer one. If nothing matches, the point goes to `unattributed` (未归属（共享库）).
-- `GET /api/mem/subjects` adds top-level `bucket` (e.g. "凛"). Each subject adds `attr:{user_id,source,prefix,group,none}`, the count for each attribution method. New subject key: `unattributed` (name "未归属（共享库）").
+- `GET /api/mem/subjects` adds top-level `bucket` (e.g. "default"). Each subject adds `attr:{user_id,source,prefix,group,none}`, the count for each attribution method. New subject key: `unattributed` (name "未归属（共享库）").
 - `GET /api/mem/list` items and `GET /api/mem/get` add:
   - `subjects[]`
   - `attrSrc`: `user_id|source|prefix|group|none`, how the person was determined (`group` = only the group is known, `none` = unattributed)
@@ -420,7 +429,7 @@ All routes need a login. POST also needs the `X-HS: 1` header and `"confirm": tr
 
 ## v2.9 原生 CLI（Claude Code / Codex / Gemini CLI）
 
-无 OpenClaw 记忆、无人设、无 mem0：每个会话是一个全新的 CLI 会话，工作目录 `/home/ubuntu/cli-sandbox/<id>`，**完整权限**（以 ubuntu 运行，可执行命令/写文件/免密 sudo）。需登录（同其他接口）；POST/DELETE 必须带 `x-hs: 1`。同时只允许 1 个运行（`CLI_MAX_RUNS`），单次默认 10 分钟超时（`CLI_TIMEOUT_MS`），prompt 最长 32000 字。审计日志：`logs/cli-audit.log`（时间/IP/工具/prompt/退出码）。
+无 OpenClaw 记忆、无人设、无 mem0：每个会话是一个全新的 CLI 会话，工作目录 `$HOSINO_CLI_HOME/cli-sandbox/<id>`，可执行的命令和可写目录取决于部署时指定的服务账号及其权限。需登录（同其他接口）；POST/DELETE 必须带 `x-hs: 1`。同时只允许 1 个运行（`CLI_MAX_RUNS`），单次默认 10 分钟超时（`CLI_TIMEOUT_MS`），prompt 最长 32000 字。审计日志：`logs/cli-audit.log`（时间/IP/工具/prompt/退出码）。
 
 | 方法 | 路径 | 请求 | 响应 |
 |---|---|---|---|
@@ -458,7 +467,7 @@ All routes need a login. POST also needs the `X-HS: 1` header and `"confirm": tr
 
 ## v2.9.1 变更（在 v2.9 之上，以本节为准）
 
-- **新工具 `antigravity`**（name `Antigravity`，`/home/ubuntu/.local/bin/agy` 1.4.3）。用 `--conversation <conversation_id>` 续接会话。单次超时默认 **15 分钟**（`CLI_TIMEOUT_AGY_MS`），其余工具仍是 10 分钟。
+- **新工具 `antigravity`**（name `Antigravity`，`$HOSINO_CLI_HOME/.local/bin/agy` 1.4.3）。用 `--conversation <conversation_id>` 续接会话。单次超时默认 **15 分钟**（`CLI_TIMEOUT_AGY_MS`），其余工具仍是 10 分钟。
 - **`GET /api/cli/tools`**：每项都多了 `models:[{id,name}]`。只有 antigravity 有内容（来自 `agy models`，缓存 10 分钟），并带 `defaultModel:"gemini-3.8-flash-medium"`（可用 `AGY_DEFAULT_MODEL` 改）。其他工具 `models:[]`。
 - **`POST /api/cli/sessions {tool, model?, title?}`**
   - antigravity 的 model 必须在 models 里，否则 400；不填就用 defaultModel。
@@ -517,7 +526,7 @@ All routes need a login. POST also needs the `X-HS: 1` header and `"confirm": tr
 
 ### 原生 CLI 页：`POST /api/cli/sessions/:id/run {prompt, attachments?:[uploadId]}`
 - 上传必须是 `scope=cli`，而且属于这个会话，否则返回 403。
-- 运行前，文件会被复制到 `/home/ubuntu/cli-sandbox/<id>/uploads/<id前6位>-<name>`。prompt 末尾会自动附上路径清单：“[用户上传的附件，已放在当前工作目录下] - uploads/…（mime，字节）”。
+- 运行前，文件会被复制到 `$HOSINO_CLI_HOME/cli-sandbox/<id>/uploads/<id前6位>-<name>`。prompt 末尾会自动附上路径清单：“[用户上传的附件，已放在当前工作目录下] - uploads/…（mime，字节）”。
 - 各工具的处理：
   - **Claude**：不超过 5MB 的图片通过 `--input-format stream-json` 以 base64 图片块直接给模型（实测识别出红色）。其他文件给路径，Claude 用 Read 工具读取。
   - **Codex**：每张图片加一个 `--image=<路径>`；其他文件给路径。Codex 尚未登录，这条没有实测。
@@ -575,24 +584,24 @@ All routes need a login. POST also needs the `X-HS: 1` header and `"confirm": tr
 - The sticker generate endpoint now runs sticker_manager with ~/.npm-global/bin on PATH, so the OpenAI image models can be found again.
 - A successful job now includes `fallbackFrom`: the model refs that failed before the one that worked. It is omitted when the first model succeeded.
 
-## sub2api 运行状态（HOSINO-SUB2API-STATUS v1，未部署）
+## sub2api 运行状态（HOSINO-SUB2API-STATUS v1）
 
 - `GET /api/sub2api-status`：只读，需登录；后端缓存 30 秒；不需要任何密钥；没有任何启停操作。
-- 数据来源：`systemctl show sub2api postgresql@18-main redis-server -p Id,LoadState,ActiveState,SubState,NRestarts,MemoryCurrent,MemoryMax,ExecMainStartTimestampMonotonic`（PostgreSQL 用 `postgresql@18-main`，不用 `postgresql.service`）；`GET http://127.0.0.1:8080/health`；`GET https://api.ume.wiki/health`；版本取 `GET http://127.0.0.1:8080/api/v1/settings/public` 的 `data.version`。HTTP 探测超时 2.5 秒。
+- 数据来源：`systemctl show sub2api postgresql@18-main redis-server -p Id,LoadState,ActiveState,SubState,NRestarts,MemoryCurrent,MemoryMax,ExecMainStartTimestampMonotonic`（PostgreSQL 用 `postgresql@18-main`，不用 `postgresql.service`）；`GET http://127.0.0.1:8080/health`；设置 `HOSINO_SUB2API_PUBLIC_URL` 后请求该 HTTPS 源的 `/health`，未设置时不发起公网请求；版本取 `GET http://127.0.0.1:8080/api/v1/settings/public` 的 `data.version`。HTTP 探测超时 2.5 秒。
 - 已运行时长 = `/proc/uptime` − `ExecMainStartTimestampMonotonic`，不用解析带时区缩写的时间字符串。
 - 返回：
 ```
-{ status: "ok"|"bad",                 // 总状态：sub2api、本机/公网 health、PostgreSQL 18、Redis 全部正常才是 ok
+{ status: "ok"|"bad",                 // 总状态：sub2api、本机 health、已配置的公网 health、PostgreSQL 18 和 Redis 全部正常才是 ok
   issues: string[],                   // 异常原因，例如 "sub2api 未运行"、"公网 /health 不正常"
   service: { unit:"sub2api", found, active, state, sub,
              uptimeSec, restarts,     // restarts = systemd NRestarts
              memoryBytes, memoryLimitBytes, memoryLimitSource: "systemd"|"default-1g",
              version: string|null },
   health: { local:  { ok, httpStatus, bodyStatus, latencyMs, url, error? },
-            public: { ok, httpStatus, bodyStatus, latencyMs, url, error? } },   // error: "timeout"|"unreachable"
+            public: { ok, httpStatus, bodyStatus, latencyMs, url, error? } | { configured: false, ok: null, httpStatus: null, latencyMs: null } },   // error: "timeout"|"unreachable"
   dependencies: { postgresql: { unit:"postgresql@18-main", found, active, state, sub },
                   redis:      { unit:"redis-server", found, active, state, sub } },
-  publicUrl: "https://api.ume.wiki",
+  publicUrl: "https://relay.example.com" | null,
   sampledAt: 毫秒时间戳,
   cacheTtlSec: 30,
   errors: string[] }

@@ -102,11 +102,11 @@ export const api = {
   logout: () => post("/api/logout"),
   overview: () => get("/api/overview"),
   sessions: (offset = 0, q) => get("/api/sessions", { offset, q }), // 每条含 alias / displayName / gatewayDisplayName
-  // v2.4：before = 消息 id 或 index；返回 {messages, hasMore, nextBefore, gatewayHasMore, windowCount, totalMessages, sendLogFrom}
-  history: (key, limit = 60, before) => get("/api/history", { key, limit: Math.max(1, Math.min(200, limit)), before }),
-  send: (key, message, deliver = false, attachments) => post("/api/send", { key, message, deliver, ...(attachments?.length ? { attachments } : {}) }),
+  // before / after 排除游标，around 按 ID 精确查找并包含命中的消息。
+  history: (key, limit = 60, before, { around, after } = {}) => get("/api/history", { key, limit: Math.max(1, Math.min(200, limit)), before, around, after }),
+  send: (key, message, deliver = false, attachments, requestId) => post("/api/send", { key, message, deliver, requestId, ...(attachments?.length ? { attachments } : {}) }),
   abort: key => post("/api/abort", { key }),
-  patch: (key, fields) => post("/api/patch", { key, ...fields }), // model / agentRuntime / thinkingLevel / label / pinned / fastMode
+  patch: (key, fields, { verifySelection = false } = {}) => post("/api/patch", { key, ...fields, ...(verifySelection && { verifySelection: true }) }),
   models: sessionKey => get("/api/models", sessionKey ? { sessionKey } : null),
   usage: () => get("/api/usage"),
   usageOpenaiApi: () => get("/api/usage/openai-api"), // 2026.11.10.1：只在 /api/usage 没带 openai-api 条目时才用
@@ -190,7 +190,7 @@ export const api = {
   manageBackups: () => get("/api/models/manage/backups"),
   manageRollback: (backupId, opts) => post("/api/models/manage/rollback", { backupId, ...opts }),
   manageApply: (planId, baseHash) => post("/api/models/manage/apply", { planId, baseHash, confirm: true }),
-  qqSend: (sessionKey, text) => post("/api/qq/send", { sessionKey, text, confirm: true }),
+  qqSend: (sessionKey, text, requestId) => post("/api/qq/send", { sessionKey, text, requestId, confirm: true }),
   // 会话别名（API.md v2.2，存控制台 aliases.json）：key = 会话 key 或 32 位 QQ id；alias 空串 = 清除；≤40 字
   aliases: () => get("/api/aliases"),
   // v2.4 个人档案（id = 小写 32 位十六进制 openid）
@@ -202,6 +202,8 @@ export const api = {
   // v2.4 会话分组：set 有 id 时整体替换 name/sessionKeys；一个会话只属于一个组
   groups: () => get("/api/groups"),
   groupSet: (g) => post("/api/groups/set", { ...(g.id ? { id: g.id } : {}), name: String(g.name ?? "").slice(0, 40), sessionKeys: g.sessionKeys || [], ...(g.order != null ? { order: g.order } : {}) }),
+  groupRename: (id, name) => post("/api/groups/rename", { id, name }),
+  groupMove: (key, fromGroupId, groupId) => post("/api/groups/move", { key, fromGroupId, groupId }),
   groupDelete: id => post("/api/groups/delete", { id, confirm: true }),
   // v2.6 群报 / 互动统计 / 表情库 / 主动行为（只读）
   digestSettings: () => get("/api/digest/settings"),

@@ -18,7 +18,7 @@ const okData = {
   service: { unit: "sub2api", found: true, active: true, state: "active", sub: "running", restarts: 0, memoryBytes: 256 * 1024 ** 2, memoryLimitBytes: 1024 ** 3, memoryLimitSource: "default-1g", uptimeSec: 7200, version: "0.2.28" },
   health: { local: { ok: true, httpStatus: 200, bodyStatus: "ok", latencyMs: 3 }, public: { ok: true, httpStatus: 200, bodyStatus: "ok", latencyMs: 21 } },
   dependencies: { postgresql: { unit: "postgresql@18-main", found: true, active: true, state: "active", sub: "running" }, redis: { unit: "redis-server", found: true, active: true, state: "active", sub: "running" } },
-  publicUrl: "https://api.ume.wiki", sampledAt: 1, cacheTtlSec: 30, errors: [],
+  publicUrl: "https://relay.example.test:8443", sampledAt: 1, cacheTtlSec: 30, errors: [],
 };
 
 test("healthy card shows overall ok, memory bar against 1G, deps and public link, no control buttons", () => {
@@ -36,7 +36,7 @@ test("healthy card shows overall ok, memory bar against 1G, deps and public link
   const norm = t => t.replace(/\s+/g, "");
   const rows = [...d.querySelectorAll(".s2-row")].map(r => norm(r.textContent));
   assert.deepEqual(rows, ["sub2api服务运行中", "本机/health3ms正常", "公网/health21ms正常", "PostgreSQL18运行中", "Redis运行中"]);
-  assert.equal(d.querySelector(".s2-link a").getAttribute("href"), "https://api.ume.wiki");
+  assert.equal(d.querySelector(".s2-link a").getAttribute("href"), "https://relay.example.test:8443");
   assert.match(d.querySelector(".ss-sample").textContent, /采样于 12:30/);
   assert.equal(d.querySelectorAll("button").length, 0);
 });
@@ -67,5 +67,15 @@ test("escapes untrusted version text and rejects non-https public url", () => {
   x.publicUrl = "javascript:alert(1)";
   const html = renderSub2apiStatusCard(x, helpers);
   assert.doesNotMatch(html, /<img/);
-  assert.match(html, /href="https:\/\/api\.ume\.wiki"/);
+  assert.equal(doc(html).querySelector(".s2-link a"), null);
+});
+
+test("missing public monitor is distinguished from a failed health check", () => {
+  const data = structuredClone(okData);
+  data.publicUrl = null;
+  data.health.public = { configured: false, ok: null, latencyMs: null };
+  const page = doc(renderSub2apiStatusCard(data, helpers));
+  assert.equal(page.querySelector(".s2-link a"), null);
+  assert.match(page.querySelectorAll(".s2-row")[2].textContent, /未配置/);
+  assert.equal(page.querySelector(".link-h .pill").textContent, "正常");
 });

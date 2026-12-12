@@ -79,6 +79,16 @@ test('model management and native CLI enforce chat policy on create, apply, roll
 
   let manualTestAllowed = true;
   let thinkingLevel = 'low';
+  const lunaKey = 'agent:billing:session-luna';
+  const unrelatedKey = 'agent:billing:session-api';
+  const profileId = 'openai:fixture-owner@example.test';
+  let lunaNativeOff = false;
+  let lunaLocked = false;
+  let failEmbeddedPatch = false;
+  let readback = { thinkingLevel: 'off', agentRuntime: { id: 'openclaw', source: 'session' } };
+  let holdDescription;
+  let billingProfiles = [{ profileId, type: 'oauth', status: 'ok', source: 'saved' }];
+  let billingApiKey;
   const thinkingLevels = [{ id: 'off', label: 'Disabled' }, { id: 'low', label: 'Low' }];
   const seen = [];
   const modelConfig = {
@@ -94,21 +104,54 @@ test('model management and native CLI enforce chat policy on create, apply, roll
       const { id, method, params } = JSON.parse(raw);
       seen.push({ method, params });
       if (method === 'connect') policyCap = params.caps?.includes('model-selection-policy') === true;
-      if (method === 'sessions.patch') {
+      if (method === 'sessions.patch' && params.key === sessionKey) {
         assert.deepEqual(params, { key: sessionKey, thinkingLevel: 'off' });
         thinkingLevel = params.thinkingLevel;
       }
+      if (method === 'sessions.patch' && params.key === lunaKey && failEmbeddedPatch) {
+        socket.send(JSON.stringify({ type: 'res', id, ok: false, error: {
+          code: 'INVALID_REQUEST', message: 'auth failure for ' + profileId,
+        } }));
+        return;
+      }
+      if (method === 'sessions.describe' && params.key === lunaKey && holdDescription) {
+        const hold = holdDescription;
+        holdDescription = null;
+        hold.resolve(() => socket.send(JSON.stringify({ type: 'res', id, ok: true, payload: { session: {
+          key: lunaKey, sessionId: 'billing-session-id', model: 'gpt-6-luna', modelProvider: 'openai',
+        } } })));
+        return;
+      }
+      const billingSession = params.key === lunaKey || params.key === unrelatedKey ? {
+        sessionId: 'billing-session-id',
+        authProfileOverride: profileId,
+        modelProvider: params.key === lunaKey ? 'openai' : 'openai-api',
+        model: 'gpt-6-luna',
+        runtimeSelectionLocked: lunaLocked,
+        ...readback,
+      } : null;
       const responses = {
-        'sessions.patch': { ok: true },
-        'sessions.list': { sessions: [{ key: sessionKey, thinkingLevel, thinkingLevels }], totalCount: 1 },
+        'chat.send': { status: 'started', runId: params.idempotencyKey },
+        'chat.history': { sessionKey, messages: Array.from({ length: 120 }, (_, i) => ({
+          role: 'assistant', content: 'fixture ' + i, timestamp: i + 1, __openclaw: { id: 'msg-' + i },
+        })) },
+        'sessions.patch': { ok: true, entry: { authProfileOverride: profileId } },
+        'sessions.describe': { session: billingSession },
+        'sessions.list': { sessions: [{ key: sessionKey, thinkingLevel, thinkingLevels, modelProvider: 'openai', model: 'gpt-6-luna',
+          activeModelProvider: 'openai-api', activeModel: 'gpt-6-luna@' + profileId, authProfileOverride: profileId }], totalCount: 1 },
         connect: { type: 'hello-ok', protocol: 4, features: { methods: [] } },
         'models.list': { models: [
           { provider: 'local', id: 'auto', available: true, ...(policyCap && { manualSelectionAllowed: false }) },
           { provider: 'local', id: 'test', thinkingLevels, ...(policyCap && { manualSelectionAllowed: manualTestAllowed }) },
-        ], ...(policyCap && { modelSelectionPolicy: { restricted: true, defaultModel: null } }) },
+        ].concat([lunaKey, unrelatedKey].includes(params.sessionKey) ? [{
+          provider: 'openai', id: 'gpt-6-luna', agentRuntime: { id: 'codex' },
+          manualSelectionAllowed: true, thinkingLevels: lunaNativeOff ? thinkingLevels : [{ id: 'low' }],
+        }] : []), ...(policyCap && { modelSelectionPolicy: { restricted: true, defaultModel: null } }) },
         'config.get': { valid: true, config: modelConfig, hash: 'fixture' },
         'config.schema.lookup': { reloadKind: 'hot' },
-        'models.authStatus': { providers: [] },
+        'models.authStatus': { providers: params.agentId === 'billing' ? [{
+          provider: 'openai', authProvider: 'openai', profiles: billingProfiles, apiKey: billingApiKey,
+        }] : [] },
         'secrets.store.list': { entries: [] },
       };
       const ok = Object.hasOwn(responses, method);
@@ -136,6 +179,7 @@ test('model management and native CLI enforce chat policy on create, apply, roll
   })), closed.then(([code]) => { throw new Error(`console exited during startup (${code})`); })]);
   const headers = { origin: base, 'x-hs': '1', 'content-type': 'application/json' };
   const post = (endpoint, payload) => fetch(base + endpoint, { method: 'POST', headers, body: JSON.stringify(payload) });
+  assert.equal((await post('/api/patch', { key: lunaKey, thinkingLevel: 'off', lunaSubscriptionOff: true })).status, 401);
   const auth = await post('/api/login', { password });
   assert.equal(auth.status, 200);
   headers.cookie = auth.headers.get('set-cookie').split(';')[0];
@@ -155,10 +199,32 @@ test('model management and native CLI enforce chat policy on create, apply, roll
   const before = (await get('/api/sessions')).sessions[0];
   assert.equal(before.thinkingLevel, 'low');
   assert.deepEqual(before.thinkingLevels, thinkingLevels);
+  assert.equal(before.modelProvider, 'openai');
+  assert.equal(before.activeModelProvider, 'openai-api');
+  assert.equal(before.activeModel, 'gpt-6-luna');
+  assert.ok(!JSON.stringify(before).includes(profileId));
   assert.equal((await post('/api/patch', { key: sessionKey, thinkingLevel: 'off' })).status, 200);
   assert.equal((await get('/api/sessions')).sessions[0].thinkingLevel, 'off');
   assert.deepEqual(catalog.modelSelectionPolicy, { restricted: true, defaultModel: null });
   assert.ok(seen.some(r => r.method === 'models.list' && r.params.sessionKey === sessionKey));
+  // Only the loopback gateway above receives these requests. No model turn is started.
+  const message = { key: sessionKey, message: 'fixture', requestId: randomUUID() };
+  const send = async fields => {
+    const r = await post('/api/send', { ...message, ...fields });
+    assert.equal(r.status, 200);
+    return (await r.json()).runId;
+  };
+  const initialRun = await send();
+  assert.equal(await send(), initialRun);
+  assert.notEqual(await send({ message: 'another' }), initialRun);
+  assert.notEqual(await send({ requestId: randomUUID() }), initialRun);
+  assert.equal((await post('/api/send', { ...message, requestId: 'invalid' })).status, 400);
+  const around = await get('/api/history?key=' + sessionKey + '&around=msg-50&limit=5');
+  assert.deepEqual(around.messages.map(m => m.id), ['msg-48', 'msg-49', 'msg-50', 'msg-51', 'msg-52']);
+  assert.equal(around.nextBefore, 'msg-48');
+  assert.equal(around.nextAfter, 'msg-52');
+  const recent = await get('/api/history?key=' + sessionKey + '&after=' + around.nextAfter + '&limit=2');
+  assert.deepEqual(recent.messages.map(m => m.id), ['msg-53', 'msg-54']);
   const managed = await get('/api/models/manage');
   assert.deepEqual(managed.providers[0].models.map(m => m.ref), ['local/test']);
   const plan = ops => post('/api/models/manage/plan', { ops });
@@ -182,4 +248,93 @@ test('model management and native CLI enforce chat policy on create, apply, roll
   const history = '/api/cli/sessions/' + cliId;
   await denied(post(history + '/run', { prompt: 'keep going' }), 403);
   assert.deepEqual((await get(history)).messages.map(m => m.text), ['saved earlier']);
+
+  const capability = key => get('/api/models?sessionKey=' + encodeURIComponent(key));
+  const describeCount = () => seen.filter(r => r.method === 'sessions.describe' && r.params.key === lunaKey).length;
+  const priorDescriptions = describeCount();
+  const fresh = await capability(lunaKey);
+  assert.equal(describeCount(), priorDescriptions + 1);
+  assert.equal(fresh.lunaSubscriptionOffAvailable, true);
+  assert.equal(fresh.sessionSelection.thinkingLevel, 'off');
+  assert.equal(fresh.sessionSelection.activeModel, null);
+  assert.equal(fresh.sessionSelection.activeModelProvider, null);
+  assert.equal(fresh.sessionSelection.agentRuntime, 'openclaw');
+  assert.ok(!JSON.stringify(fresh).includes(profileId));
+  assert.equal((await capability(lunaKey)).lunaSubscriptionOffAvailable, true);
+  assert.equal(seen.filter(r => r.method === 'models.authStatus' && r.params.agentId === 'billing').length, 1);
+
+  const chooseOff = (fields = {}) => post('/api/patch', { key: lunaKey, thinkingLevel: 'off', lunaSubscriptionOff: true, ...fields });
+  const lunaPatches = () => seen.filter(r => r.method === 'sessions.patch' && r.params.key === lunaKey).map(r => r.params);
+  assert.equal((await chooseOff({ model: 'openai-api/gpt-6-luna' })).status, 400);
+  assert.equal((await chooseOff({ agentRuntime: 'codex' })).status, 400);
+  assert.equal((await chooseOff({ key: unrelatedKey })).status, 409);
+  lunaLocked = true;
+  assert.equal((await chooseOff()).status, 409);
+  lunaLocked = false;
+  lunaNativeOff = true;
+  assert.equal((await capability(lunaKey)).lunaSubscriptionOffAvailable, undefined);
+  lunaNativeOff = false;
+  assert.equal(lunaPatches().length, 0);
+
+  const initialProfiles = billingProfiles;
+  for (const profiles of [
+    [{ ...initialProfiles[0], type: 'api_key' }],
+    [{ ...initialProfiles[0], profileId: 'openai:token-sharing-fixture' }],
+    [...initialProfiles, { ...initialProfiles[0], profileId: 'openai:another' }],
+  ]) {
+    billingProfiles = profiles;
+    assert.equal((await chooseOff()).status, 409);
+  }
+  billingProfiles = initialProfiles;
+  billingApiKey = { source: 'env' };
+  assert.equal((await chooseOff()).status, 409);
+  billingApiKey = undefined;
+  assert.equal(lunaPatches().length, 0);
+
+  const saved = await chooseOff();
+  assert.equal(saved.status, 200);
+  assert.deepEqual(await saved.json(), { ok: true });
+  assert.deepEqual(lunaPatches(), [{
+    key: lunaKey, agentId: 'billing', expectedSessionId: 'billing-session-id',
+    model: 'openai/gpt-6-luna@' + profileId, agentRuntime: 'openclaw', thinkingLevel: 'off',
+  }]);
+  assert.equal((await chooseOff({ key: unrelatedKey, model: 'openai/gpt-6-luna' })).status, 200);
+  const ordinary = await post('/api/patch', { key: lunaKey, thinkingLevel: 'high' });
+  assert.equal(ordinary.status, 200);
+  assert.deepEqual(lunaPatches().at(-1), { key: lunaKey, thinkingLevel: 'high' });
+
+  failEmbeddedPatch = true;
+  const failed = await chooseOff();
+  assert.equal(failed.status, 409);
+  assert.ok(!(await failed.text()).includes(profileId));
+
+  // The slower subscription path must not race another tab's model selection.
+  failEmbeddedPatch = false;
+  const priorCount = lunaPatches().length;
+  holdDescription = Promise.withResolvers();
+  const held = holdDescription.promise;
+  const first = chooseOff({ verifySelection: true });
+  const resume = await held;
+  const concurrent = await post('/api/patch', { key: lunaKey, thinkingLevel: 'high' });
+  assert.equal(concurrent.status, 409);
+  assert.equal((await post('/api/patch', { key: unrelatedKey, thinkingLevel: 'low' })).status, 200);
+  resume();
+  assert.deepEqual(await (await first).json(), { ok: true, verification: 'confirmed' });
+  assert.deepEqual(lunaPatches().slice(priorCount).map(p => p.thinkingLevel), ['off']);
+  const verify = async fields => {
+    const res = await post('/api/patch', { key: lunaKey, ...fields, verifySelection: true });
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.ok(!JSON.stringify(data).includes(profileId));
+    assert.ok(!('verifySelection' in lunaPatches().at(-1)));
+    return data.verification;
+  };
+  assert.equal(await verify({ thinkingLevel: 'high' }), 'mismatch');
+  assert.equal(await verify({ model: 'openai-api/gpt-6-luna' }), 'mismatch');
+  assert.equal(await verify({ agentRuntime: null }), 'mismatch');
+  assert.equal(await verify({ model: null }), 'unavailable');
+  readback = { modelOverrideSource: null, agentRuntime: { id: 'codex', source: 'model' } };
+  assert.equal(await verify({ agentRuntime: null, thinkingLevel: null }), 'confirmed');
+  assert.equal(await verify({ model: null }), 'confirmed');
+  assert.equal(await verify({ thinkingLevel: 'off' }), 'unavailable');
 });

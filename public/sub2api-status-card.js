@@ -17,6 +17,7 @@ function unitPill(info, pill) {
 
 function healthPill(h, pill) {
   if (!h) return pill("未知", "warn");
+  if (h.configured === false) return pill("未配置", "warn");
   if (h.ok) return pill("正常", "ok", true);
   if (h.error === "timeout") return pill("超时", "bad");
   if (h.httpStatus != null) return pill(`异常 HTTP ${h.httpStatus}`, "bad");
@@ -75,8 +76,17 @@ export function renderSub2apiStatusCard(d, { esc, bytes, dur, fmtTime, pill, ic 
 
   const issues = Array.isArray(d.issues) && d.issues.length && !ok
     ? `<div class="s2-issues">${d.issues.map(x => `<span class="pill bad">${esc(x)}</span>`).join("")}</div>` : "";
-  const url = typeof d.publicUrl === "string" && /^https:\/\/[a-z0-9.-]+\/?$/i.test(d.publicUrl) ? d.publicUrl : "https://api.ume.wiki";
-  const link = `<div class="s2-link"><span class="faint">公网入口</span> <a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url.replace(/^https:\/\//, ""))}</a></div>`;
+  let url = null;
+  if (typeof d.publicUrl === "string") {
+    try {
+      const origin = new URL(d.publicUrl);
+      if (origin.protocol === "https:" && !origin.username && !origin.password &&
+          origin.pathname === "/" && !origin.search && !origin.hash) url = origin.origin;
+    } catch { /* No link for invalid or missing configuration. */ }
+  }
+  const link = url
+    ? `<div class="s2-link"><span class="faint">公网入口</span> <a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url.replace(/^https:\/\//, ""))}</a></div>`
+    : `<div class="s2-link"><span class="faint">公网入口</span> <span class="faint">未配置</span></div>`;
   const sample = d.sampledAt ? `采样于 ${esc(fmtTime(d.sampledAt))}` : "";
   const ttl = Number.isFinite(d.cacheTtlSec) ? `后端缓存 ${esc(d.cacheTtlSec)} 秒` : "";
 

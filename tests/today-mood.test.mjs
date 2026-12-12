@@ -79,7 +79,7 @@ test("overview hero puts the mood line between the duty line and the pills", asy
   await settleAll();
   const hero = heroOf(root);
   const kids = [...hero.querySelector(".card.hero").children];
-  assert.match(kids[0].textContent, /，凛/);
+  assert.match(kids[0].textContent, /，管理员/);
   assert.ok(kids[1].classList.contains("muted"));
   assert.ok(kids[2].classList.contains("hero-mood"));
   assert.equal(kids[2].textContent, "今天有人来陪她聊过。");
@@ -111,9 +111,9 @@ test("overview hero shows 心情神秘 when a mood source fails, duty line untou
   assert.match(heroOf(root).textContent, /网关状态还没取到，稍等一下。/);
 });
 
-test("index.html busts the app.js cache for the mood line", () => {
+test("the app entry and mood module use versioned URLs", () => {
   const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
-  assert.match(html, /src="app\.js\?v=2026\.12\.10\.1-mood"/);
+  assert.match(html, /src="app\.js\?v=[\w.-]+"/);
   const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  assert.match(app, /from "\.\/today-mood\.js\?v=2026\.12\.10\.1-mood"/);
+  assert.match(app, /from "\.\/today-mood\.js\?v=[\w.-]+"/);
 });

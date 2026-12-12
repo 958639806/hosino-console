@@ -113,7 +113,22 @@ async function call(method, params = {}, timeout = 15000) {
   });
 }
 const cache = new Map();
-async function cached(key, ttl, fn) { const c = cache.get(key); if (c && c.t + ttl > Date.now()) return c.v; if (c?.p) return c.p; const p = fn().then(v => { cache.set(key, { t: Date.now(), v }); return v; }).catch(e => { cache.delete(key); throw e; }); cache.set(key, { ...(c || { t: 0 }), p, t: c?.t || 0 }); return p; }
+async function cached(key, ttl, fn) {
+  const c = cache.get(key);
+  if (c?.p) return c.p;
+  if (c && c.t + ttl > Date.now()) return c.v;
+  // An invalidated read must not repopulate the cache or evict a later request.
+  const pending = { t: 0, p: fn() };
+  cache.set(key, pending);
+  try {
+    const v = await pending.p;
+    if (cache.get(key) === pending) cache.set(key, { t: Date.now(), v });
+    return v;
+  } catch (error) {
+    if (cache.get(key) === pending) cache.delete(key);
+    throw error;
+  }
+}
 const checkLinkReachability = createLinkReachability({ sampleUrl: process.env.HOSINO_BEIJING_SAMPLE_URL });
 const linkReachability = () => cached("linkReachability", 30e3, checkLinkReachability);
 
@@ -865,6 +880,156 @@ const MM_ROUTES = {
   "GET /api/models/manage/backups": async () => { let fl = []; try { fl = fs.readdirSync(MM_DIR).filter(f => f.endsWith(".json")).sort().reverse(); } catch {} return { backups: fl.slice(0, 50).map(f => { try { const j = JSON.parse(fs.readFileSync(path.join(MM_DIR, f), "utf8")); return { id: j.id, at: j.at, ops: (j.ops || []).map(o => o.op), paths: (j.diff || []).map(x => x.path) }; } catch { return { id: f.replace(/\.json$/, ""), broken: true }; } }) }; },
   "POST /api/models/manage/rollback": W("models.manage.rollback", b => String(b.backupId || "").slice(0, 60), b => mmRollback(b), { confirm: false }),
 };
+// Reuse the gateway deduplication key only for a retry of the same delivery.
+function chatDeliveryId(requestId, fields) {
+  if (requestId == null) return crypto.randomUUID();
+  if (typeof requestId !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(requestId)) {
+    throw httpErr(400, "消息请求标识无效");
+  }
+  const hex = crypto.createHash("sha256").update(JSON.stringify([requestId, ...fields])).digest("hex");
+  return [hex.slice(0, 8), hex.slice(8, 12), "4" + hex.slice(13, 16), "8" + hex.slice(17, 20), hex.slice(20, 32)].join("-");
+}
+const LUNA_SUBSCRIPTION_MODEL = "openai/gpt-6-luna";
+
+function lunaSessionAgent(key) {
+  return typeof key === "string" && /^agent:([a-z0-9_-]{1,64}):[^:\s][^\s]*$/.exec(key)?.[1];
+}
+
+function canOfferLunaSubscriptionOff(catalog) {
+  const luna = catalog.models.find(m => m.provider + "/" + m.id === LUNA_SUBSCRIPTION_MODEL);
+  return luna?.runtime === "codex" && luna.available !== false && luna.manualSelectionAllowed !== false &&
+    Array.isArray(luna.thinkingLevels) && !luna.thinkingLevels.some(level => level.id === "off") &&
+    !luna.runtimeChoices?.some(choice => choice.runtime === "openclaw" &&
+      (choice.available === false || choice.manualSelectionAllowed === false));
+}
+
+async function readLunaSubscriptionProfile(agentId) {
+  const status = await call("models.authStatus", { agentId });
+  const provider = status?.providers?.find(row => row.provider === "openai" && row.authProvider === "openai");
+  // Do not choose a billing account for the user if more than one is available.
+  if (provider?.apiKey || !Array.isArray(provider?.profiles) || provider.profiles.length !== 1) return null;
+  const [profile] = provider.profiles;
+  const id = profile?.profileId;
+  return profile?.type === "oauth" && profile.status === "ok" &&
+    (profile.source === "saved" || profile.source === "inherited") &&
+    typeof id === "string" && /^openai:[\w.@+:-]{1,240}$/.test(id) &&
+    !/token.sharing|siwc/i.test(id) ? id : null;
+}
+
+async function patchLunaSubscriptionOff(b) {
+  const agentId = lunaSessionAgent(b.key);
+  if (!agentId || b.thinkingLevel !== "off" ||
+      (Object.hasOwn(b, "model") && b.model !== LUNA_SUBSCRIPTION_MODEL) ||
+      Object.hasOwn(b, "agentRuntime")) {
+    throw httpErr(400, "订阅 Luna 的关闭思考需选中该模型并使用 OpenClaw 内嵌引擎");
+  }
+  let session, catalog;
+  try {
+    ({ session } = await call("sessions.describe", { key: b.key, agentId }));
+  } catch {
+    throw httpErr(502, "暂时无法核对当前会话的可用引擎，请刷新后再试");
+  }
+  if (!session) throw httpErr(404, "没有找到该会话");
+  if (session.modelSelectionLocked || session.runtimeSelectionLocked || /(^|:)acp(:|$)/i.test(b.key)) {
+    throw httpErr(409, "当前会话的模型或引擎已锁定");
+  }
+  if (!Object.hasOwn(b, "model") &&
+      (session.modelProvider !== "openai" ||
+        (session.model !== "gpt-6-luna" && session.model !== LUNA_SUBSCRIPTION_MODEL))) {
+    throw httpErr(409, "当前会话未选中订阅版 GPT-6 Luna，请刷新后重选");
+  }
+  try {
+    catalog = await readModelCatalog(call, b.key);
+  } catch {
+    throw httpErr(502, "暂时无法核对当前会话的可用引擎，请刷新后再试");
+  }
+  if (!canOfferLunaSubscriptionOff(catalog)) throw httpErr(409, "此会话的订阅 Luna 档位已变化，请刷新后再试");
+  const profile = await readLunaSubscriptionProfile(agentId).catch(() => null);
+  if (!profile) throw httpErr(409, "无法确认唯一可用的 Codex 订阅账号，未切换引擎");
+  try {
+    await call("sessions.patch", {
+      key: b.key,
+      agentId,
+      ...(session.sessionId ? { expectedSessionId: session.sessionId } : {}),
+      model: LUNA_SUBSCRIPTION_MODEL + "@" + profile,
+      agentRuntime: "openclaw",
+      thinkingLevel: "off",
+    });
+  } catch {
+    // Gateway errors and the returned entry can contain the internal profile ID.
+    throw httpErr(409, "网关未能确认保存关闭思考，请刷新会话后核对当前设置");
+  }
+  return { ok: true };
+}
+
+const selectionWrites = new Set();
+// Remove an explicit @provider:profile suffix without changing namespaced IDs such as @org/model.
+const publicModelId = value => typeof value === "string" ? value.replace(/^(.+?)@[\w.-]+:.+$/, "$1") || undefined : undefined;
+async function readSessionSelection(key) {
+  // The list can be older than the open picker. Project only the selector's own fields.
+  const { session: s } = await call("sessions.describe", { key }, 5000);
+  if (!s || (s.key && s.key !== key)) return null;
+  return {
+    model: publicModelId(s.model), modelProvider: publicModelId(s.modelProvider),
+    activeModel: publicModelId(s.activeModel) ?? null, activeModelProvider: publicModelId(s.activeModelProvider) ?? null,
+    modelOverrideSource: s.modelOverrideSource, agentRuntime: s.agentRuntime?.id,
+    modelSelectionLocked: s.modelSelectionLocked, runtimeSelectionLocked: s.runtimeSelectionLocked,
+    thinkingLevel: s.thinkingLevel ?? null, thinkingDefault: s.thinkingDefault ?? null,
+    thinkingLevels: s.thinkingLevels ?? null, thinkingOptions: s.thinkingOptions ?? null,
+  };
+}
+async function verifySessionSelection(b) {
+  // Describe the exact session, independent of page size and the sessions.list cache.
+  let s;
+  try { ({ session: s } = await call("sessions.describe", { key: b.key }, 5000)); }
+  catch { return "unavailable"; }
+  if (!s || (s.key && s.key !== b.key)) return "unavailable";
+  if (b.thinkingLevel != null && s.thinkingLevel == null) return "unavailable";
+  if ("thinkingLevel" in b && (s.thinkingLevel ?? null) !== b.thinkingLevel) return "mismatch";
+  if (b.lunaSubscriptionOff || "model" in b) {
+    if (b.model === null && !b.lunaSubscriptionOff) {
+      if (s.modelOverrideSource === undefined) return "unavailable";
+      if (s.modelOverrideSource !== null) return "mismatch";
+    } else {
+      const id = publicModelId(s.model), provider = publicModelId(s.modelProvider);
+      if (!id || !provider) return "unavailable";
+      const actual = id.startsWith(provider + "/") ? id : provider + "/" + id;
+      if (actual !== (b.lunaSubscriptionOff ? LUNA_SUBSCRIPTION_MODEL : b.model)) return "mismatch";
+    }
+  }
+  if (b.lunaSubscriptionOff || typeof b.agentRuntime === "string") {
+    if (!s.agentRuntime?.id) return "unavailable";
+    if (s.agentRuntime.id !== (b.lunaSubscriptionOff ? "openclaw" : b.agentRuntime)) return "mismatch";
+  }
+  if (b.agentRuntime === null) {
+    // The configured runtime can legitimately resolve to the same ID after reset.
+    if (!s.agentRuntime?.source) return "unavailable";
+    if (s.agentRuntime.source === "session") return "mismatch";
+  }
+  return "confirmed";
+}
+
+async function patchSession(b) {
+  need(b, "key");
+  const selection = b.lunaSubscriptionOff === true || ["model", "thinkingLevel", "agentRuntime"].some(k => Object.hasOwn(b, k));
+  if (selection && selectionWrites.has(b.key)) throw httpErr(409, "这个会话的模型设置正在保存，请稍后刷新再试");
+  if (selection) selectionWrites.add(b.key);
+  try {
+    let result;
+    if (b.lunaSubscriptionOff === true) result = await patchLunaSubscriptionOff(b);
+    else {
+      const p = { key: b.key };
+      for (const k of ["model", "agentRuntime", "thinkingLevel", "label", "pinned", "fastMode"]) if (k in b) p[k] = b[k];
+      result = await call("sessions.patch", p);
+    }
+    if (selection && b.verifySelection === true) return { ok: true, verification: await verifySessionSelection(b) };
+    return result;
+  } finally {
+    if (selection) selectionWrites.delete(b.key);
+    dropCache("ss:", "hist-sess");
+  }
+}
+
 const R = {
 
 
@@ -899,6 +1064,37 @@ const R = {
     if (!g) { if (all.length >= 50) throw httpErr(400, "分组最多 50 个"); g = { id: "g_" + crypto.randomBytes(4).toString("hex"), createdAt: Date.now(), order: all.length ? Math.max(...all.map(x => x.order)) + 1 : 0 }; all.push(g); }
     Object.assign(g, { name, sessionKeys: keys, updatedAt: Date.now() }); if (b.order != null) g.order = b.order;
     groups.save({ ...st, groups: all }); return { ok: true, group: g };
+  }),
+  "POST /api/groups/rename": W("groups.rename", b => String(b.id || "").slice(0, 20), async b => {
+    if (typeof b.id !== "string" || !/^g_[0-9a-f]{8}$/.test(b.id)) throw httpErr(400, "分组 id 格式不对");
+    const name = typeof b.name === "string" ? b.name.trim() : "";
+    if (!name || strLen(name) > 40) throw httpErr(400, "分组名应为 1 至 40 个字");
+    const st = groups.load(), current = st.groups.find(g => g.id === b.id);
+    if (!current) throw httpErr(404, "分组不存在");
+    const renamed = { ...current, name, updatedAt: Date.now() };
+    groups.save({ ...st, groups: st.groups.map(g => g.id === b.id ? renamed : g) });
+    return { ok: true, group: renamed };
+  }),
+  "POST /api/groups/move": W("groups.move", b => String(b.groupId ?? "ungrouped").slice(0, 20), async b => {
+    const { key, fromGroupId, groupId } = b;
+    if (typeof key !== "string" || !key.trim() || key.length > 300) throw httpErr(400, "会话标识无效");
+    const validId = id => id === null || (typeof id === "string" && /^g_[0-9a-f]{8}$/.test(id));
+    if (!validId(fromGroupId) || !validId(groupId)) throw httpErr(400, "请指定原分组和目标分组，未分组用 null");
+    const st = groups.load(), current = st.groups.find(g => g.sessionKeys.includes(key));
+    const target = st.groups.find(g => g.id === groupId);
+    if (groupId !== null && !target) throw httpErr(404, "目标分组不存在，请刷新后重试");
+    const result = { ok: true, groupId, name: target?.name ?? null };
+    if ((current?.id ?? null) === groupId) return result;
+    if ((current?.id ?? null) !== fromGroupId) throw httpErr(409, "这个会话的分组已改变，请刷新后重试");
+    if (target && target.sessionKeys.length >= 500) throw httpErr(400, "目标分组已达到 500 个会话上限");
+    const updatedAt = Date.now();
+    const next = st.groups.map(g => {
+      if (g === current) return { ...g, sessionKeys: g.sessionKeys.filter(k => k !== key), updatedAt };
+      if (g === target) return { ...g, sessionKeys: [...g.sessionKeys, key], updatedAt };
+      return g;
+    });
+    groups.save({ ...st, groups: next });
+    return result;
   }),
   "POST /api/groups/delete": W("groups.delete", b => String(b.id || "").slice(0, 20), async b => {
     need(b, "id"); const st = groups.load(); if (!st.groups.some(g => g.id === b.id)) throw httpErr(404, "分组不存在");
@@ -935,8 +1131,8 @@ const R = {
         to = resolved.to; accountId = resolved.accountId || "default";
       } else throw httpErr(400, "需要 sessionKey 或 target");
       tg = to;
-      const r = await call("send", { to, channel: "qqbot", accountId, message: text, ...(sessionKey ? { sessionKey } : {}), idempotencyKey: crypto.randomUUID() }, 30000);
-      dropCache("ss:"); opLog(req, "qq.send", `${to} len=${text.length}`, true); return r;
+      const r = await call("send", { to, channel: "qqbot", accountId, message: text, ...(sessionKey ? { sessionKey } : {}), idempotencyKey: chatDeliveryId(b.requestId, ["qq", sessionKey, accountId, to, text]) }, 30000);
+      dropCache("ss:", ...(sessionKey ? ["hist:" + sessionKey] : [])); opLog(req, "qq.send", `${to} len=${text.length}`, true); return r;
     } catch (e) { opLog(req, "qq.send", `${tg} len=${text.length}`, false, e.message); throw e; }
   },
   // ===== v2 批次二：7 技能详情 / 8 QQ 配对 / 9 工具·MCP·Hooks / 10 审计·诊断 / 11 Agent 文件 =====
@@ -1001,32 +1197,60 @@ const R = {
   "GET /api/sessions": async u => { const r = await R["__sessionsRaw"](u); const q = (u.searchParams.get("q") || "").trim().toLowerCase(); const ss = r.sessions.map(x => { const alias = aliasFor(x.key); return { ...x, alias, groupId: groupOf(x.key), gatewayDisplayName: x.displayName, displayName: alias || qqIdOf(x.key) || x.displayName || x.key }; }); return { ...r, sessions: q ? ss.filter(x => [x.alias, x.displayName, x.label, x.key].some(v => String(v || "").toLowerCase().includes(q))) : ss }; },
   "__sessionsRaw": async u => cached("ss:" + u.searchParams.get("offset"), 4000, async () => {
     const r = await call("sessions.list", { limit: 200, offset: +u.searchParams.get("offset") || 0 });
-    return { totalCount: r.totalCount, defaults: r.defaults, sessions: r.sessions.map(s => ({ key: s.key, displayName: s.displayName, label: s.label, kind: s.kind, chatType: s.chatType, channel: s.channel, updatedAt: s.updatedAt, pinned: s.pinned, unread: s.unread, archived: s.archived, status: s.status, hasActiveRun: s.hasActiveRun, model: s.model, modelProvider: s.modelProvider, modelOverrideSource: s.modelOverrideSource, modelSelectionLocked: s.modelSelectionLocked === true, runtimeSelectionLocked: s.runtimeSelectionLocked === true, agentRuntime: s.agentRuntime?.id, thinkingLevel: s.thinkingLevel, thinkingDefault: s.thinkingDefault, thinkingLevels: s.thinkingLevels, thinkingOptions: s.thinkingOptions, totalTokens: s.totalTokens, contextTokens: s.contextTokens, participantCount: s.participantCount, isMain: s.isMain, sessionId: s.sessionId, runtimeMs: s.runtimeMs, ...publicSessionDelivery(s) })) };
+    return { totalCount: r.totalCount, defaults: r.defaults, sessions: r.sessions.map(s => ({ key: s.key, displayName: s.displayName, label: s.label, kind: s.kind, chatType: s.chatType, channel: s.channel, updatedAt: s.updatedAt, pinned: s.pinned, unread: s.unread, archived: s.archived, status: s.status, hasActiveRun: s.hasActiveRun, model: s.model, modelProvider: s.modelProvider, modelOverrideSource: s.modelOverrideSource, activeModelProvider: publicModelId(s.activeModelProvider), activeModel: publicModelId(s.activeModel), modelSelectionLocked: s.modelSelectionLocked === true, runtimeSelectionLocked: s.runtimeSelectionLocked === true, agentRuntime: s.agentRuntime?.id, thinkingLevel: s.thinkingLevel, thinkingDefault: s.thinkingDefault, thinkingLevels: s.thinkingLevels, thinkingOptions: s.thinkingOptions, totalTokens: s.totalTokens, contextTokens: s.contextTokens, participantCount: s.participantCount, isMain: s.isMain, sessionId: s.sessionId, runtimeMs: s.runtimeMs, ...publicSessionDelivery(s) })) };
   }),
   "GET /api/history": async u => {
     const key = u.searchParams.get("key"); need({ key }, "key"); const limit = qi(u, "limit", 60, 200); const bf = u.searchParams.get("before");
     // 网关 chat.history 实测会忽略 limit/offset、不返回游标（见 API.md v2.4），故一次取最多 1000 条后在本地切片
     const raw = await cached("hist:" + key, 3000, () => call("chat.history", { sessionKey: key, limit: 1000 }, 20000));
     let sess = null; try { sess = (await cached("hist-sess", 30e3, () => call("sessions.list", { limit: 500 }))).sessions?.find(x => x.key === key); } catch {}
-    const h = buildHistory(raw, sess); const all = h.messages; let end = all.length;
-    if (bf != null && bf !== "") { const ix = all.findIndex(m => m.id === bf); if (ix >= 0) end = ix; else if (/^\d+$/.test(bf)) end = Math.min(all.length, +bf); else throw httpErr(400, "before 无效（消息 id 或序号）"); }
-    const start = Math.max(0, end - limit); const page = chatAttIdx.merge(key, all.slice(start, end).map((m, k) => ({ ...m, index: start + k })));
-    return { ...h, messages: page, windowCount: all.length, gatewayHasMore: !!raw.hasMore, hasMore: start > 0 || !!raw.hasMore, nextBefore: start > 0 ? (all[start].id ?? String(start)) : null };
+    const h = buildHistory(raw, sess), all = h.messages;
+    const around = u.searchParams.get("around"), after = u.searchParams.get("after");
+    if ([bf, around, after].filter(Boolean).length > 1) throw httpErr(400, "请只指定一个历史游标");
+    const cursorIndex = (value, exact = false) => {
+      const index = all.findIndex(m => m.id != null && String(m.id) === value);
+      if (index >= 0) return index;
+      // before / after retain the index fallback for records with no gateway ID.
+      if (!exact && /^\d+$/.test(value)) return Math.min(all.length, +value);
+      throw httpErr(exact ? 404 : 400, "消息不在当前历史窗口内");
+    };
+    let end = bf ? cursorIndex(bf) : all.length, start = Math.max(0, end - limit);
+    if (around) {
+      const hit = cursorIndex(around, true);
+      start = Math.max(0, Math.min(hit - Math.floor(limit / 2), all.length - limit));
+      end = Math.min(all.length, start + limit);
+    } else if (after) {
+      start = Math.min(all.length, cursorIndex(after) + 1);
+      end = Math.min(all.length, start + limit);
+    }
+    const page = chatAttIdx.merge(key, all.slice(start, end).map((m, k) => ({ ...m, index: start + k })));
+    const cursor = i => String(all[i]?.id ?? i);
+    return { ...h, messages: page, windowCount: all.length, gatewayHasMore: !!raw.hasMore,
+      hasMore: start > 0 || !!raw.hasMore, nextBefore: start > 0 ? cursor(start) : null,
+      nextAfter: end < all.length ? cursor(end - 1) : null };
   },
   "POST /api/send": async (u, b, req) => {
     const ups = upResolve(b.attachments, "chat"); if (!b.key || (!b.message?.trim() && !ups.length)) throw httpErr(400, "缺少会话或内容");
     if (ups.some(m => m.session !== b.key)) throw httpErr(403, "附件是为别的会话上传的");
-    const atts = ups.length ? chatAttachments(ups) : undefined; cache.clear();
-    const idem = crypto.randomUUID();
+    const atts = ups.length ? chatAttachments(ups) : undefined;
+    const idem = chatDeliveryId(b.requestId, ["chat", b.key, b.message || "", !!b.deliver, ups.map(m => m.id)]);
     const r = await call("chat.send", { sessionKey: b.key, message: b.message || "", deliver: !!b.deliver, idempotencyKey: idem, ...(atts ? { attachments: atts } : {}) }, ups.length ? 120000 : 30000);
+    dropCache("ss:", "hist:" + b.key);
     if (ups.length) { opLog(req, "chat.send.attachments", `${b.key} ${ups.map(m => m.id).join(",")}`, true); upMarkAttached(ups); chatAttIdx.add({ key: b.key, ts: Date.now(), idem, runId: r?.runId || null, text: String(b.message || ""), ids: ups.map(m => m.id) }); }
     return ups.length ? { ...r, attachments: ups.map(upPub) } : r;
   },
   "POST /api/abort": async (u, b) => call("chat.abort", { sessionKey: b.key }),
-  "POST /api/patch": async (u, b) => { const p = { key: b.key }; for (const k of ["model", "agentRuntime", "thinkingLevel", "label", "pinned", "fastMode"]) if (k in b) p[k] = b[k]; cache.clear(); return call("sessions.patch", p); },
+  "POST /api/patch": async (u, b) => patchSession(b),
   "GET /api/models": async u => {
     const key = u?.searchParams.get("sessionKey")?.trim();
-    return key ? readModelCatalog(call, key) : cached("models", 60e3, () => readModelCatalog(call));
+    if (!key) return cached("models", 60e3, () => readModelCatalog(call));
+    const [catalog, selection] = await Promise.all([readModelCatalog(call, key), readSessionSelection(key).catch(() => null)]);
+    catalog.sessionSelection = selection;
+    const agentId = lunaSessionAgent(key);
+    if (!agentId || /(^|:)acp(:|$)/i.test(key) || !canOfferLunaSubscriptionOff(catalog)) return catalog;
+    const available = await cached("luna-subscription-off:" + agentId, 15e3,
+      async () => Boolean(await readLunaSubscriptionProfile(agentId))).catch(() => false);
+    return available ? { ...catalog, lunaSubscriptionOffAvailable: true } : catalog;
   },
   "GET /api/usage/openai-api": async () => openaiApiUsage(),
   "GET /api/usage": async () => cached("usage", 120e3, async () => { const [u, c, mi, oa] = await Promise.all([call("usage.status").then(redact), claudeUsage(), mimoUsage(), openaiApiUsage()]); const providers = (u.providers || []).filter(p => p.provider !== "anthropic"); providers.push(c); const xi = providers.findIndex(p => p.provider === "xiaomi-token-plan"); if (xi >= 0) providers[xi] = { ...providers[xi], ...mi }; else providers.push({ provider: "xiaomi-token-plan", displayName: "Xiaomi MiMo Token Plan", ...mi }); const oi = providers.findIndex(p => p.provider === "openai"); if (oi >= 0) providers.splice(oi + 1, 0, oa); else providers.push(oa); return { ...u, providers }; }),

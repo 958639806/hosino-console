@@ -19,3 +19,13 @@ test('UI shows TTL interval, Fast reference and genuine source gaps explicitly',
 });
 test('old backend cannot be mislabeled an API equivalent estimate',()=>{const h=render({totals:{totalCost:16}});assert.match(h,/旧版统计/);assert.match(h,/尚未统一/);});
 test('overview exposes stale real snapshot rather than silently presenting it fresh',()=>{const h=render({billingMode:'api-equivalent',refresh:{status:'stale',ttlMs:120000},updatedAt:Date.parse('2026-11-14T11:00Z'),totals:{totalCost:16,totalCostUpper:16}});assert.match(h,/旧快照/);assert.match(h,/120 秒/);assert.match(h,/SGT/);});
+test('unpriced usage is not zero, and paid and known-free entries retain their amount', () => {
+  const missing = { totalTokens: 19000, pricedEntries: 0, missingCostEntries: 1, totalCost: 0 };
+  const value = totals => render({ billingMode: 'api-equivalent', totals, daily: [{ ...totals, date: '2026-12-12' }] });
+  const unknown = value(missing);
+  assert.match(unknown, /class="big tnum">无法计算</);
+  assert.match(unknown, /title="2026-12-12 无法计算"/);
+  assert.doesNotMatch(unknown, /暂无已记录用量|\$0\.00/);
+  assert.match(value({ ...missing, pricedEntries: 1, missingCostEntries: 0 }), /<\/span>0\.00<small>/);
+  assert.match(value({ ...missing, pricedTokens: 100, totalCost: 0.000001 }), /<\/span>0\.000001<small>/);
+});

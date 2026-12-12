@@ -24,7 +24,7 @@ function fakeFetch(routes) {
 
 const healthyRoutes = {
   "http://127.0.0.1:8080/health": { status: 200, body: { status: "ok" } },
-  "https://api.ume.wiki/health": { status: 200, body: { status: "ok" } },
+  "https://relay.example.test/health": { status: 200, body: { status: "ok" } },
   "http://127.0.0.1:8080/api/v1/settings/public": { status: 200, body: { code: 0, data: { version: "0.2.28" } } },
 };
 
@@ -37,6 +37,7 @@ test("parses multi-unit systemctl show output", () => {
 test("all healthy: status ok, memory limit falls back to 1G, version from public settings", async () => {
   const calls = [];
   const svc = createSub2apiStatusService({
+    publicUrl: "https://relay.example.test",
     run: async (cmd, args) => { calls.push([cmd, ...args]); return { e: null, o: show({ restarts: "2" }) }; },
     fetchImpl: fakeFetch(healthyRoutes),
     bootUptimeSec: () => 4600,
@@ -56,13 +57,14 @@ test("all healthy: status ok, memory limit falls back to 1G, version from public
   assert.equal(r.health.public.ok, true);
   assert.equal(r.dependencies.postgresql.unit, "postgresql@18-main");
   assert.equal(r.dependencies.redis.active, true);
-  assert.equal(r.publicUrl, "https://api.ume.wiki");
+  assert.equal(r.publicUrl, "https://relay.example.test");
   assert.equal(r.sampledAt, 1_800_000_000_000);
   assert.equal(r.cacheTtlSec, 30);
 });
 
 test("systemd MemoryMax is used when it is a finite limit", async () => {
   const svc = createSub2apiStatusService({
+    publicUrl: "https://relay.example.test",
     run: async () => ({ e: null, o: show({ max: "536870912" }) }),
     fetchImpl: fakeFetch(healthyRoutes),
   });
@@ -73,8 +75,9 @@ test("systemd MemoryMax is used when it is a finite limit", async () => {
 
 test("stopped sub2api, bad public health and missing postgres make status bad", async () => {
   const svc = createSub2apiStatusService({
+    publicUrl: "https://relay.example.test",
     run: async () => ({ e: null, o: show({ sub: ["loaded", "failed", "failed"], pg: ["not-found", "inactive", "dead"] }) }),
-    fetchImpl: fakeFetch({ ...healthyRoutes, "https://api.ume.wiki/health": { status: 502, body: null } }),
+    fetchImpl: fakeFetch({ ...healthyRoutes, "https://relay.example.test/health": { status: 502, body: null } }),
   });
   const r = await svc.getStatus();
   assert.equal(r.status, "bad");
@@ -91,6 +94,7 @@ test("stopped sub2api, bad public health and missing postgres make status bad", 
 test("probe timeout is reported as timeout, not a crash", async () => {
   const timeout = Object.assign(new Error("t"), { name: "TimeoutError" });
   const svc = createSub2apiStatusService({
+    publicUrl: "https://relay.example.test",
     run: async () => ({ e: "Failed to connect to bus", o: "" }),
     fetchImpl: fakeFetch({ ...healthyRoutes, "http://127.0.0.1:8080/health": timeout }),
   });
@@ -103,6 +107,7 @@ test("probe timeout is reported as timeout, not a crash", async () => {
 test("results are cached for the TTL and shared between concurrent callers", async () => {
   let t = 0, runs = 0;
   const svc = createSub2apiStatusService({
+    publicUrl: "https://relay.example.test",
     run: async () => { runs++; return { e: null, o: show() }; },
     fetchImpl: fakeFetch(healthyRoutes),
     now: () => t,
@@ -120,6 +125,7 @@ test("results are cached for the TTL and shared between concurrent callers", asy
 
 test("when systemctl itself fails, units are unknown rather than reported as stopped", async () => {
   const svc = createSub2apiStatusService({
+    publicUrl: "https://relay.example.test",
     run: async () => ({ e: "Failed to connect to bus", o: "" }),
     fetchImpl: fakeFetch(healthyRoutes),
   });
@@ -127,4 +133,29 @@ test("when systemctl itself fails, units are unknown rather than reported as sto
   assert.equal(r.status, "bad");
   assert.deepEqual(r.issues, ["读取 systemd 状态失败"]);
   assert.equal(r.service.found, null);
+});
+
+test("no public endpoint means local checks only, with no false outage", async () => {
+  for (const publicUrl of [null, "", "http://relay.example.test", "https://relay.example.test/path", "https://user@relay.example.test"]) {
+    const fetchImpl = fakeFetch(healthyRoutes);
+    const service = createSub2apiStatusService({
+      publicUrl, fetchImpl, run: async () => ({ e: null, o: show() }),
+    });
+    const result = await service.getStatus();
+    assert.equal(result.publicUrl, null);
+    assert.equal(result.health.public.configured, false);
+    assert.equal(result.status, "ok");
+    assert.deepEqual(fetchImpl.calls, ["http://127.0.0.1:8080/health", "http://127.0.0.1:8080/api/v1/settings/public"]);
+  }
+});
+
+test("uses the configured HTTPS origin, including its port", async () => {
+  const url = "https://relay.example.test:8443";
+  const fetchImpl = fakeFetch({ ...healthyRoutes, [url + "/health"]: { status: 200, body: { status: "ok" } } });
+  const result = await createSub2apiStatusService({
+    publicUrl: url + "/", fetchImpl, run: async () => ({ e: null, o: show() }),
+  }).getStatus();
+  assert.equal(result.publicUrl, url);
+  assert.equal(result.health.public.ok, true);
+  assert.ok(fetchImpl.calls.includes(url + "/health"));
 });

@@ -6,7 +6,8 @@ import { mountConversationLab } from "../public/conversation-lab.js";
 
 const endpoint = "/api/fun/conversation-lab";
 const group = "A".repeat(32), other = "B".repeat(32);
-const keys = ["recall","selective","interrupt","emotion","relationship","nook","style","closing"];
+const keys = ["recall","selective","interrupt","emotion","relationship","nook","style","closing",
+  "nickname","preference","reunion","story","listen","boundary","audience","rps"];
 function sample() {
   return {
     revision: 3, settings:{
@@ -17,7 +18,8 @@ function sample() {
     groups:[{id:group,name:"茶话会 <img src=x>"},{id:other,name:"夜航"}],
     status:{installed:true,observedAt:null,humanlike:true,privateEnabled:false},
     recent:[{at:1797156480000, key:"recall",scope:"夜航",reason:"<iframe>又聊到游戏"}],
-    people:[{id:"person-1",name:"小雨 <img src=x>",scope:"茶话会",at:1797156480000,relationship:"auto",inferred:"friend",optOut:false}],
+    people:[{id:"person-1",name:"小雨 <img src=x>",scope:"茶话会",at:1797156480000,relationship:"auto",inferred:"friend",optOut:false,
+      facts:{nickname:"小雨 <svg onload=alert(1)>",preference:"奶茶少糖",boundary:true,listen:true,score:"2 胜 1 负 · 本场 1∶0"}}],
   };
 }
 async function fixture(fail) {
@@ -37,7 +39,7 @@ async function fixture(fail) {
     else {
       assert.equal(path,endpoint+"/person");
       const person=server.people.find(p=>p.id===payload.id);
-      if (payload.action==="reset") person.relationship="auto";
+      if (payload.action==="reset") {person.relationship="auto";delete person.facts;}
       else Object.assign(person,{relationship:payload.relationship,optOut:payload.optOut});
     }
     ++server.revision;
@@ -52,17 +54,26 @@ async function fixture(fail) {
     input:(sel,value)=>{const b=q(sel);b.value=String(value);b.dispatchEvent(new window.Event("input",{bubbles:true}));}};
 }
 
-test("all eight local examples are read-only and installation is distinct from observed activity",async()=>{
+test("all sixteen examples in four categories are read-only and installation is distinct from observed activity",async()=>{
   const {q,body,calls,click}=await fixture();
   assert.match(body.textContent,/已安装插件/);
   assert.match(body.textContent,/尚未收到事件/);
   assert.match(body.textContent,/私聊拟人未开/);
   assert.equal(q(".savebar").hidden,true);
-  for (const key of keys) {
-    await click("[data-feature="+key+"]");
-    assert.match(q(".ql-editor").textContent,/本地例句/);
-    assert.ok(q("[data-switch="+key+"]"));
+  const seen=[];
+  assert.match(q("[data-count]").textContent,/16 \/ 16/);
+  for (let i=0;i<4;i++) {
+    await click(`[data-category="${i}"]`);
+    const category=[...body.querySelectorAll("[data-feature]")];
+    assert.equal(category.length,4);
+    for (const {dataset:{feature:key}} of category) {
+      seen.push(key);
+      await click("[data-feature="+key+"]");
+      assert.match(q(".ql-editor").textContent,/本地例句/);
+      assert.ok(q("[data-switch="+key+"]"));
+    }
   }
+  assert.deepEqual(seen.sort(),[...keys].sort());
   await click("[data-pane=recent]");
   assert.match(q(".ql-content").textContent,/<iframe>又聊到/);
   assert.equal(q("iframe"),null);
@@ -73,14 +84,16 @@ test("draft survives selecting another behavior, tab changes and V3 redraw, then
   const {q,calls,click,input,mount,server}=await fixture();
   await click("[data-switch=enabled]");
   await click("[data-switch=private]");
-  await click("[data-switch=style]");
   input("[data-rate]",23);
+  await click('[data-category="1"]');
+  await click("[data-switch=style]");
   await click("[data-feature=interrupt]");
   input("[data-field=interruptMs]",199);
   await click("[data-ql=save]");
   assert.equal(calls.length,1);
   input("[data-field=interruptMs]",800);
   input("[data-field=cooldownMin]",12);
+  await click('[data-category="3"]');
   await click("[data-feature=emotion]");
   input("[data-field=emotionMinutes]",45);
   await click("[data-ql=groups]");
@@ -127,6 +140,12 @@ test("relationship change and explicit reset only submit the opaque person id, a
   await click("[data-pane=people]");
   await click("[data-person]");
   assert.equal(q("aside img"),null);
+  assert.equal(q(".ql-facts svg"),null);
+  assert.match(q(".ql-facts").textContent,/小雨 <svg/);
+  assert.match(q(".ql-facts").textContent,/奶茶少糖/);
+  assert.match(q(".ql-facts").textContent,/暂不调侃/);
+  assert.match(q(".ql-facts").textContent,/先听对方倾诉/);
+  assert.match(q(".ql-facts").textContent,/2 胜 1 负/);
   await click("[data-role=banter]");await click("[data-switch=opt]");await click("[data-commit]");
   assert.deepEqual(calls.at(-1).payload,{id:"person-1",revision:3,action:"set",relationship:"banter",optOut:true,confirm:true});
   await click("[data-person]");
@@ -136,6 +155,23 @@ test("relationship change and explicit reset only submit the opaque person id, a
   allow(true);await click("[data-ql=reset]");
   assert.deepEqual(calls.at(-1).payload,{id:"person-1",revision:4,action:"reset",confirm:true});
   assert.ok(server.people[0].optOut);
+  await click("[data-person]");assert.equal(q(".ql-facts"),null);
+  assert.match(q(".ql-nofacts").textContent,/还没有/);
+});
+
+test("new feature switches and parameters persist across categories while previewing never plays a real game", async()=>{
+  const {q,click,input,calls,server}=await fixture();
+  await click('[data-category="2"]');await click("[data-switch=nickname]");
+  assert.equal(q('[data-category="2"] small').textContent,"3/4");
+  await click('[data-category="3"]');assert.match(q(".ql-editor").textContent,/清空猜拳战绩/);
+  input("[data-field=probability]",82);input("[data-field=cooldownMin]",2);
+  await click('[data-category="0"]');await click("[data-switch=story]");
+  assert.match(q("[data-count]").textContent,/14 \/ 16/);assert.equal(calls.length,1);
+  await click("[data-ql=save]");
+  assert.deepEqual(server.settings.features.rps,{enabled:true,probability:82,cooldownMin:2});
+  assert.equal(server.settings.features.nickname.enabled,false);
+  assert.equal(server.settings.features.story.enabled,false);
+  assert.equal(calls.length,2);
 });
 
 test("failed loading retries, quiet-window failures keep drafts and concurrent clicks post once",async()=>{

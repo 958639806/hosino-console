@@ -3,12 +3,21 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID, createHash } from "node:crypto";
+import { socialFacts, socialReasons } from "./conversation-social.mjs";
+import { rpsFacts, rpsReasons } from "./conversation-rps.mjs";
+export { planSocial } from "./conversation-social.mjs";
+export { planRps } from "./conversation-rps.mjs";
 
 export const LAB = "conversation-lab.json", OBS = "conversation-observed.json", LIFE = "conversation-nook.json";
-export const MARK = "HOSINO-QQ-CONVERSATION v1";
-const presets = { recall:[35,120], selective:[70,0], interrupt:[100,0], emotion:[70,5],
+export const MARK = "HOSINO-QQ-CONVERSATION v2";
+const original = { recall:[35,120], selective:[70,0], interrupt:[100,0], emotion:[70,5],
   relationship:[70,10], nook:[25,60], style:[100,0], closing:[100,0] };
+const additions = { nickname:[100,20], preference:[80,15], reunion:[85,1440], story:[95,0],
+  listen:[100,0], boundary:[100,0], audience:[55,5], rps:[100,0] };
+const presets = { ...original, ...additions };
 export const keys = Object.keys(presets);
+const extraReasons = new Set([...socialReasons,...rpsReasons,"明确要求停止调侃","本人允许重新开玩笑","尊重之前的玩笑边界",
+  "旁观群友分享喜讯","旁观群友互相约定","旁观群友间的玩笑","识别对话对象"]);
 const roles = ["auto","new","friend","banter","tech"];
 const safeReason = /^(?:日常闲聊|群友之间的闲聊|对方准备结束聊天|私聊道别已送达，短应声收尾|道别后的简短应声|同一人刚刚改口，接最新一句|主人紧接着改口，合并两句闲聊|主人追加更正，接最新一句|再次聊到(?:音乐|游戏|影视|阅读|咖啡|美食|植物|出游|运动|小动物)|小窝(?:正在休息|摸头|投喂|读书|陪玩|醒来|夜深)|刚收到夸奖|之前被轻轻调侃|对方刚提到疲惫|尊重称呼和玩笑边界|手动选择相处方式|多日自然交流|还在熟悉)$/u;
 const record = x => x && typeof x === "object" && !Array.isArray(x);
@@ -79,6 +88,12 @@ export function readConfig(dir) {
   try {
     if (c.version!==1 || !record(c.overrides) || !Number.isSafeInteger(c.revision) || c.revision<1 ||
       !Number.isSafeInteger(c.lifeEpoch) || c.lifeEpoch<0 || Object.keys(c.overrides).length>1024) throw Error();
+    // A complete v1 configuration keeps its old behavior. Do not silently opt existing groups into new features.
+    const old=c.settings?.features;
+    if (record(old) && Object.keys(old).length===Object.keys(original).length && Object.keys(original).every(k=>Object.hasOwn(old,k))) {
+      const fresh=defaults().features;
+      for (const key of Object.keys(additions)) old[key]={...fresh[key],enabled:false};
+    }
     c.settings=settingsOf(c.settings);
     for (const [id,p] of Object.entries(c.overrides)) {
       if (!idOK(id) || !roles.includes(p.relationship) || typeof p.optOut!=="boolean" ||
@@ -102,7 +117,7 @@ export function gateInstalled(configFile,defaultGate) {
     const p=JSON.parse(fs.readFileSync(configFile,"utf8"))?.plugins?.load?.paths;
     const explicit=Array.isArray(p) && p.find(v=>typeof v==="string" && path.isAbsolute(v) && path.basename(v)==="qq-group-followup-gate");
     const dir=explicit || defaultGate;
-    return ["conversation-runtime.mjs","conversation-policy.mjs","conversation-lab.mjs"].every(f=>fs.statSync(path.join(dir,f)).isFile()) &&
+    return ["conversation-runtime.mjs","conversation-policy.mjs","conversation-lab.mjs","conversation-rps.mjs","conversation-social.mjs","conversation-etiquette.mjs"].every(f=>fs.statSync(path.join(dir,f)).isFile()) &&
       fs.readFileSync(path.join(dir,"index.js"),"utf8").includes(MARK);
   } catch { return false; }
 }
@@ -127,14 +142,20 @@ export function createConversationLab({dir,humanlike,aliases=()=>({}),groups=()=
       }
     }
     const scope=g=>g ? names.get(g.toUpperCase()) || "群聊" : "主人私聊";
+    const at=now();
     const people=Object.entries(o.people).map(([id,p])=>{
       const custom=c.overrides[id], reset=custom && p.epoch!==custom.epoch;
+      const facts=reset || custom?.optOut ? {} : {
+        ...socialFacts(p.state?.social || {},at), ...rpsFacts(p.rps || {},at),
+        ...(p.state?.boundary===true ? {boundary:true} : {}),
+      };
       return {id,at:p.at,scope:scope(p.group),name:p.group ? peopleNames.get(p.alias) || "群友 · "+id.slice(-6) : "主人",
+        ...(Object.keys(facts).length ? {facts} : {}),
         inferred:reset ? "new" : p.inferred,relationship:custom?.relationship || "auto",optOut:custom?.optOut===true};
     }).sort((a,b)=>b.at-a.at);
     const recent=o.recent.filter(r=>keys.includes(r?.key) && idOK(r.id) && o.people[r.id] &&
       r.epoch===o.people[r.id].epoch && !c.overrides[r.id]?.optOut && r.epoch===(c.overrides[r.id]?.epoch || 0) &&
-      Number.isSafeInteger(r.at) && typeof r.reason==="string" && safeReason.test(r.reason))
+      Number.isSafeInteger(r.at) && typeof r.reason==="string" && (safeReason.test(r.reason) || extraReasons.has(r.reason)))
       .slice(0,32).map(r=>({at:r.at,key:r.key,scope:scope(o.people[r.id].group),reason:r.reason.slice(0,64)}));
     return {revision:c.revision,settings:c.settings,groups:[...names].map(([id,name])=>({id,name})),people,recent,
       status:{installed:installed(),observedAt:Number.isSafeInteger(o.at)?o.at:null,humanlike:h?.enabled===true,privateEnabled:privateEnabled(h)}};

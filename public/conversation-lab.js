@@ -26,7 +26,30 @@ const features = {
     demo: ["终于赶上最后一班车了！", "好险！差点就得跟站台过夜了。"] },
   closing: { title: "自然收尾", icon: "moon", summary: "话说完了，就让聊天停在这里", tip: "在能认出上下文的情况下，收尾后的短应答可以不再接话。新问题仍然照常处理。",
     demo: ["先去休息啦。", "嗯，晚安。", "好。", null], silence: "这段对话到这里就好", field: ["closingMinutes","收尾判断窗口",1,120,"分钟"] },
+  nickname: { title: "专属称呼", icon: "quote", summary: "本人说想怎么被叫，才记下来", tip: "只记本人直接告诉星野的简短称呼，最多保留 30 天。说「别再这么叫我」可清除称呼。",
+    demo: ["以后叫我小雨。", "好呀，小雨。"] },
+  preference: { title: "记住口味", icon: "heart", summary: "聊到饮料时，想起对方的偏好", tip: "只记本人明确说过的奶茶、咖啡口味，最多保留 30 天。说「忘记我的口味」可以清除。",
+    demo: ["奶茶我喜欢少糖。", "记住啦，少糖派的。"] },
+  reunion: { title: "久别重逢", icon: "clock", summary: "熟面孔回来，顺口打声招呼", tip: "之前至少有两天、三次互动的熟人，间隔 7 到 30 天回来时，星野会偶尔打声招呼，不追问行踪。",
+    demo: ["冒个泡，大家晚上好。", "哟，好久不见！给你留个位。"] },
+  story: { title: "等你报喜", icon: "book", summary: "听到新进展，接上之前的话题", tip: "提过比赛、面试、烘焙等计划后，等本人在同一段会话里说进展。只接已说出的结果，不主动催问。",
+    demo: ["上次说的比赛，我拿了第一名！", "真拿第一啦！这回得给你鼓个掌。"] },
+  listen: { title: "先听我说", icon: "chat", summary: "只想吐槽时，先把建议收起来", tip: "明确说只想吐槽后，接下来 15 分钟先听着，少给解决方案。后来主动求助，照常帮忙。",
+    demo: ["今天真累，我只想吐槽。", "嗯，我听着。你慢慢说。"] },
+  boundary: { title: "玩笑刹车", icon: "shield", summary: "说了别损我，就把玩笑收住", tip: "说「别损我」或「别玩梗」后，星野收起调侃。等本人明确说「可以开玩笑了」再恢复。",
+    demo: ["今天别损我了。", "好，今天认真听你说。"] },
+  audience: { title: "围观接梗", icon: "people", summary: "听出群友在互逗，不抢别人的话", tip: "只在群里用。看出话是说给别人的，就在旁边听着，有机会再轻轻接个梗，不替当事人回答。",
+    demo: ["小陈，你又把闹钟按掉了吧哈哈哈。", "闹钟申请调岗了。"] },
+  rps: { title: "猜拳记分", icon: "play", summary: "石头剪刀布，记住你俩的比分", tip: "三局两胜，平局重出。开局后 3 分钟内可接「我出剪刀」。说「星野，猜拳战绩」或「星野，清空猜拳战绩」，只查看或清除你在这段会话里的战绩。",
+    demo: ["星野，猜拳，我出石头。", "我出剪刀！这局你赢。现在 1∶0，接着出吧。"] },
 };
+const categories = [
+  ["熟人记忆", ["recall","preference","story","reunion"]],
+  ["聊天节奏", ["interrupt","selective","style","closing"]],
+  ["相处分寸", ["nickname","relationship","listen","boundary"]],
+  ["趣味互动", ["rps","audience","nook","emotion"]],
+];
+const categoryOf = key => categories.findIndex(([,items])=>items.includes(key));
 const keys = Object.keys(features);
 const idPattern = /^[0-9A-F]{32}$/;
 const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
@@ -57,7 +80,11 @@ function runtime(data) {
 }
 
 function behaviorList(settings, selected) {
-  return `<div class="ql-columns"><div class="ql-choices">${keys.map((key,i) => {
+  const current = categoryOf(selected);
+  return `<div class="ql-columns"><div class="ql-menu">
+    <div class="ql-categories" role="group" aria-label="行为分类">${categories.map(([title,items],i) =>
+      `<button type="button" data-category="${i}" aria-pressed="${current===i}" title="${items.map(k=>features[k].title).join("、")}">${title}<small></small></button>`).join("")}</div>
+    <div class="ql-choices">${categories[current][1].map((key,i) => {
     const item = features[key];
     return `<div class="ql-choice" style="order:${i*2}" data-selected="${key === selected}">
       <button class="ql-show" type="button" data-feature="${key}" aria-pressed="${key === selected}">
@@ -65,7 +92,7 @@ function behaviorList(settings, selected) {
         <span><b>${item.title}</b><small>${item.summary}</small></span>
       </button>${toggle(key,item.title,settings.features[key].enabled)}
     </div>`;
-  }).join("")}</div><section class="ql-editor" aria-label="行为示例与参数"></section></div>`;
+  }).join("")}</div></div><section class="ql-editor" aria-label="行为示例与参数"></section></div>`;
 }
 
 function preview(settings,key) {
@@ -97,6 +124,18 @@ function peopleView(people) {
         <span class="ql-grow"><b>${esc(p.name || "未命名")}</b><small>${esc(p.scope)} · ${when(p.at)}</small></span>
         <span>${esc(p.optOut ? "已退出" : role)}${ic("chev")}</span></button>`;
     }).join("") || `<div class="ql-empty">${ic("people")}<b>还没有相处记录</b><p>范围内有符合条件的 QQ 互动后，再来看看吧。</p></div>`}</div>`;
+}
+function personFacts(facts = {}) {
+  const entries = [
+    ["专属称呼", facts?.nickname],
+    ["口味偏好", facts?.preference],
+    ["玩笑刹车", facts?.boundary === true && "暂不调侃"],
+    ["先听我说", facts?.listen === true && "先听对方倾诉"],
+    ["猜拳战绩", facts?.score],
+  ].filter(([,value]) => typeof value === "string" && value.trim());
+  if (!entries.length) return '<p class="ql-explain ql-nofacts">这段会话还没有记下称呼、口味、聊天偏好或猜拳战绩。</p>';
+  return `<dl class="ql-facts" aria-label="这段会话的记录">${entries.map(([name,value]) =>
+    `<div><dt>${name}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>`;
 }
 function recentView(recent) {
   return `<p class="ql-explain">按新加坡时间展示网关记录的判断原因。触发一项行为不代表 QQ 已经发出消息。</p>
@@ -176,7 +215,7 @@ export async function mountConversationLab(body, {request, toast, confirmDialog,
   const posting = async (part, payload) => validate(await request("POST",endpoint+"/"+part,{confirm:true, revision:data.revision, ...payload}));
   function renderEditor() {
     const editor = q(".ql-editor");
-    editor.style.setProperty("--ql-order",String(keys.indexOf(selected)*2+1));
+    editor.style.setProperty("--ql-order",String(categories[categoryOf(selected)][1].indexOf(selected)*2+1));
     editor.innerHTML = preview(draft,selected);
     const canvas = editor.querySelector("canvas");
     const ctx = canvas?.getContext?.("2d");
@@ -186,10 +225,19 @@ export async function mountConversationLab(body, {request, toast, confirmDialog,
       b.setAttribute("aria-pressed",on); b.closest(".ql-choice").dataset.selected=on;
     });
   }
+  function counts() {
+    const count = ids => ids.filter(k=>draft.features[k].enabled).length;
+    q("[data-count]").textContent = `${count(keys)} / ${keys.length} 项已选`;
+    root.querySelectorAll("[data-category]").forEach(b => {
+      const [name,items] = categories[+b.dataset.category];
+      b.querySelector("small").textContent=`${count(items)}/${items.length}`;
+      b.setAttribute("aria-label",`${name}，已选 ${count(items)} 项，共 ${items.length} 项`);
+    });
+  }
   function sync() {
     q(".savebar").hidden = !dirty() && !q('[data-field][aria-invalid="true"]');
     q("[data-groups]").textContent = draft.groups.length ? `已选 ${draft.groups.length} 个群` : "未选群";
-    q("[data-count]").textContent = `${keys.filter(k=>draft.features[k].enabled).length} / ${keys.length} 项已选`;
+    counts();
     const summary = !draft.enabled ? "实验室未启用，可先调整参数。" :
       !draft.private && !draft.groups.length ? "还没有选择生效范围。" :
       !data.status.installed ? "设置可保存，待网关安装插件。" :
@@ -201,7 +249,7 @@ export async function mountConversationLab(body, {request, toast, confirmDialog,
   function drawPane() {
     root.querySelectorAll("[data-pane]").forEach(b => b.setAttribute("aria-pressed",b.dataset.pane===tab));
     q(".ql-content").innerHTML = tab==="behaviors" ? behaviorList(draft,selected) : tab==="people" ? peopleView(data.people) : recentView(data.recent);
-    if (tab==="behaviors") renderEditor();
+    if (tab==="behaviors") { renderEditor(); counts(); }
   }
   function draw() {
     root.innerHTML = `<header class="ql-header">
@@ -275,6 +323,7 @@ export async function mountConversationLab(body, {request, toast, confirmDialog,
     const title=esc(p.name || "未命名");
     const choices=Object.entries(roles).map(([key,t]) => `<button type="button" data-role="${key}" aria-pressed="${role===key}">${t}</button>`).join("");
     sheet(panel("相处方式",`<p class="ql-who"><b>${title}</b><span>${esc(p.scope)}</span></p>
+      ${personFacts(p.facts)}
       <div class="ql-roles" role="group" aria-label="相处方式">${choices}</div>
       <p class="ql-explain">自动判断为${esc(roles[p.inferred] || "暂无结论")}。修改只影响相处语气。</p>
       <div class="ql-opt"><span>退出这段关系的学习</span>${toggle("opt","退出这段关系的学习",optOut)}</div>
@@ -294,7 +343,7 @@ export async function mountConversationLab(body, {request, toast, confirmDialog,
       }; });
       const apply=async action=>{
         if (busy || (action==="set" && !changed())) return;
-        if (action==="reset" && !await confirmDialog({title:"重置这段关系？",body:`清除「${title}」在${esc(p.scope)}的学习记录和指定关系，保留已保存的退出选择。其他人和会话不受影响。`,ok:"确认重置",danger:true})) return;
+        if (action==="reset" && !await confirmDialog({title:"重置这段关系？",body:`清除「${title}」在${esc(p.scope)}的学习记录、指定关系、称呼、口味、聊天偏好和猜拳战绩。保留已保存的退出选择。其他人和会话不受影响。`,ok:"确认重置",danger:true})) return;
         if (busy || !el.isConnected || !mounted()) return;
         setBusy(true); err.textContent="";
         el.querySelectorAll("button").forEach(b=>{b.disabled=true;});
@@ -329,11 +378,16 @@ export async function mountConversationLab(body, {request, toast, confirmDialog,
   };
   root.onclick=async e=>{
     const b=e.target.closest("button"); if (!b || busy || b.disabled) return;
-    const {feature, switch:sw, person, pane, ql:action}=b.dataset;
+    const {feature, switch:sw, person, pane, category, ql:action}=b.dataset;
     if (action==="retry") return start();
     if (action==="revert") return adopt(data);
     if (!valid()) return;
-    if (feature) {
+    if (category != null) {
+      if (+category === categoryOf(selected)) return;
+      selected=categories[+category][1][0];
+      drawPane();
+      q(`[data-category="${category}"]`).focus({preventScroll:true});
+    } else if (feature) {
       if (selected===feature) return;
       selected=feature; renderEditor();
       if (root.clientWidth && root.clientWidth<=690) {

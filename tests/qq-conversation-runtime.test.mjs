@@ -118,11 +118,13 @@ test("topic recall and emotion survive restart only within the same account, sen
 test("never suggest silence for an owner, a direct mention, a question or work; avoid forced followups",t=>{
   const {turn,rt,lab}=setup(t);
   assert.match(turn("小陈，楼下见！").hint(),/让他们聊/);
+  assert.match(turn("嗯").hint(),/让他们聊/);
   assert.doesNotMatch(turn("嗯",{u:owner}).hint(),/让他们聊/);
   assert.doesNotMatch(turn("嗯",{target:"self"}).hint(),/让他们聊/);
   for(const s of ["嗯？","帮我修一下代码","给我发语音","/stop","我不想活了","今天血压有点高，怎么办？"])
     assert.equal(turn(s).hint(),undefined);
   rt.flush();assert.ok(lab.view().recent.some(x=>x.key==="selective"));
+  assert.ok(lab.view().recent.some(x=>x.key==="audience"));
 });
 
 test("only delivered farewells can quiet a single private ack; fresh questions are never swallowed",t=>{
@@ -232,4 +234,101 @@ test("a short follow-up outside the private merge window gets a contextual hint 
   const a=dm("晚上喝奶茶吧。");a.hint();a.sent("好呀。");
   advance(4000);assert.match(dm("说错了，是柠檬茶。").hint(),/最新一句/);
   assert.equal(dm("说错了，帮我查下故障。").hint(),undefined);
+});
+
+test("personal facts require the right speaker and cannot be replayed in another group, account or private chat",t=>{
+  const {turn,rt,lab,advance}=setup(t);
+  const direct=(text,options={})=>turn(text,{target:"self",...options}).hint();
+  assert.match(direct("以后叫我小雨"),/小雨/);
+  direct("奶茶我喜欢少糖");
+  advance(120000);
+  assert.match(direct("我在买奶茶"),/少糖/);
+  for(const opts of [{g:group2},{g:null},{u:other},{a:"second"}])
+    assert.doesNotMatch(direct("我在买奶茶",opts)||"",/小雨|少糖/);
+  const bystander=turn("以后叫我小北",{target:"other"}).hint();
+  assert.doesNotMatch(bystander||"",/小雨|小北/);
+  rt.flush();
+  const v=lab.view(),p=v.people.find(p=>p.facts?.nickname==="小雨");
+  assert.equal(p.facts.preference,"奶茶少糖");
+  assert.ok(!JSON.stringify(v.recent).includes("小雨"));
+  direct("别再这么叫我");direct("忘掉我的口味");
+  rt.flush();assert.equal(lab.view().people.find(x=>x.id===p.id).facts,undefined);
+});
+
+test("a vent or an explicit no-jokes request outranks banter; only that user's invitation restores it",t=>{
+  const {turn,rt,lab,advance}=setup(t);
+  const dm=s=>turn(s,{g:null}).hint() || "";
+  dm("我来了");rt.flush();const view=lab.view();
+  lab.person({confirm:true,revision:view.revision,id:view.people[0].id,action:"set",relationship:"banter",optOut:false});
+  assert.match(dm("我来了"),/接梗/);
+  assert.match(dm("今天别损我了"),/停下调侃/);
+  assert.match(dm("我又来啦"),/别拿对方/);
+  assert.doesNotMatch(dm("今天又去喝茶"),/接梗/);
+  assert.match(dm("可以开玩笑了"),/允许再次/);
+  assert.match(dm("下班啦"),/接梗/);
+  assert.match(dm("今天好累，我只想吐槽"),/先接住/);
+  assert.match(dm("我只想吐槽，先别给我建议。"),/先接住/);
+  assert.doesNotMatch(dm("上班实在累"),/接梗|客服/);
+  advance(120000);assert.equal(dm("那你有什么建议？"),"");
+  assert.match(dm("已经好多了"),/接梗/);
+});
+
+test("progress and reappearance use elapsed time, no fabricated result and no cross-person updates",t=>{
+  const {turn,advance,rt,lab}=setup(t);
+  turn("周末我要去参加比赛").hint();advance(30*60000);
+  assert.doesNotMatch(turn("比赛拿奖了",{u:other}).hint()||"",/进展/);
+  assert.match(turn("比赛拿奖了").hint(),/进展/);
+  advance(86400000);turn("开心呀").hint();
+  advance(8*86400000);
+  assert.match(turn("好久没上线，今天来冒个泡").hint(),/好久不见/);
+  assert.equal(turn("好久没上线，帮我上线这个服务").hint(),undefined);
+  rt.flush();
+  assert.ok(lab.view().recent.some(r=>r.key==="story"));
+  assert.ok(lab.view().recent.some(r=>r.key==="reunion"));
+});
+
+test("only verified QQ game commands are handled once. Scores and recent reasons stay scoped across reloads",t=>{
+  const {turn,rt,lab,make,advance}=setup(t);
+  const play="星野，猜拳，我出石头";
+  for(const opts of [{attest:false},{target:"other"},{target:"unknown"}]) assert.equal(turn(play,opts).result,undefined);
+  assert.equal(turn("猜拳，我出石头",{u:owner}).result,undefined);
+  assert.equal(turn(play+"，再帮我查一下").result,undefined);
+  const first=turn(play);
+  assert.ok(first.result.handled);assert.match(first.result.text,/1∶0/);
+  assert.deepEqual(rt.dispatch(first.evt,first.ctx),{handled:true});
+  assert.equal(turn("我出石头",{u:other}).result,undefined);
+  assert.equal(turn("我出石头",{g:group2}).result,undefined);
+  advance(1000);assert.match(turn("我出石头").result.text,/1 胜 0 负/);
+  assert.equal(lab.view().people.find(p=>p.facts?.score)?.facts.score,"1 胜 0 负");
+  assert.match(turn("星野，猜拳战绩").result.text,/1 胜 0 负/);
+  const duplicate=make();duplicate.attest(first.attestParams);
+  assert.deepEqual(duplicate.dispatch(first.evt,first.ctx),{handled:true});duplicate.stop();
+  assert.match(turn("星野，清空猜拳战绩").result.text,/清空/);
+  assert.equal(lab.view().people.some(p=>p.facts?.score),false);
+  assert.ok(lab.view().recent.some(r=>r.key==="rps"));
+});
+
+test("a relationship reset discards nickname, preferences, joke boundaries and game state without affecting a peer",t=>{
+  const {turn,rt,lab}=setup(t);
+  const say=(s,u=peer)=>turn(s,{target:"self",u}).hint();
+  say("以后叫我小雨");say("我喝咖啡不加糖");say("别再损我了");say("以后叫我小北",other);
+  turn("星野，猜拳，我出石头");
+  rt.flush();const snap=lab.view(), p=snap.people.find(x=>x.facts?.nickname==="小雨");
+  assert.equal(p.facts.preference,"咖啡无糖");assert.equal(p.facts.boundary,true);assert.match(p.facts.score,/1∶0/);
+  const after=lab.person({revision:snap.revision,confirm:true,action:"reset",id:p.id});
+  assert.equal(after.people.find(x=>x.id===p.id).facts,undefined);
+  assert.ok(after.people.some(x=>x.facts?.nickname==="小北"));
+  assert.doesNotMatch(say("我正在喝咖啡")||"",/小雨|无糖|调侃/);
+  assert.equal(turn("我出剪刀").result,undefined);
+});
+
+test("disabled features do not collect new facts, game permissions and entering a new group never imply consent",t=>{
+  const {turn,rt,lab,settings,save}=setup(t);
+  for (const k of ["nickname","preference","listen","story","audience","rps"]) settings.features[k].enabled=false;
+  save();
+  assert.equal(turn("星野，猜拳，我出石头").result,undefined);
+  for(const s of ["以后叫我小雨","我喝咖啡不加糖","我只想吐槽","我明天去比赛"])turn(s,{target:"self"}).hint();
+  rt.flush();
+  assert.ok(lab.view().people.every(p=>!p.facts));
+  assert.ok(!lab.view().recent.some(r=>["nickname","listen","preference","rps","story"].includes(r.key)));
 });

@@ -31,8 +31,12 @@ import { OWNER as labOwner } from "./private-companion.mjs"; // ${MARK}`);
   const dispatch='        if ((!channels.has(channel) && !sk.includes("qqbot")) || !(event.isGroup || isGroupSessionKey(sk))) return;';
   out=sub(out,dispatch,`        if (sk==="agent:main:main" && channels.has(channel)) return lab.dispatch(event,ctx);
 ${dispatch}`);
-  out=sub(out,'        return; // full receive: let everything through',`        if (channels.has(channel)) lab.dispatch(event,ctx);
-        return; // full receive: let everything through`);
+  const onDispatch='        try { hsFun?.onDispatch(event, ctx); }';
+  out=sub(out,onDispatch,`        if (channels.has(channel)) {
+          const decision=lab.dispatch(event,ctx);
+          if (decision?.handled) return decision;
+        }
+${onDispatch}`);
   out=sub(out,'        let funP = ""; try {',`        const labHint=lab.prompt(_event,ctx);
         let funP = ""; try {`);
   out=sub(out,'hsFun?.hintPrivate?.(sk, ctx, { addressed: true, senderId:', 'hsFun?.hintPrivate?.(sk, ctx, { ...(labHint ? lab.choices(ctx) : {}), addressed: true, senderId:');
@@ -53,7 +57,11 @@ export function personaPatch(source) {
   // Only replace a duplicate legacy hint on the exact turn that received its more specific counterpart.
   let out=sub(source,'if (hlokp("lifeDay"))','if (!info.labLife && hlokp("lifeDay"))');
   out=sub(out,'if (hlokp("favourTone"))','if (!info.labTone && hlokp("favourTone"))');
-  return sub(out,'if (hlok("favourTone"))','if (!info.labTone && hlok("favourTone"))');
+  out=sub(out,'if (hlok("favourTone"))','if (!info.labTone && hlok("favourTone"))');
+  const groupRule='    const hlok = (f) => hlOn(H, f, gk)';
+  out=sub(out,groupRule,'    if (info.labQuiet) return "";\n'+groupRule);
+  const privateRule='      const rules = [];\n      const hlokp =';
+  return sub(out,privateRule,'      if (info.labQuiet) return "";\n'+privateRule);
 }
 export function connectorPatch(source) {
   const ingress='  bot.use(__hsPcIngress());';
@@ -111,6 +119,9 @@ export function build(input,output) {
     "gate/fun-context.mjs":personaPatch(source["fun-context.mjs"]),
     "connector/dist/index.cjs":connectorPatch(source["index.cjs"]),
     "gate/conversation-lab.mjs":fs.readFileSync(path.join(here,"../../conversation-lab.mjs"),"utf8"),
+    "gate/conversation-rps.mjs":fs.readFileSync(path.join(here,"../../conversation-rps.mjs"),"utf8"),
+    "gate/conversation-social.mjs":fs.readFileSync(path.join(here,"../../conversation-social.mjs"),"utf8"),
+    "gate/conversation-etiquette.mjs":fs.readFileSync(path.join(here,"conversation-etiquette.mjs"),"utf8"),
     "gate/conversation-policy.mjs":fs.readFileSync(path.join(here,"conversation-policy.mjs"),"utf8"),
     "gate/conversation-runtime.mjs":sub(fs.readFileSync(path.join(here,"conversation-runtime.mjs"),"utf8"),'"../../conversation-lab.mjs"','"./conversation-lab.mjs"'),
   };

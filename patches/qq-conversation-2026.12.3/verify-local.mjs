@@ -18,7 +18,7 @@ try {
  for(const [name,sha] of Object.entries(manifest.digests))assert.equal(hash(fs.readFileSync(path.join(output,name))),sha);
  for(const [name,sha] of Object.entries(manifest.bases))assert.equal(hash(fs.readFileSync(path.join(active,name))),sha);
  fs.mkdirSync(gate);fs.mkdirSync(dir,{recursive:true});
- for(const name of ['order-state.mjs','fun-context.mjs','private-companion.mjs','package.json','index.js','conversation-runtime.mjs','conversation-lab.mjs','conversation-policy.mjs']){
+ for(const name of ['order-state.mjs','fun-context.mjs','private-companion.mjs','package.json','index.js','conversation-runtime.mjs','conversation-lab.mjs','conversation-policy.mjs','conversation-social.mjs','conversation-rps.mjs','conversation-etiquette.mjs']){
   const dest=path.join(gate,name),file=path.join(output,'gate',name);
   fs.copyFileSync(fs.existsSync(file)?file:path.join(active,name),dest);
  }
@@ -93,6 +93,14 @@ try {
  const task=await receive('帮我看看网关',true);assert.ok(!task.hint.includes('接话建议'));
  const file=await receive('我想听歌',true,{attachments:[{}]});assert.ok(!file.hint.includes('接话建议'));
  const stuck=await receive('今天抢到票了！');assert.equal((await stuck.send('好险。还有什么我可以帮助你的吗？'))?.payload?.text,'好险。');
+ const petName=await receive('以后叫我小雨',true);assert.ok(petName.hint.includes('小雨'));
+ const groupOnly=await receive('小陈，楼下见！');assert.ok(groupOnly.hint.includes('赴约')&&!groupOnly.hint.includes('小雨'));
+ const score=await receive('星野，猜拳，我出石头');assert.equal(score.result?.handled,true);assert.ok(score.result.text.includes('我出'));
+ const noPlay=await receive('星野，猜拳，我出石头，顺便看看服务器');assert.equal(noPlay.result,undefined);
+ const quiet=await receive('我只想吐槽，你先听我说',true);assert.ok(quiet.hint.includes('先接住')&&!quiet.hint.includes('OLD_TONE'));
+ const quietEnd=await receive('你有什么建议？',true);assert.ok(!quietEnd.hint.includes('先接住'));
+ const stop=await receive('今天别损我了',true);assert.ok(stop.hint.includes('停下调侃') && !stop.hint.includes('OLD_TONE'));
+ const resume=await receive('可以开玩笑了',true);assert.ok(resume.hint.includes('允许再次开玩笑'));
  const m1=transport('晚上喝奶茶吧。',true),m2=transport('说错了，是柠檬茶。',true);
  let proceeded=0;
  const r1=hooks[0](m1.params.ctx,()=>{proceeded++});await hooks[0](m2.params.ctx,()=>{proceeded++});await r1;
@@ -101,7 +109,7 @@ try {
  await call('gateway_stop',{},{});
  assert.equal(globalThis[Symbol.for('hosino.qqConversation.v1')],undefined);
  assert.equal(lab.view().people.length,2);
- console.log('PASS offline: actual patched gate registration + order binding + private ingress and envelope builder; original persona retained on other turns; duplicate legacy tone omitted; correction, confirmed closing, task, media exclusion, style, stop and cleanup.');
+ console.log('PASS offline: patched gate registration, order binding, private ingress, envelope builder, legacy tone, correction, closing, task and media exclusion, style, nickname, audience, game takeover, listening and boundaries, stop and cleanup.');
 } finally {
  for (const fn of byName.get('gateway_stop')||[]) {try{fn({},{})}catch{}}
  fs.rmSync(root,{recursive:true,force:true});

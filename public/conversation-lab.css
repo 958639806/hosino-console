@@ -46,6 +46,14 @@
 .ql-bar>[data-ql=refresh],.ql-x{width:42px;height:42px;display:grid;place-items:center;flex:none;color:var(--ql-copy);border-radius:50%}
 .ql-content{position:relative}
 .ql-columns{display:grid;align-items:start;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:16px}
+.ql-categories{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:2px 0 11px}
+.ql-categories button{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:58px;gap:1px;padding:4px 2px;border-radius:13px;background:var(--ql-paper);font-size:14px;white-space:nowrap;font-weight:600;color:var(--ql-copy)}
+.ql-categories small{font-size:11px;font-family:var(--mono);line-height:1.4;font-weight:500}
+.ql-categories button[aria-pressed=true]{background:var(--ql-brand);color:var(--card)}
+.ql-facts{display:grid;gap:6px;padding:12px 14px;line-height:1.6;margin:12px 0 4px;background:var(--ql-paper);border-radius:14px;font-size:13px}
+.ql-facts>div{display:grid;align-items:baseline;grid-template-columns:5.5em minmax(0,1fr);gap:10px}
+.ql-facts dt{color:var(--ql-copy)}.ql-facts dd{font-weight:650}
+.ql-sheet .ql-nofacts{margin-top:8px;padding-bottom:0}
 .ql-choices{display:grid;gap:3px}
 .ql-choice{border-radius:14px;padding:0 7px 0 0;gap:0;scroll-margin-top:200px}
 .ql-show{flex:1;padding:11px 12px;text-align:left;border-radius:14px}
@@ -111,13 +119,16 @@
 .ql-opt{border-top:1px solid var(--ql-line);min-height:56px}
 .ql-actions{margin-top:12px}
 @media (hover:hover){
+  .ql-categories button[aria-pressed=false]:hover{color:var(--ql-brand);background:var(--ql-tint)}
   .ql-choice:not([data-selected=true]):hover,.ql-person:hover,.ql-bar>[data-ql=refresh]:hover,.ql-x:hover,.ql-group-list button:hover,.ql-tabs button:hover{background:var(--ql-paper)}
   .ql-text:hover,.ql-scope button:hover span{color:var(--fg)}
 }
 @media (min-width:880px){[data-sheet^=conversation-] .sheet{border-radius:24px}}
 @container (max-width:690px){
   .ql-columns{display:flex;flex-direction:column;gap:3px;align-items:stretch}
-  .ql-choices{display:contents}
+  .ql-choices,.ql-menu{display:contents}
+  .ql-categories{margin:0 0 6px;gap:5px;order:-1}
+  .ql-categories button{font-size:13px;min-height:49px}
   .ql-columns .ql-editor{position:static;order:var(--ql-order)!important;grid-column:auto;margin:0 0 6px;background:var(--ql-paper);border-radius:15px;border-color:var(--ql-line)}
   .ql-columns .ql-number input{background:var(--card);font-size:16px}
   .ql-choice[data-selected=true]{margin-bottom:2px}
@@ -171,5 +182,7 @@
   .ql-scope span{font-size:11px}
   .ql-scope .ql-switch{width:40px}
   .ql-choice .ql-symbol{width:26px;height:28px}
+  .ql-categories{gap:3px}
+  .ql-categories button{font-size:12px;border-radius:10px}
 }
 @media (prefers-reduced-motion:reduce){:is(.ql-lab,.ql-sheet) *,:is(.ql-lab,.ql-sheet) *::after{transition:none!important}}

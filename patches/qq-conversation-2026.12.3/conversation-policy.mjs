@@ -13,8 +13,10 @@ const normalize = s => typeof s === "string" ? s.slice(0,4096).normalize("NFKC")
 
 export function classifyTurn(text) {
   const s = normalize(text);
+  // 「好久没上线」 is a returning person's greeting. A real request to deploy still wins.
+  const topic = s.replace(/(?:好久|很久|好多天|几天|一阵子|一个月|一周|半个月)没(?:有)?上线/g,"好久没来");
   return {
-    task: !s || text.length > 4096 || TECH.test(s) || MEDIA.test(s) || REQUEST.test(s) || CORRECTION.test(s) || BOUNDARY.test(s) || ACTION.test(s),
+    task: !s || text.length > 4096 || TECH.test(topic) || MEDIA.test(s) || REQUEST.test(s) || CORRECTION.test(s) || BOUNDARY.test(s) || ACTION.test(s),
     question: QUESTION.test(s),
     sensitive: SENSITIVE.test(s),
   };

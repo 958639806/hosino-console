@@ -80,6 +80,24 @@ test("a failed projection never acknowledges or commits an unseen configuration 
   assert.equal(readConfig(dir).revision,0);
 });
 
+test("only a complete saved eight-feature profile upgrades in memory, keeping all new behavior off", t => {
+  const {lab,dir,config}=setup(t);
+  lab.save(confirmed());
+  const cfg=readConfig(dir), list=Object.keys(cfg.settings.features);
+  assert.equal(list.length,16);
+  for (const k of list.slice(8)) delete cfg.settings.features[k];
+  cfg.settings.features.style.probability=27;
+  writeFile(config,cfg); const raw=fs.readFileSync(config);
+  const view=lab.view();
+  assert.equal(view.settings.features.style.probability,27);
+  assert.ok(list.slice(8).every(k=>view.settings.features[k].enabled===false));
+  assert.deepEqual(fs.readFileSync(config),raw);
+  assert.throws(()=>lab.save(confirmed(cfg.settings,1)),{http:400});
+  assert.equal(lab.save(confirmed(view.settings,1)).revision,2);
+  delete cfg.settings.features.recall;writeFile(config,cfg);
+  assert.throws(()=>lab.view(),{http:503});
+});
+
 test("behavior ranges and exact schemas reject partial, non-integer and unknown settings without writing", t => {
   const {lab,config}=setup(t);
   for (const [k,min,max] of [["emotionMinutes",5,1440],["interruptMs",200,2500],["closingMinutes",1,120]]) {
@@ -210,7 +228,7 @@ test("installation detection requires the marked gate and every conversation mod
   fs.mkdirSync(gate);
   fs.writeFileSync(path.join(gate,"index.js"),MARK);
   assert.equal(gateInstalled(cfg,path.join(dir,"unused")),false);
-  for (const name of ["conversation-runtime.mjs","conversation-policy.mjs","conversation-lab.mjs"]) fs.writeFileSync(path.join(gate,name),"");
+  for (const name of ["conversation-runtime.mjs","conversation-policy.mjs","conversation-lab.mjs","conversation-social.mjs","conversation-rps.mjs","conversation-etiquette.mjs"]) fs.writeFileSync(path.join(gate,name),"");
   assert.equal(gateInstalled(cfg,path.join(dir,"unused")),true);
   fs.writeFileSync(path.join(gate,"index.js"),"");
   assert.equal(gateInstalled(cfg,gate),false);

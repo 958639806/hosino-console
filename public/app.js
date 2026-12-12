@@ -4468,7 +4468,7 @@ async function cpSecrets(body) {
 // ================= v3：一个主题一页（更多 → 主题页，最多两层） =================
 const OLDV = { ...VIEWS };
 async function v3ConversationLab(body) {
-  const { mountConversationLab } = await import("./conversation-lab.js?v=2026.12.13.2-qq");
+  const { mountConversationLab } = await import("./conversation-lab.js?v=2026.12.13.3-qq");
   if (body.isConnected) await mountConversationLab(body,{ request:rawReq, toast, confirmDialog, sheet });
 }
 const V3T = [

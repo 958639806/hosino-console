@@ -1,8 +1,9 @@
 // Plugin companion for the 12.3 host. No autonomous turns, model requests or outgoing messages.
 import path from "node:path";
 import fs from "node:fs";
-import { readFile,writeFile,readConfig,observations,privateEnabled,hash,keys,OBS,LIFE,LAB } from "../../conversation-lab.mjs";
+import { readFile,writeFile,readConfig,observations,privateEnabled,hash,keys,OBS,LIFE,LAB,planSocial,planRps } from "../../conversation-lab.mjs";
 import { classifyTurn, planConversation } from "./conversation-policy.mjs";
+import { direction, boundaryPlan, audienceHint } from "./conversation-etiquette.mjs";
 
 export const bridgeKey = Symbol.for("hosino.qqConversation.v1");
 const MIN=60000, MAIN="agent:main:main", GROUP=/^agent:main:qqbot:group:([a-f0-9]{32})$/i;
@@ -129,13 +130,34 @@ export function createConversationRuntime({dir,owner,getFun=()=>null,getPc=()=>n
         h.techMode?.keywords?.some(k=>k && norm(text).includes(norm(k))) ||
         h.sensitive?.topics?.some(k=>k && norm(text).includes(norm(k)))) return;
     const blocked=new Set();
-    for (const [key,legacy] of [["emotion","mood"],["recall","followup"],["relationship","favourTone"],["nook","lifeDay"]]) {
+    for (const [key,legacy] of [["emotion","mood"],["recall","followup"],["story","followup"],["relationship","favourTone"],["nook","lifeDay"]]) {
       if (control?.[legacy]===false || h.optOut?.[user]?.includes(legacy) || out.includes("hl:"+legacy)) blocked.add(key);
     }
     return {id,user,group,kind,owner:isOwner,epoch:custom?.epoch||0,relationship:custom?.relationship||"auto",
       settings,blocked,revision:cfg.revision,lifeEpoch:cfg.lifeEpoch,merge:h.c2c?.enabled===true && h.c2cMerge?.enabled===true};
   }
   function keyOf(a,sk,id) { return tuple(a,sk,id); }
+  function playRound(row) {
+    const {scope,k,text,stamp,target}=row;
+    if (target==="other" || !/(猜拳|我出)/u.test(text) || !scope.settings.features.rps.enabled) return;
+    const old=history().people[scope.id], p=old?.epoch===scope.epoch ? old : null;
+    const fingerprint=hash(k);
+    const seen=(Array.isArray(p?.rounds)?p.rounds:[]).filter(x=>Number.isSafeInteger(x?.at) &&
+      x.at<=stamp && stamp-x.at<24*60*MIN && /^[a-f0-9]{64}$/.test(x.id));
+    if (seen.some(x=>x.id===fingerprint)) return {handled:true};
+    // A deliberate score reset is never a game of chance. The parser still requires the entire command.
+    const reset=text.includes("清空猜拳战绩");
+    const result=planRps({text,now:stamp,state:p?.rps,kind:scope.kind,addressed:target==="self",
+      enabled:reset || roll(scope,"rps"),tracking:true,random});
+    if (!result.matched || !result.reply) return;
+    const person=profile(scope);
+    person.rps=result.state;
+    person.rounds=[{at:stamp,id:fingerprint},...seen].slice(0,8);
+    mark(scope,"rps",result.hints[0].reason);
+    // Only an inbound command produces a reply. Retries of the same transport ID cannot score again.
+    safely(flush);
+    return {handled:true,text:result.reply};
+  }
   // The connector calls this at envelope construction, after quoting, attachment processing and merging.
   // Keep only the transport identity and a digest of exactly one unquoted text, never the message itself.
   function attest({account,session,sender,id,text,kind}) {
@@ -153,6 +175,7 @@ export function createConversationRuntime({dir,owner,getFun=()=>null,getPc=()=>n
     const previous=inbound.get(k);
     if (previous) {
       if (u!==previous.u || text!==previous.text) previous.conflict=true;
+      if (!previous.conflict && previous.game && previous.target===target && eligible(previous)) return {handled:true};
       return;
     }
     const lane=tuple(a,sk), last=closed.get(lane), priorKey=latest.get(lane);
@@ -173,6 +196,12 @@ export function createConversationRuntime({dir,owner,getFun=()=>null,getPc=()=>n
     const stamp=now();
     const row={a,sk,u,id,text,k,scope,stamp,target,lane,priorKey};
     inbound.set(k,row);
+    const played=proof && playRound(row);
+    if (played) {
+      row.silent=row.game=true;
+      lastChat.delete(scope.id);
+      return played;
+    }
     // Only a successful, recent, unambiguous goodbye can consume the next acknowledgement.
     if (last?.id===scope.id && last.revision===scope.revision && last.epoch===scope.epoch &&
         stamp-last.at>=0 && stamp-last.at<=scope.settings.closingMinutes*MIN && ack.test(text) && !guarded(text) &&
@@ -200,7 +229,24 @@ export function createConversationRuntime({dir,owner,getFun=()=>null,getPc=()=>n
     if (!scope || scope.revision!==row.scope.revision) return;
     if (row.run) return row.hint;
     row.run=run; row.order=orderRow; runs.set(rk,row);
-    const {text}=row, addressed=group ? orderRow.flag || orderRow.owner || scope.owner : true;
+    const {text}=row;
+    const who=direction({text,kind:scope.kind,target:row.target,addressed:orderRow?.flag===true});
+    const addressed=who==="self" || !!orderRow?.owner || scope.owner;
+    // Addressing another person must never set a name, taste, grievance or game result for the speaker.
+    if (who==="other") {
+      lastChat.delete(scope.id);
+      if (guarded(text)) return;
+      let hint;
+      if (roll(scope,"audience")) hint=audienceHint(text);
+      else if (!addressed && roll(scope,"selective"))
+        hint={key:"selective",reason:"群友之间的闲聊",text:"有人在和群友接话，遵守群规则，没必要补充就让他们聊。"};
+      if (hint) {
+        row.picked=[hint.key];
+        mark(scope,hint.key,hint.reason);
+        row.hint="【旁观建议】"+hint.text;
+      }
+      return row.hint;
+    }
     const isCorrection=amendment(text);
     const prior=lastChat.get(scope.id);
     const previous=prior && row.priorKey===prior.k ? prior : null;
@@ -235,19 +281,40 @@ export function createConversationRuntime({dir,owner,getFun=()=>null,getPc=()=>n
       const n=safely(readFile,local(LIFE),null);
       if (n?.epoch===scope.lifeEpoch) nook=n;
     }
-    const planned=planConversation({text,now:now(),state:p.state,relationship:scope.relationship,owner:scope.owner,
-      kind:scope.kind,addressed,nook,enabled,tracking,emotionMinutes:scope.settings.emotionMinutes});
-    p.state=planned.state; p.inferred=planned.state.bond?.reserved ? "new" :
+    const at=now(), protect=guarded(text);
+    const ventOnly=who==="self" && /^(?:@?星野[，,、 ]*)?(?:我)?(?:只想吐槽|想吐槽一下|只是想说说)[，,、 ]*(?:你)?(?:先)?(?:别|不用|不要)(?:给我|给|提)?(?:建议|支招|讲道理|分析|出主意)[。!！~～ ]*$/u.test(text);
+    const personal=boundaryPlan({text,direction:who,previous:p.state?.boundary===true,
+      enabled:enabled.boundary,tracking:tracking.boundary,guarded:protect});
+    const social=planSocial({text,now:at,state:p.state?.social,kind:scope.kind,addressed:who==="self",enabled,tracking,guarded:protect && !ventOnly});
+    const previousState={...p.state};
+    if (personal.resumed && previousState.bond) previousState.bond={...previousState.bond,reserved:false};
+    if (personal.active || personal.resumed) delete previousState.tone;
+    const planned=planConversation({text,now:at,state:previousState,relationship:personal.active?"new":scope.relationship,owner:scope.owner,
+      kind:scope.kind,addressed:who==="self",nook,enabled,tracking,emotionMinutes:scope.settings.emotionMinutes});
+    if (personal.active && planned.state.bond) planned.state.bond.reserved=true;
+    p.state={...planned.state,social:social.state,...(personal.active?{boundary:true}:{})};
+    p.inferred=planned.state.bond?.reserved ? "new" :
       planned.state.bond?.days>=2 && planned.state.bond?.turns>=4 ? "friend" : "new";
     p.at=now(); p.inputAt=row.stamp;
     modified();
-    if (guarded(text)) { lastChat.delete(scope.id); return; }
+    row.quiet=personal.active || social.state.listenAt!=null;
+    if (protect && !ventOnly) {
+      lastChat.delete(scope.id);
+      if (personal.requested && personal.hint) {
+        row.picked=["boundary"]; mark(scope,"boundary",personal.hint.reason);
+        row.hint="【相处分寸】"+personal.hint.text;
+      }
+      return row.hint;
+    }
     row.casual=casualPlan.test(text) && !bye.test(text);
-    row.wait=group && !addressed && row.target==="ordinary" && enabled.interrupt && row.casual;
+    row.wait=group && !row.quiet && !addressed && row.target==="ordinary" && enabled.interrupt && row.casual;
     row.style=enabled.style;
     lastChat.set(scope.id,row,MIN);
     const hints=[];
-    if (row.end && !addressed) hints.push({key:"closing",reason:"道别后的简短应声",text:"这段对话已经道别，对方只是应声。若符合本群静默规则就收尾，否则简短回应，不追问。"});
+    const listening=social.hints.find(h=>h.key==="listen");
+    if (listening) hints.push(listening);
+    else if (personal.hint && (personal.requested || personal.resumed)) hints.push(personal.hint);
+    else if (row.end && !addressed) hints.push({key:"closing",reason:"道别后的简短应声",text:"这段对话已经道别，对方只是应声。若符合本群静默规则就收尾，否则简短回应，不追问。"});
     else if (!addressed && group && enabled.selective && (row.target==="other" || ack.test(text) ||
         /^(?:你俩|你们俩|大家先|各位|小[^\s，,]{1,3}[，,]|老[^\s，,]{1,3}[，,])/.test(text))) {
       hints.push({key:"selective",reason:"群友之间的闲聊",text:"这句像是群友之间的接话。仅在符合本群静默规则时让他们聊；否则简短旁观，不替别人答应。"});
@@ -255,8 +322,10 @@ export function createConversationRuntime({dir,owner,getFun=()=>null,getPc=()=>n
       hints.push({key:"closing",reason:"对方准备结束聊天",text:"用自然短句道别，不追问，不开启新话题。"});
     }
     if (!hints.length) {
-      const byKey=Object.fromEntries(planned.hints.map(h=>[h.key,h]));
-      for (const k of ["recall","emotion","nook","relationship"]) if (byKey[k] && hints.length<2) hints.push(byKey[k]);
+      const byKey=Object.fromEntries([...planned.hints,...social.hints].map(h=>[h.key,h]));
+      if (personal.hint) hints.push(personal.hint);
+      const order=row.quiet ? ["nickname","preference"] : ["story","reunion","preference","nickname","recall","emotion","nook","relationship"];
+      for (const k of order) if (byKey[k] && hints.length<2 && !(k==="recall" && (byKey.story || byKey.preference))) hints.push(byKey[k]);
       if (byKey.style) hints.push(byKey.style);
     }
     row.picked=hints.map(h=>h.key);
@@ -366,7 +435,8 @@ export function createConversationRuntime({dir,owner,getFun=()=>null,getPc=()=>n
   function choices(c) {
     const r=runs.get(keyOf(c?.accountId,c?.sessionKey,c?.runId));
     if (!r || r.u!==c?.senderId || r.conflict || r.order?.mixed || !r.hint || !r.picked) return {};
-    return { labTone:r.picked.includes("relationship"), labLife:r.picked.includes("nook") };
+    return { labTone:r.picked.includes("relationship"), labLife:r.picked.includes("nook"),
+      labQuiet:!!r.quiet || r.picked.includes("audience") || r.picked.includes("boundary") };
   }
   return { output:(a,sk,id)=>{if(!stopped && [a,sk,id].every(valid)) outputStarted.set(keyOf(a,sk,id),true);},
     choices,

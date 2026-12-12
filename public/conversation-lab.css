@@ -1,0 +1,175 @@
+/* QQ 拟人化实验室。嵌套在性格页的可折叠分区内，按实际可用宽度切换布局。 */
+.ql-lab,.ql-sheet{
+  --ql-ink:var(--fg);--ql-copy:var(--fg2);--ql-tint:light-dark(#e3f0e9,#182f35);
+  --ql-brand:light-dark(#116555,#89dbc7);--ql-line:color-mix(in srgb,var(--fg) 14%,transparent);
+  --ql-paper:light-dark(#f8f5ef,#161e31);--ql-rose:light-dark(#9e4d52,#f5a6ae);--ql-blush:light-dark(#f9e8e4,#422a38);
+  --ql-sky:light-dark(#e3e9f5,#293452);--ql-blue:light-dark(#405f8c,#a8c1ee);
+  color:var(--ql-ink);font-size:14px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;
+}
+.ql-lab{container-type:inline-size;isolation:isolate}
+.ql-lab [hidden],.ql-sheet [hidden]{display:none!important}
+:is(.ql-lab,.ql-sheet) *{min-width:0}
+:is(.ql-lab,.ql-sheet) button{touch-action:manipulation;transition:background .15s,color .15s}
+:is(.ql-lab,.ql-sheet) button:disabled{opacity:.56;cursor:wait}
+:is(.ql-lab,.ql-sheet) :focus-visible{outline:2px solid var(--ql-brand);outline-offset:2px}
+:is(.ql-lab,.ql-sheet) .hs-icon{display:block;flex-shrink:0;width:18px;height:18px}
+.ql-loading,.ql-empty{display:grid;padding:34px 16px;gap:7px;color:var(--ql-copy);justify-items:center;text-align:center}
+.ql-lab .ql-empty>.hs-icon{color:var(--ql-brand);width:30px;height:30px;opacity:.8;margin-bottom:3px}
+.ql-empty b{font-size:16px;color:var(--ql-ink)}
+.ql-grow{flex:1}
+.ql-header{padding:16px 19px 14px;border:1px solid var(--ql-line);border-radius:18px;background:linear-gradient(105deg,var(--ql-tint),color-mix(in srgb,var(--ql-tint) 26%,var(--card)))}
+.ql-master,.ql-runtime,.ql-scope,.ql-bar,.ql-tabs,.ql-caption,.ql-field,.ql-number,.ql-row,.ql-choice,.ql-show,.ql-bubble,.ql-silence,.ql-person,.ql-log,.ql-head,.ql-add,.ql-actions,.ql-opt,.ql-text,.ql-who{display:flex;align-items:center;gap:10px}
+.ql-master h3{font-size:19px;line-height:1.4;margin:0 0 4px;font-weight:720;letter-spacing:.01em;color:var(--ql-brand)}
+.ql-master p,.ql-explain,.ql-fine,.ql-tip{font-size:13px;color:var(--ql-copy);line-height:1.7}
+.ql-runtime{border-top:1px solid var(--ql-line);margin-top:12px;padding-top:12px;gap:8px 20px;flex-wrap:wrap;font-size:12px;color:var(--ql-copy)}
+.ql-runtime span,.ql-caption b,.ql-person>span:last-child{display:inline-flex;align-items:center;gap:5px}
+.ql-runtime .ql-good{color:var(--ql-brand)}
+.ql-runtime span:last-child{margin-left:auto}
+.ql-runtime .hs-icon{width:15px;height:15px}
+.ql-switch{flex:none;width:46px;min-height:44px;display:grid;place-items:center;border-radius:14px}
+.ql-switch i{display:block;width:40px;height:24px;padding:3px;background:color-mix(in srgb,var(--fg) 29%,var(--card));border-radius:24px;transition:background .17s}
+.ql-switch i::after{content:"";display:block;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 4px #0002;transition:transform .2s var(--ease)}
+.ql-switch[aria-checked=true] i{background:light-dark(#177c69,#429888)}
+.ql-switch[aria-checked=true] i::after{transform:translateX(16px)}
+.ql-scope{display:grid;grid-template-columns:1fr 1fr;gap:20px;padding:8px 8px 14px}
+.ql-scope>*,.ql-group-list button{display:flex;align-items:center;gap:8px;text-align:left;min-height:48px}
+.ql-scope>button{padding:0 10px 0 20px;border-left:1px solid var(--ql-line)}
+.ql-scope>div{padding-left:9px}
+.ql-scope b{font-size:14px;font-weight:650;flex:1}
+.ql-scope span{font-size:13px;color:var(--ql-brand);font-weight:620}
+.ql-scope .hs-icon{color:var(--ql-copy)}
+.ql-bar{padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid var(--ql-line)}
+.ql-bar>[data-count]{margin-left:auto;font-size:12px;color:var(--ql-copy)}
+.ql-tabs{background:var(--ql-paper);padding:4px;gap:2px;border-radius:14px}
+.ql-tabs button{padding:0 16px;min-height:38px;color:var(--ql-copy);font-size:14px;font-weight:630;border-radius:11px;white-space:nowrap}
+.ql-tabs button[aria-pressed=true]{color:var(--ql-brand);background:var(--card);box-shadow:0 1px 3px #20121216,0 0 0 1px #30202308}
+.ql-bar>[data-ql=refresh],.ql-x{width:42px;height:42px;display:grid;place-items:center;flex:none;color:var(--ql-copy);border-radius:50%}
+.ql-content{position:relative}
+.ql-columns{display:grid;align-items:start;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:16px}
+.ql-choices{display:grid;gap:3px}
+.ql-choice{border-radius:14px;padding:0 7px 0 0;gap:0;scroll-margin-top:200px}
+.ql-show{flex:1;padding:11px 12px;text-align:left;border-radius:14px}
+.ql-show>span:last-child{flex:1}
+.ql-symbol{display:grid;place-items:center;flex:none;width:36px;height:36px;background:var(--ql-tint);color:var(--ql-brand);border-radius:12px}
+.ql-choice:nth-child(3n+2) .ql-symbol{background:var(--ql-sky);color:var(--ql-blue)}
+.ql-choice:nth-child(3n) .ql-symbol{background:var(--ql-blush);color:var(--ql-rose)}
+.ql-choice[data-selected=true]{background:var(--ql-tint)}
+.ql-choice[data-selected=true] .ql-symbol{background:var(--card)}
+.ql-choice[data-selected=true] b{color:var(--ql-brand)}
+.ql-show b,.ql-person b,.ql-log b,.ql-group-list b{font-size:15px;font-weight:650}
+.ql-show small,.ql-person small,.ql-group-list small{display:block;color:var(--ql-copy);font-size:12px;line-height:1.5;margin-top:2px}
+.ql-editor{padding:13px 16px 16px;border-radius:18px;border:1px solid var(--ql-line);position:sticky;top:178px;order:initial!important;grid-column:2;grid-row:1}
+.ql-chat{border-radius:14px;overflow:hidden;background:radial-gradient(color-mix(in srgb,var(--ql-blue) 9%,transparent) .9px,transparent 1px) 0 0/13px 13px,linear-gradient(145deg,var(--ql-sky),color-mix(in srgb,var(--ql-sky) 48%,var(--card)));padding:14px;margin:0 -3px 14px}
+.ql-caption{justify-content:space-between;color:var(--ql-copy);font-size:11px;gap:5px;flex-wrap:wrap;margin-bottom:16px}
+.ql-caption b{color:var(--ql-blue);font-size:14px}
+.ql-bubble{align-items:flex-start;gap:8px;margin:10px 0 2px;line-height:1.6}
+.ql-bubble canvas{width:34px;height:34px;flex:none;border-radius:50%;image-rendering:pixelated;background:var(--ql-blush);border:2px solid var(--card)}
+.ql-bubble span{max-width:85%;padding:8px 12px;background:var(--card);border-radius:3px 15px 15px;font-size:14px;box-shadow:0 1px 2px #1626310c}
+.ql-other{justify-content:flex-end}
+.ql-other span{background:light-dark(#296fa1,#315d89);color:#fff;border-radius:15px 3px 15px 15px}
+.ql-silence{justify-content:center;font-size:12px;color:var(--ql-copy);margin:14px 0 2px;gap:6px}
+.ql-silence .hs-icon{width:15px;height:15px}
+.ql-tip{margin:0 0 10px}
+.ql-field{justify-content:space-between;min-height:51px;border-top:1px solid var(--ql-line);font-size:14px}
+.ql-number{gap:6px}
+.ql-number input{appearance:textfield;-moz-appearance:textfield;background:var(--ql-paper);border-radius:10px;border:1px solid var(--ql-line);height:37px;text-align:center;width:76px;font-size:15px;color:var(--ql-ink)}
+.ql-number input::-webkit-inner-spin-button,.ql-number input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.ql-number input[aria-invalid=true]{border-color:var(--bad);color:var(--bad)}
+.ql-invalid:not(:empty){font-size:13px;color:var(--bad);margin-top:6px}
+.ql-number small{font-size:12px;width:26px;color:var(--ql-copy)}
+.ql-rate input[type=range]{display:block;accent-color:var(--ql-brand);width:100%;height:26px;margin:-3px 0 9px;cursor:pointer}
+.ql-fine{font-size:12px;margin-top:8px}
+.ql-log,.ql-person{width:100%;min-height:65px;padding:12px 10px;line-height:1.5;text-align:left;border-bottom:1px solid var(--ql-line)}
+.ql-log small,.ql-person>span:last-child,.ql-log time{font-size:12px;color:var(--ql-copy)}
+.ql-log time{align-self:start;flex:none}
+.ql-log p{font-size:13px;margin-top:4px}
+.ql-person>span:last-child{color:var(--ql-brand);font-weight:580}
+.ql-explain{padding:4px 2px 12px}
+.ql-lab .savebar{z-index:8;border-radius:18px;padding:9px 14px 9px 18px}
+.ql-lab .savebar .btn{padding:0 14px;font-size:13px}
+@media(min-width:880px){.ql-lab .savebar{bottom:14px}}
+.ql-lab .ql-error:not(:empty){margin-top:4px;font-size:12px;color:inherit}
+.ql-sheet .ql-error:not(:empty){font-size:14px;margin-top:10px;color:var(--bad)}
+.ql-sheet{padding:2px}
+.ql-head,.ql-actions,.ql-opt{justify-content:space-between}
+.ql-head{margin-bottom:8px}
+.ql-head h2{margin:0;font-size:19px}
+.ql-add{margin:12px 0}
+.ql-add input{flex:1;width:100%;font-size:16px}
+.ql-text{min-height:44px;gap:5px;padding:0 7px;flex:none;font-size:14px;font-weight:630;color:var(--ql-brand)}
+.ql-group-list,.ql-persons{max-height:54dvh;overflow:auto}
+.ql-group-list{max-height:38dvh}
+.ql-group-list button{width:100%;padding:9px 12px;border-radius:12px}
+.ql-group-list button[aria-pressed=true]{background:var(--ql-tint);color:var(--ql-brand)}
+.ql-group-list button[aria-pressed=false]>.hs-icon{visibility:hidden}
+.ql-group-list small{font-family:var(--mono);font-size:11px;overflow-wrap:anywhere}
+.ql-who{align-items:baseline;flex-wrap:wrap;font-size:13px;color:var(--ql-copy);gap:4px 10px}
+.ql-who b{font-size:16px;color:var(--ql-ink)}
+.ql-roles{display:flex;gap:6px;flex-wrap:wrap;margin:14px 0 5px}
+.ql-roles button{min-height:42px;border:1px solid var(--ql-line);border-radius:12px;padding:0 11px;font-weight:600}
+.ql-roles button[aria-pressed=true]{color:var(--ql-brand);border-color:var(--ql-brand);background:var(--ql-tint)}
+.ql-opt{border-top:1px solid var(--ql-line);min-height:56px}
+.ql-actions{margin-top:12px}
+@media (hover:hover){
+  .ql-choice:not([data-selected=true]):hover,.ql-person:hover,.ql-bar>[data-ql=refresh]:hover,.ql-x:hover,.ql-group-list button:hover,.ql-tabs button:hover{background:var(--ql-paper)}
+  .ql-text:hover,.ql-scope button:hover span{color:var(--fg)}
+}
+@media (min-width:880px){[data-sheet^=conversation-] .sheet{border-radius:24px}}
+@container (max-width:690px){
+  .ql-columns{display:flex;flex-direction:column;gap:3px;align-items:stretch}
+  .ql-choices{display:contents}
+  .ql-columns .ql-editor{position:static;order:var(--ql-order)!important;grid-column:auto;margin:0 0 6px;background:var(--ql-paper);border-radius:15px;border-color:var(--ql-line)}
+  .ql-columns .ql-number input{background:var(--card);font-size:16px}
+  .ql-choice[data-selected=true]{margin-bottom:2px}
+  .ql-runtime{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px}
+  .ql-runtime span:last-child{margin-left:0}
+  .ql-bar>[data-count]{display:none}
+  .ql-bar{justify-content:space-between}
+  .ql-scope{gap:8px;padding-left:2px;padding-right:2px}
+  .ql-scope>button{padding-left:12px;padding-right:4px}
+  .ql-scope>div{padding-left:6px}
+  .ql-scope b{font-size:13px}.ql-scope span{font-size:12px}
+  .ql-lab .savebar{padding:9px 10px;gap:5px}
+}
+@container (max-width:480px){
+  .ql-header{padding:13px 14px}
+  .ql-master h3{font-size:17px}
+  .ql-master p{font-size:12px}
+  .ql-runtime{font-size:11.5px;gap:7px 4px}
+  .ql-scope{grid-template-columns:auto 1fr;gap:4px;padding:5px 0 10px}
+  .ql-scope>*{gap:5px}
+  .ql-scope>button{padding-left:9px;padding-right:2px;justify-content:space-between}
+  .ql-scope>div{padding-left:3px}
+  .ql-scope .hs-icon{width:15px;height:15px}
+  .ql-scope>button>.hs-icon:first-child,.ql-scope>div>.hs-icon{display:none}
+  .ql-bar{gap:3px;padding-bottom:8px;margin-bottom:8px}
+  .ql-tabs{flex:1;padding:3px;gap:0;border-radius:12px}
+  .ql-tabs button{flex:1;padding:0 3px;font-size:13px}
+  .ql-show{padding:10px 7px;gap:8px}
+  .ql-symbol{width:32px;height:32px;border-radius:10px}
+  .ql-choice{padding-right:0}
+  .ql-show b{font-size:14px}.ql-show small{font-size:11.5px}
+  .ql-columns .ql-editor{padding:10px 12px 14px}
+  .ql-chat{padding:12px}
+  .ql-caption b{font-size:13px}
+  .ql-bubble span{font-size:13px;padding:8px 10px}
+  .ql-lab .savebar{display:grid;grid-template-columns:1fr auto auto}
+  .ql-lab .savebar .btn{padding:0 11px}
+  .ql-lab .savebar:has(.ql-error:not(:empty)) .ql-grow{grid-column:1/-1}
+  .ql-lab .savebar:has(.ql-error:not(:empty)) .btn:last-child{grid-column:2/-1}
+  .ql-log,.ql-person{gap:7px;padding:10px 4px}
+  .ql-log{flex-wrap:wrap}.ql-log time{width:100%;padding-left:39px}
+}
+@container (max-width:310px){
+  .ql-runtime{display:flex;flex-wrap:wrap;gap:7px 12px}
+  .ql-lab .savebar{font-size:12px}
+  .ql-tabs button{font-size:12px}
+  .ql-scope b{font-size:12px}
+  .ql-scope>button>.hs-icon:last-child{display:none}
+  .ql-scope>button{border:0;padding:0 0 0 4px}
+  .ql-scope>button b{white-space:nowrap}
+  .ql-scope span{font-size:11px}
+  .ql-scope .ql-switch{width:40px}
+  .ql-choice .ql-symbol{width:26px;height:28px}
+}
+@media (prefers-reduced-motion:reduce){:is(.ql-lab,.ql-sheet) *,:is(.ql-lab,.ql-sheet) *::after{transition:none!important}}

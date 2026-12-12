@@ -4467,9 +4467,14 @@ async function cpSecrets(body) {
 
 // ================= v3：一个主题一页（更多 → 主题页，最多两层） =================
 const OLDV = { ...VIEWS };
+async function v3ConversationLab(body) {
+  const { mountConversationLab } = await import("./conversation-lab.js?v=2026.12.13.2-qq");
+  if (body.isConnected) await mountConversationLab(body,{ request:rawReq, toast, confirmDialog, sheet });
+}
 const V3T = [
   ["persona", "性格", "people", "人设 · 拟人化 · 主动搭话 · 小脾气", [
-    ["files", "人设文件", { v: "files", s: "" }, "人设、说话风格"], ["humanlike", "拟人化", { v: "humanlike", s: "" }, "追问、主见、口癖、护短…"], ["proactive", "主动搭话", { fn: v4Proactive }, "冷场后接一句 · 网关心跳"],
+    ["files", "人设文件", { v: "files", s: "" }, "人设、说话风格"], ["humanlike", "拟人化", { v: "humanlike", s: "" }, "追问、主见、口癖、护短…"],
+    ["conversation-lab", "拟人化实验室", { fn: v3ConversationLab }, "QQ 接话、情绪和相处方式"], ["proactive", "主动搭话", { fn: v4Proactive }, "冷场后接一句 · 网关心跳"],
     ["followups", "待追问", { v: "humanlike", s: "followups" }, "过几天要问的事"], ["fun", "小脾气", { v: "fun", s: "" }, "记仇、群梗、吃醋"], ["grudges", "记仇本", { v: "fun", s: "grudges" }, ""], ["gags", "群梗", { v: "fun", s: "gags" }, ""],
     ["play", "玩梗（准备中）", { fn: v3Play }, "还没上线"], ["backup", "性格备份", { v: "fun", s: "trash" }, "小脾气和拟人化的备份"]]],
   ["voice", "语音", "voice", "发语音规则 · 合成 · 音色库", [

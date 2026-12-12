@@ -7,6 +7,7 @@ import os from "node:os";
 import { loadUsageEstimate } from "./usage-estimate.mjs";
 import { createUsageService } from "./usage-service.mjs";
 import { createNookService, createNookSignals } from "./nook-state.mjs";
+import { createConversationLab, gateInstalled } from "./conversation-lab.mjs";
 import { execFile } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -1035,7 +1036,11 @@ async function patchSession(b) {
 
 const R = {
   "GET /api/nook": () => nook.get(),
-  "POST /api/nook/action": W("nook.action", "nook", b => nook.action(b)),
+  "POST /api/nook/action": W("nook.action", "nook", b => {
+    const snap = nook.action(b);
+    conversationLab.noteNook(b.action, snap);
+    return snap;
+  }),
 
 
 
@@ -2479,6 +2484,14 @@ function hlEffective(s) {
   return o;
 }
 const hlStored = () => funReadJ("humanlike.json", () => ({ version: 1 }));
+const conversationLab = createConversationLab({
+  dir:FUN_DIR, humanlike:hlStored, aliases:loadAliases,
+  installed:() => gateInstalled(CFG,path.join(WORKSPACE,"..","plugins","qq-group-followup-gate")),
+  groups:() => (cache.get("hist-sess")?.v?.sessions || []).flatMap(s => {
+    const match = /^agent:main:qqbot:group:([0-9a-f]{32})$/i.exec(s.key);
+    return match ? [{id:match[1],name:aliasFor(s.key) || s.groupSubject || s.displayName}] : [];
+  }),
+});
 function hlMerge(stored, inP) {
   if (!inP || typeof inP !== "object" || Array.isArray(inP)) throw httpErr(400, "需要 params 对象");
   const s = { ...stored };
@@ -2541,6 +2554,12 @@ function hlView(s) { return { params: hlEffective(s), stored: s, defaults: HL_DE
 function pcConsumers() { try { const d = path.join(WORKSPACE, "..", "plugins", "qq-group-followup-gate"); return fs.readFileSync(path.join(d, "private-companion.mjs"), "utf8").includes("HOSINO-PRIVATE-COMPANION v1") && fs.readFileSync(path.join(d, "index.js"), "utf8").includes("HOSINO-PRIVATE-COMPANION v1"); } catch { return false; } }
 Object.assign(R, {
   "GET /api/fun/humanlike": async () => hlView(hlStored()),
+  "GET /api/fun/conversation-lab": async () => {
+    try { await cached("hist-sess", 30e3, () => call("sessions.list", { limit: 500 }, 3000)); } catch { /* retain configured groups */ }
+    return conversationLab.view();
+  },
+  "POST /api/fun/conversation-lab/set": W("fun.conversation.set", "conversation", b => conversationLab.save(b), { confirm:true }),
+  "POST /api/fun/conversation-lab/person": W("fun.conversation.person", "conversation", b => conversationLab.person(b), { confirm:true }),
   "POST /api/fun/humanlike/set": W("fun.humanlike.set", b => Object.keys(b.params || {}).join(","), async b => {
     const s = hlMerge(hlStored(), b.params); s.version = 1; const backup = funWriteJ("humanlike.json", s);
     return { ok: true, ...hlView(s), backup };

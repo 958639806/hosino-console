@@ -2920,11 +2920,8 @@ VIEWS.humanlike = async (v, sub) => {
   draw();
 };
 // ---------- 拟人化 → 语音设置（HOSINO-VOICE-TTS v1）：只管「用什么声音、怎么念」；发语音的频率在「表情库 → 参数」 ----------
-const VT_PROV = { xai: "Grok", fish: "Fish Audio", mimo: "小米 MiMo" };
-const VT_FB = { xai: "Grok", mimo: "小米 MiMo", none: "不发" };
-const VT_CUR_LABEL = { ...VT_PROV, none: "不发" };
 const VT_BOOL = new Set(["voiceEmotion.enabled", "fish.emotionTags", "fish.perSentence", "fish.stripLeadingUm"]);
-const VT_LABEL = { provider: "语音引擎", "fish.fallback": "Fish 失败时改用", "voiceEmotion.enabled": "让星野给语音加情绪标记", "voiceEmotion.markers": "允许的标记", "fish.emotionMap": "情绪映射表", "fish.defaultTag": "没有标记时用", "fish.emotionTags": "给每句加情绪标签", "fish.model": "Fish 模型", "fish.referenceId": "音色", "fish.temperature": "温度 temperature", "fish.topP": "top_p", "fish.timeoutSec": "每句超时", "fish.perSentence": "逐句合成再拼接", "fish.stripLeadingUm": "去掉开头的「嗯……」", "mimo.model": "MiMo 模型", "mimo.voice": "MiMo 音色" };
+const VT_LABEL = { "voiceEmotion.enabled": "让星野给语音加情绪标记", "voiceEmotion.markers": "允许的标记", "fish.emotionMap": "情绪映射表", "fish.defaultTag": "没有标记时用", "fish.emotionTags": "给每句加情绪标签", "fish.referenceId": "音色", "fish.temperature": "温度 temperature", "fish.topP": "top_p", "fish.timeoutSec": "每句超时", "fish.perSentence": "逐句合成再拼接", "fish.stripLeadingUm": "去掉开头的「嗯……」" };
 // 与后端校验一致：标记 1–8 字、不含【】[]
 const vtMarkOk = k => typeof k === "string" && !!k.trim() && k.trim().length <= 8 && !/[【】\[\]]/.test(k);
 // ---------- 音色页（#/humanlike/voices），规格 staging/fish/voices-console-spec.md ----------
@@ -2955,7 +2952,7 @@ async function vvPlay(btn, key, text) {
   if (vvReady && vvReady.key === key && btn.classList.contains("ready")) { const a = vvReady.a; vvReady = null;
     try { await a.play(); vvOn(btn, a); } catch (e) { if (e?.name === "NotAllowedError") vvHold(btn, key, a); else { vvStop(); toast(VV_DECODE); } } return; }
   const was = btn.classList.contains("on"); vvStop(); if (was) return;
-  if (vvBusy.has(key)) { toast("正在请求试听，稍等；试听会消耗额度"); return; }
+  if (vvBusy.has(key)) { toast("正在请求试听，请稍等"); return; }
   if ([...text].length > 40) { toast("试听台词最多 40 字"); return; }
   vvBusy.add(key); btn.disabled = true; btn.lastChild.textContent = "加载中…";
   let csp = false; const onV = e => { if (String(e.blockedURI || "").startsWith("blob") && /^(media-src|default-src)/.test(e.effectiveDirective || e.violatedDirective || "")) csp = true; };
@@ -2998,13 +2995,13 @@ async function voicesView(v) {
     <div class="vv-kv"><span>点赞</span><em>${vvNum(x.like_count ?? x.likes)}</em></div>
     <div class="vv-kv"><span>使用次数</span><em>${vvNum(x.use_count ?? x.uses)}</em></div>
     ${x.description ? `<div class="vv-kv"><span>用途说明</span><em>${vvE(x.description)}</em></div>` : ""}
-    <div class="vv-acts"><button class="btn vv-play" data-vvplay="${esc(x.alias)}" title="试听会消耗额度">${ic("play")}<span>试听</span></button>
+    <div class="vv-acts"><button class="btn vv-play" data-vvplay="${esc(x.alias)}" title="使用 Fish S3 Pro 免费版试听">${ic("play")}<span>试听</span></button>
       <a class="btn" href="https://fish.audio/m/${esc(x.id)}" target="_blank" rel="noopener noreferrer">Fish 页面 ↗</a>
       ${isLocked(x) ? "" : `<button class="btn danger" data-vvdel="${esc(x.alias)}">${ic("trash")}<span>删除</span></button>`}</div></div>`;
   const root = paint(v, head + `<div class="vv-page">
     <div class="hl-tip">ℹ️ 此处添加的是<b>备用音色</b>，默认音色由部署配置指定。改完下一条语音就生效。</div>
     <label class="field vv-tt"><span>试听台词（选填，≤40 字；留空用默认台词）</span><input class="input" id="vvtext" maxlength="40" autocomplete="off" placeholder="老师，今天也要一起偷懒吗？"></label>
-    <p class="muted vv-quota">🔊 试听每次都会消耗 Fish 额度（同一句命中缓存不计），点了才会请求。</p>
+    <p class="muted vv-quota">🔊 试听使用 Fish S3 Pro 免费版。相同音色和台词会优先使用缓存，命中缓存不占试听次数。</p>
     <div class="section">音色手册（${voices.length}）</div>${sorted.map(card).join("") || `<div class="card empty">手册里还没有音色</div>`}
     <div class="section">搜索 Fish 音色</div>
     <div class="card"><label class="field"><span>按角色名搜索 Fish 社区</span><input class="input" id="vvq" type="search" maxlength="40" placeholder="比如：星野、Hoshino" autocomplete="off" enterkeyhint="search"></label>
@@ -3043,7 +3040,7 @@ async function voicesView(v) {
       <div class="vv-h">${vvCover(x.id, x.title)}<b>${vvE(x.title || "（无名）")}</b>${x.author ? `<small class="muted">by ${vvE(x.author)}</small>` : ""}</div>
       <div class="muted vv-meta">${esc(vvLangs(x.languages))} · 点赞 ${vvNum(x.like_count)} · 使用 ${vvNum(x.use_count)}</div>
       ${x.description ? `<p class="muted vv-desc">${vvE(String(x.description).slice(0, 200))}</p>` : ""}
-      <div class="vv-acts"><button class="btn vv-play" data-vvplay="${esc(x.id)}" title="试听会消耗额度">${ic("play")}<span>试听</span></button>
+      <div class="vv-acts"><button class="btn vv-play" data-vvplay="${esc(x.id)}" title="使用 Fish S3 Pro 免费版试听">${ic("play")}<span>试听</span></button>
         ${have.has(x.id) || x.inLibrary ? `<span class="pill vv-in">已在库里</span>` : `<button class="btn primary" data-vvadd="${esc(x.id)}">${ic("plus")}<span>加入</span></button>`}
         <a class="btn" href="https://fish.audio/m/${esc(x.id)}" target="_blank" rel="noopener noreferrer">fish.audio ↗</a></div></div>`).join("") : `<p class="muted">没搜到，换个名字或语言试试</p>`;
   const search = async () => {
@@ -3091,37 +3088,33 @@ async function voiceTtsView(v) {
   const d = g.value || {}; let OPT = o.status === "fulfilled" && o.value && typeof o.value === "object" ? o.value : null; const optErr = OPT ? "" : (notReady(o.reason) ? "后台还没开放选项接口" : scrub(o.reason?.message || "未知错误"));
   const K = d.keyPresent === true ? true : d.keyPresent === false ? false : null;
   const clone = x => JSON.parse(JSON.stringify(x ?? {}));
-  const P0 = clone(d.params); for (const s of ["voiceEmotion", "fish", "mimo"]) if (!P0[s] || typeof P0[s] !== "object") P0[s] = {};
+  const P0 = clone(d.params); for (const s of ["voiceEmotion", "fish"]) if (!P0[s] || typeof P0[s] !== "object") P0[s] = {};
   let P = clone(P0);
   const eq = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-  const changes = () => { const c = {}; if (!eq(P.provider, P0.provider)) c.provider = P.provider ?? null;
-    for (const s of ["voiceEmotion", "fish", "mimo"]) { const so = {}; for (const k of new Set([...Object.keys(P0[s]), ...Object.keys(P[s])])) { const a = P0[s][k], b = P[s][k]; const same = VT_BOOL.has(s + "." + k) ? (a === true) === (b === true) : eq(a, b); if (!same) so[k] = b === undefined ? null : b; } if (Object.keys(so).length) c[s] = so; }
+  const changes = () => { const c = {};
+    for (const s of ["voiceEmotion", "fish"]) { const so = {}; for (const k of new Set([...Object.keys(P0[s]), ...Object.keys(P[s])])) { const a = P0[s][k], b = P[s][k]; const same = VT_BOOL.has(s + "." + k) ? (a === true) === (b === true) : eq(a, b); if (!same) so[k] = b === undefined ? null : b; } if (Object.keys(so).length) c[s] = so; }
     return c; };
   const sw = (key, on, lab) => `<span class="switch"><input type="checkbox" data-vb="${key}" ${on ? "checked" : ""} aria-label="${esc(lab)}"><i></i></span>`;
   const swRow = (key, desc = "") => { const [s, k] = key.split("."); return `<label class="switchrow"><div class="grow"><b>${esc(VT_LABEL[key])}</b>${desc ? `<div class="faint fs">${desc}</div>` : ""}</div>${sw(key, P[s][k] === true, VT_LABEL[key])}</label>`; };
-  const sel = (key, items, cur) => { const has = items.some(([val]) => val === cur); const list = has || cur == null ? items : [[cur, (VT_CUR_LABEL[cur] || String(cur)) + "（当前）"], ...items];
+  const sel = (key, items, cur) => { const has = items.some(([val]) => val === cur); const list = has || cur == null ? items : [[cur, String(cur) + "（当前）"], ...items];
     return `<select class="input" data-vs="${key}" aria-label="${esc(VT_LABEL[key] || key)}" ${OPT ? "" : "disabled"}>${list.map(([val, t]) => `<option value="${esc(val)}" ${val === cur ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>`; };
   const tags = () => OPT && Array.isArray(OPT.emotionTags) ? OPT.emotionTags.map(String) : [];
-  const draw = () => { const y = scrollY, F = P.fish, E = P.voiceEmotion, fb = F.fallback;
-    const provs = OPT && Array.isArray(OPT.providers) ? OPT.providers.map(x => [String(x.id), String(x.label || VT_PROV[x.id] || x.id)]) : [];
-    const fbs = OPT && Array.isArray(OPT.fallbacks) ? OPT.fallbacks.map(x => [String(x), VT_FB[x] || String(x)]) : [];
+  const draw = () => { const y = scrollY, F = P.fish, E = P.voiceEmotion;
     const voices = OPT && Array.isArray(OPT.voices) ? OPT.voices.filter(x => x && /^[0-9a-f]{32}$/.test(x.id)) : [];
     const knownVoice = voices.some(x => x.id === F.referenceId); const manual = root.dataset.manual === "1" || (!!F.referenceId && !knownVoice);
     const map = F.emotionMap && typeof F.emotionMap === "object" ? F.emotionMap : {}; const mkeys = Object.keys(map); const marks = Array.isArray(E.markers) ? E.markers : [];
-    const fbTxt = fb === "none" ? "Fish 合成不了时就不发语音" : `会一直用 ${VT_FB[fb] || fb || "备用引擎"} 发`;
     root.querySelector("#vtf").innerHTML = `
-      ${optErr ? `<div class="fun-warn vt-optwarn" role="status">⚠️ <b>选项没加载出来</b><span>${esc(optErr)}。引擎、音色、情绪标签这些下拉先只显示当前值、不能改，其它设置照常能改。</span><button type="button" class="btn sm" data-vtopt>重新加载选项</button></div>` : ""}
+      ${optErr ? `<div class="fun-warn vt-optwarn" role="status">⚠️ <b>选项没加载出来</b><span>${esc(optErr)}。音色列表和情绪标签暂时不可选，其他设置仍可修改。</span><button type="button" class="btn sm" data-vtopt>重新加载选项</button></div>` : ""}
       <div class="section">引擎</div><div class="card form">
-        <label class="field"><span>${VT_LABEL.provider}</span>${sel("provider", provs, P.provider)}</label>
-        <label class="field"><span>${VT_LABEL["fish.fallback"]}</span>${sel("fish.fallback", fbs, fb)}</label>
-        <div class="row vt-key"><div class="grow"><b>Fish 密钥</b><div class="faint fs">只显示有没有配置，密钥本身不会出现在这里，也不能在这里填</div></div><span class="pill ${K === true ? "ok" : K === false ? "warn" : ""}" data-vtkey="${K}">${K === true ? "已配置" : K === false ? "未配置（会一直回落）" : "未知"}</span></div>
+        <div class="row"><div class="grow"><b>Fish Audio · S3 Pro</b><div class="faint fs">${d.voiceRouteReady === true ? "语音和试听使用" : "试听使用"} <code class="mono">${esc(F.model)}</code>。合成失败时不切换到付费引擎。</div></div><span class="pill ok">免费版</span></div>
+        ${d.voiceRouteReady === true ? "" : `<div class="hl-need" role="alert">QQ 语音配置缺失或与免费版不一致，可能使用其他引擎。<button type="button" class="btn sm" data-vtrepair>同步免费版设置</button></div>`}
+        <div class="row vt-key"><div class="grow"><b>Fish 密钥</b><div class="faint fs">只显示有没有配置，密钥本身不会出现在这里，也不能在这里填</div></div><span class="pill ${K === true ? "ok" : K === false ? "warn" : ""}" data-vtkey="${K}">${K === true ? "已配置" : K === false ? "未配置" : "未知"}</span></div>
         ${libDef && typeof libDef.id === "string" && typeof F.referenceId === "string" && F.referenceId && libDef.id.toLowerCase() !== F.referenceId.toLowerCase() ? `<div class="hl-need" role="status" data-vtdefmis>⚠️ 默认音色和音色库标记的默认不一致<span class="faint fs" style="display:block">这里填的是 <code class="mono">${esc(F.referenceId)}</code>，音色库标记的默认是 ${vvE(libDef.title || libDef.alias || "")}（<code class="mono">${esc(libDef.id)}</code>）。不会自动改，也不影响保存。</span></div>` : ""}
-        ${K === false ? `<div class="hl-need" role="status">⚠️ Fish 密钥未配置，会一直用 ${esc(VT_FB[F.fallback] || VT_FB.xai)} 发</div>` : ""}
+        ${K === false ? `<div class="hl-need" role="status">⚠️ Fish 密钥未配置，无法合成新语音或生成新试听。</div>` : ""}
       </div>
-      <div class="section">情绪标记 <span class="faint fs" style="font-weight:400">只在语音引擎是 Fish 时有声音效果，其它引擎会把认得的标记删掉再念</span></div>
+      <div class="section">情绪标记</div>
       <div class="card form fun-sec ${E.enabled === true ? "" : "off"}">
         ${swRow("voiceEmotion.enabled", "关着时提示词与现在完全一样")}
-        ${P.provider !== "fish" && E.enabled === true ? `<div class="hl-need soft">ℹ️ 现在的引擎不是 Fish，情绪标记不会有声音效果</div>` : ""}
         <div class="field"><span>${VT_LABEL["voiceEmotion.markers"]} <span class="faint fs">（${marks.length} / 30，一个都不选 = 用映射表全部）</span></span>
           <div class="chips vt-chips">${mkeys.map(k => `<button type="button" class="chip" aria-pressed="${marks.includes(k)}" data-vmark="${esc(k)}" ${!marks.includes(k) && marks.length >= 30 ? "disabled" : ""}>${esc(k)}</button>`).join("") || `<span class="faint fs">映射表是空的</span>`}</div></div>
         <label class="field"><span>${VT_LABEL["fish.defaultTag"]}</span>${sel("fish.defaultTag", [["", "无"], ...tags().map(t => [t, t])], F.defaultTag ?? "")}</label>
@@ -3133,7 +3126,6 @@ async function voiceTtsView(v) {
         </details>
       </div>
       <div class="section">Fish 合成</div><div class="card form">
-        <label class="field"><span>${VT_LABEL["fish.model"]}</span><input class="input" value="${esc(F.model ?? "")}" maxlength="40" data-vt="fish.model" autocomplete="off" spellcheck="false"><div class="faint fs">字母数字 . _ -，最多 40 个。11-30 以后改用 s2.1-pro，按量付费。</div></label>
         <label class="field"><span>${VT_LABEL["fish.referenceId"]}</span>${OPT ? `<select class="input" data-vs="fish.voice" aria-label="音色">${voices.map(x => `<option value="${esc(x.id)}" ${!manual && x.id === F.referenceId ? "selected" : ""}>${esc(x.title || x.alias || x.id)}${x.default ? "（默认）" : ""}</option>`).join("")}<option value="__manual" ${manual ? "selected" : ""}>手动填写 32 位 ID…</option></select>` : ""}
           ${manual || !OPT ? `<input class="input mono" value="${esc(F.referenceId ?? "")}" maxlength="32" data-vt="fish.referenceId" placeholder="32 位十六进制" autocomplete="off" spellcheck="false" aria-label="音色 ID" style="margin-top:8px">` : ""}</label>
         <label class="field"><span>${VT_LABEL["fish.temperature"]} <b class="tnum">${(+(F.temperature ?? 0)).toFixed(2)}</b></span><input type="range" class="range" min="0" max="1" step="0.05" value="${esc(F.temperature ?? 0.5)}" data-vr="fish.temperature"></label>
@@ -3141,10 +3133,6 @@ async function voiceTtsView(v) {
         <label class="field"><span>${VT_LABEL["fish.timeoutSec"]}</span><div class="inrow"><input class="input" type="number" min="3" max="120" step="any" inputmode="decimal" value="${esc(F.timeoutSec ?? "")}" data-vn="fish.timeoutSec" data-min="3" data-max="120"><span class="faint">秒（3–120）</span></div></label>
         ${swRow("fish.perSentence")}
         ${swRow("fish.stripLeadingUm")}
-      </div>
-      <div class="section">MiMo（备用）</div><div class="card form">
-        <label class="field"><span>${VT_LABEL["mimo.model"]}</span><input class="input" value="${esc(P.mimo.model ?? "")}" maxlength="40" data-vt="mimo.model" autocomplete="off"></label>
-        <label class="field"><span>${VT_LABEL["mimo.voice"]}</span><input class="input" value="${esc(P.mimo.voice ?? "")}" maxlength="40" data-vt="mimo.voice" autocomplete="off"></label>
       </div>
       <button type="button" class="btn danger" data-vtall style="width:100%;margin-top:14px">全部恢复默认…</button>
       `;
@@ -3160,9 +3148,7 @@ async function voiceTtsView(v) {
     if (t.dataset.vs === "fish.voice") { if (t.value === "__manual") root.dataset.manual = "1"; else { root.dataset.manual = ""; setF("fish.referenceId", t.value); } return draw(); }
     if (t.dataset.vs) { setF(t.dataset.vs, t.value); return draw(); }
     if (t.dataset.vt) { const key = t.dataset.vt, s = t.value.trim();
-      if (key === "fish.model" && !/^[A-Za-z0-9._-]{1,40}$/.test(s)) return bad("模型名只能是 1–40 位字母数字 . _ -");
       if (key === "fish.referenceId") { const id = s.toLowerCase(); if (!/^[0-9a-f]{32}$/.test(id)) return bad("音色 ID 要是 32 位十六进制"); setF(key, id); return draw(); }
-      if (key.startsWith("mimo.") && (!s || s.length > 40)) return bad("要是 1–40 字");
       setF(key, s); return draw(); }
     if (t.dataset.vn) { const s = t.value.trim(), n = Number(s), mn = +t.dataset.min, mx = +t.dataset.max; if (s === "" || !Number.isFinite(n) || n < mn || n > mx) return bad(`要在 ${mn}–${mx} 之间`); setF(t.dataset.vn, n); return draw(); }
     if (t.dataset.vmk != null) { const i = +t.dataset.vmk, ent = mapEntries(), old = ent[i][0], s = t.value.trim();
@@ -3176,14 +3162,21 @@ async function voiceTtsView(v) {
     if (b.hasAttribute("data-vmadd")) { const k = root.querySelector("#vtnk").value.trim(), tg = root.querySelector("#vtnv").value, ent = mapEntries();
       if (!vtMarkOk(k)) return toast("标记要 1–8 字，不含【】[]"); if (ent.some(([x]) => x === k)) return toast("映射表里已经有这个标记了"); if (ent.length >= 60) return toast("最多 60 条");
       setF("fish.emotionMap", Object.fromEntries([...ent, [k, tg]])); draw(); root.querySelector(".vt-map").open = true; return; }
+    if (b.hasAttribute("data-vtrepair")) {
+      if (!await confirmDialog({ title: "同步免费版设置？", body: "仅将 QQ 语音切换到 Fish s3-pro-free 并关闭付费回退。保留已保存的音色和情绪设置，页面上未保存的改动会丢失。", ok: "同步" })) return;
+      b.disabled = true;
+      try { await api.vtSet({ provider: "fish", fish: { model: "s3-pro-free", fallback: "none" } }); toast("已同步免费版设置"); route(); }
+      catch (x) { toast(funErr(x)); b.disabled = false; }
+      return;
+    }
     if (b.hasAttribute("data-vtopt")) { b.disabled = true; try { await api.vtOptions(); route(); } catch (x) { toast("还是没加载出来：" + scrub(x.message || "")); b.disabled = false; } return; }
     if (b.hasAttribute("data-vmreset") || b.hasAttribute("data-vtall")) { const all = b.hasAttribute("data-vtall"), nm = all ? "全部语音设置" : "情绪映射表";
-      if (!await confirmDialog({ title: `${nm}恢复默认？`, body: all ? "引擎、情绪标记、Fish 和 MiMo 的设置都会回到默认值。" : "映射表会回到默认的 30 条；不在默认表里的「允许的标记」需要你重新选。", ok: "继续", danger: true })) return;
+      if (!await confirmDialog({ title: `${nm}恢复默认？`, body: all ? "情绪标记、音色和合成参数会恢复默认。引擎仍为 Fish S3 Pro 免费版。" : "映射表会回到默认的 30 条；不在默认表里的「允许的标记」需要你重新选。", ok: "继续", danger: true })) return;
       if (!await confirmDialog({ title: "确定恢复默认吗？", body: "旧设置会备份。其他还没保存的改动不会一起提交。", ok: "恢复默认", danger: true })) return;
-      try { const r = await api.vtSet(all ? { provider: null, voiceEmotion: null, fish: null, mimo: null } : { fish: { emotionMap: null }, ...(Array.isArray(P0.voiceEmotion.markers) && P0.voiceEmotion.markers.length ? { voiceEmotion: { markers: null } } : {}) }); toast(`${nm}已恢复默认${r?.backup ? "，旧设置已备份" : ""}`); route(); } catch (x) { toast(funErr(x)); } return; }
+      try { const r = await api.vtSet(all ? { voiceEmotion: null, fish: null } : { fish: { emotionMap: null }, ...(Array.isArray(P0.voiceEmotion.markers) && P0.voiceEmotion.markers.length ? { voiceEmotion: { markers: null } } : {}) }); toast(`${nm}已恢复默认${r?.backup ? "，旧设置已备份" : ""}`); route(); } catch (x) { toast(funErr(x)); } return; }
     if (b.hasAttribute("data-reset")) { P = clone(P0); root.dataset.manual = ""; return draw(); }
     if (b.hasAttribute("data-save")) { const c = changes(); if (!Object.keys(c).length) return;
-      const names = [...("provider" in c ? ["provider"] : []), ...["voiceEmotion", "fish", "mimo"].flatMap(s => Object.keys(c[s] || {}).map(k => s + "." + k))].map(k => VT_LABEL[k] || k);
+      const names = ["voiceEmotion", "fish"].flatMap(s => Object.keys(c[s] || {}).map(k => s + "." + k)).map(k => VT_LABEL[k] || k);
       if (!await confirmDialog({ title: "保存语音设置？", body: `会改这些：${esc(names.join("、"))}。下一次合成就生效。`, ok: "保存" })) return;
       b.disabled = true; try { const r = await api.vtSet(c); toast(`已保存${r?.backup ? "，旧设置已备份" : ""}`); route(); } catch (x) { toast(funErr(x)); b.disabled = false; } }
   });
@@ -4494,7 +4487,7 @@ const V3T = [
     ["followups", "待追问", { v: "humanlike", s: "followups" }, "过几天要问的事"], ["fun", "小脾气", { v: "fun", s: "" }, "记仇、群梗、吃醋"], ["grudges", "记仇本", { v: "fun", s: "grudges" }, ""], ["gags", "群梗", { v: "fun", s: "gags" }, ""],
     ["play", "玩梗（准备中）", { fn: v3Play }, "还没上线"], ["backup", "性格备份", { v: "fun", s: "trash" }, "小脾气和拟人化的备份"]]],
   ["voice", "语音", "voice", "发语音规则 · 合成 · 音色库", [
-    ["rules", "发语音规则", { fn: v3VoiceRules }, "概率、冷却、上限、静默、按群"], ["tts", "合成", { fn: b => voiceTtsView(b) }, "引擎、回退、情绪标记"], ["voices", "音色库", { fn: b => voicesView(b) }, "试听、添加、删除、维护"]]],
+    ["rules", "发语音规则", { fn: v3VoiceRules }, "概率、冷却、上限、静默、按群"], ["tts", "合成", { fn: b => voiceTtsView(b) }, "Fish 免费版、音色、情绪标记"], ["voices", "音色库", { fn: b => voicesView(b) }, "试听、添加、删除、维护"]]],
   ["stickers", "表情", "smile", "表情库 · 生成 · 参数 · 形象与分类", [
     ["list", "表情库", { v: "stickers", s: "" }, ""], ["gen", "生成", { v: "stickers", s: "gen" }, ""], ["params", "发表情参数", { v: "stickers", s: "params" }, "概率、冷却、按群"], ["manifest", "形象与分类", { v: "stickers", s: "manifest" }, ""], ["trash", "回收目录", { v: "stickers", s: "trash" }, ""]]],
   ["memory", "记忆", "brain", "按人看 · 语义搜索 · 记错的 · 文件 · 备份", [

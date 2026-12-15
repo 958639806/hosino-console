@@ -10,7 +10,7 @@
 | 2 | `plugins/qq-group-owner-guard` v1.2.0 | 独立插件 | 主人/非主人身份和工具权限、两群统一工具目录、执行策略（放行 `fun_followup.py`、`fun_mbti.py`）、QQ 文本文件工具 | 拟人化面板的“脚本是否放行”探测；非主人不能用主人工具 | 必装 |
 | 3 | `patches/qqbot-2.0.4.diff` | 改官方文件：`dist/index.cjs`，新增 `dist/qq-delivery-receipts.cjs`、`dist/qq-explicit-stop.cjs` | 媒体标签（`<表情>`/`<语音>`）解析和发送、上传缓存、分段发送、群静默；`HOSINO-STICKER-PATCH`、`HOSINO-VOICE-PARAMS/NAMED/EXPLICIT`、`HOSINO-OUTCOME`、`HOSINO-PRIVATE-COMPANION` 的 qqbot 一侧；送达回执；还有 JM 确认按钮、延迟/队列/计时等一批补丁 | 表情包和语音真正发出去；聊天页“撤回”要读 `~/.openclaw/qqbot/delivery-receipts`；表情/语音参数生效 | 必装。同一个文件上叠了约 50 个补丁，无法单独拆出 |
 | 4 | `workspace-scripts/sticker_manager.py`（+ `sticker_models.json`、`doubao_draw.py`） | 脚本 | 表情包查找、入库、生成新表情 | 表情包面板的“生成”；模型自创分类后台补画 | 必装（不用生成功能可以不配 key） |
-| 5 | `workspace-scripts/xingye_tts.py`（+ `media_deadline.py`、`mimo_tts.py`） | 脚本 | 语音合成（Fish / Grok / MiMo 回落），读 `workspace/fun/voice-tts.json` 和 `voices/voices.json` | 语音设置、音色库试听 | 必装（用语音的话） |
+| 5 | `workspace-scripts/xingye_tts.py`（+ `media_deadline.py`、`mimo_tts.py`） | 脚本 | 语音合成（Fish s3-pro-free，关闭付费回退），读 `workspace/fun/voice-tts.json` 和 `voices/voices.json` | 语音设置、音色库试听 | 必装（用语音的话） |
 | 6 | `workspace-scripts/fun_common.py`、`fun_followup.py`、`fun_grudge.py`、`fun_mbti.py` | 脚本 | 拟人化的追问、记仇、MBTI 数据读写 | 拟人化面板 | 必装（用拟人化的话） |
 | 7 | `patches/openclaw-2026.9.8/tools-effective-cache.diff`（或 `tools/apply-tools-effective-cache.py`） | 改官方文件：`dist/tools-effective-*.mjs` | `TOOLS-EFFECTIVE-CACHE-PATCH v1`：缓存从 10s/120s 拉长到 6h/24h。`.diff` 里还带 `TOOLS-EFFECTIVE-NONBLOCKING-PATCH v1`，会让 `tools.effective` 一律返回“暂时不可用”；脚本版只改缓存 | 控制台“工具”页会触发插件冷加载，没这个补丁网关大约每分钟卡一次、控制台断线 | 建议 |
 

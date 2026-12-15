@@ -2605,17 +2605,20 @@ Object.assign(R, {
 const VT_TAGS = ["playful", "tsundere", "annoyed", "gentle", "calm", "shy", "proud", "whispering", "sleepy", "sad", "excited"];
 const VT_EMAP = { "委屈": "sad", "难过": "sad", "伤心": "sad", "哭": "sad", "傲娇": "tsundere", "哼": "tsundere", "嘴硬": "tsundere", "生气": "annoyed", "不满": "annoyed", "烦": "annoyed", "炸毛": "annoyed", "温柔": "gentle", "安慰": "gentle", "撒娇": "playful", "调皮": "playful", "坏笑": "playful", "平静": "calm", "认真": "calm", "害羞": "shy", "脸红": "shy", "得意": "proud", "骄傲": "proud", "小声": "whispering", "悄悄": "whispering", "困": "sleepy", "犯困": "sleepy", "打哈欠": "sleepy", "开心": "excited", "兴奋": "excited", "惊喜": "excited" };
 const VT_DEFAULTS = {
-  provider: "xai",
+  provider: "fish",
   voiceEmotion: { enabled: false, markers: [] },
-  fish: { model: "s2.1-pro-free", referenceId: process.env.FISH_REFERENCE_ID || "", temperature: 0.5, topP: 0.6, timeoutSec: 30, perSentence: true, stripLeadingUm: true, emotionTags: true, defaultTag: "", emotionMap: VT_EMAP, fallback: "xai" },
+  fish: { model: "s3-pro-free", referenceId: process.env.FISH_REFERENCE_ID || "", temperature: 0.5, topP: 0.6, timeoutSec: 30, perSentence: true, stripLeadingUm: true, emotionTags: true, defaultTag: "", emotionMap: VT_EMAP, fallback: "none" },
   mimo: { model: "mimo-v2.5-tts", voice: "冰糖" },
 };
 const VT_KEYFILE = process.env.HS_FISH_ENV || path.join(os.homedir(), ".config", "hosino", "fish.env");
 const vtStored = () => funReadJ("voice-tts.json", () => ({ version: 1 }));
+// 旧配置、局部写入和恢复默认都只允许免费合成。保留用户的音色和情绪参数。
+function vtFree(s) { return { ...s, provider: VT_DEFAULTS.provider, fish: { ...s.fish, model: VT_DEFAULTS.fish.model, fallback: VT_DEFAULTS.fish.fallback } }; }
+function vtFreeOnly(value, expected) { if (value !== null && value !== expected) throw httpErr(409, "当前仅使用 Fish s3-pro-free，不启用付费回退。请刷新页面。"); }
 function vtEffective(s) {
   const o = { ...VT_DEFAULTS, ...s };
   for (const k of ["voiceEmotion", "fish", "mimo"]) o[k] = { ...VT_DEFAULTS[k], ...(s[k] && typeof s[k] === "object" ? s[k] : {}) };
-  delete o.updatedAt; delete o.version; return o;
+  delete o.updatedAt; delete o.version; return vtFree(o);
 }
 function vtNum(where, x, lo, hi) { if (typeof x !== "number" || !Number.isFinite(x) || x < lo || x > hi) throw httpErr(400, `${where} 应在 ${lo}–${hi}`); return x; }
 function vtBool(where, x) { if (typeof x !== "boolean") throw httpErr(400, `${where} 必须是布尔值`); return x; }
@@ -2624,7 +2627,7 @@ function vtMerge(stored, inP) {
   if (!inP || typeof inP !== "object" || Array.isArray(inP)) throw httpErr(400, "需要 params 对象");
   const s = { ...stored };
   for (const [k, v] of Object.entries(inP)) {
-    if (k === "provider") { if (v === null) { delete s.provider; continue; } if (!["xai", "fish", "mimo"].includes(v)) throw httpErr(400, "provider 只能取 xai/fish/mimo"); s.provider = v; continue; }
+    if (k === "provider") { vtFreeOnly(v, VT_DEFAULTS.provider); continue; }
     if (!["voiceEmotion", "fish", "mimo"].includes(k)) throw httpErr(400, "不支持的参数：" + k);
     if (v === null) { delete s[k]; continue; }
     if (typeof v !== "object" || Array.isArray(v)) throw httpErr(400, `${k} 必须是对象或 null`);
@@ -2637,13 +2640,12 @@ function vtMerge(stored, inP) {
         else if (kk === "markers") { if (!Array.isArray(x) || x.length > 30) throw httpErr(400, `${w} 应为最多 30 条的数组`); const m = x.map((y, i) => vtMarker(`${w}[${i}]`, y)); if (new Set(m).size !== m.length) throw httpErr(400, `${w} 有重复项`); o[kk] = m; }
         else throw httpErr(400, `${k} 不支持的参数：${kk}`);
       } else if (k === "fish") {
-        if (kk === "model") { if (typeof x !== "string" || !/^[A-Za-z0-9._-]{1,40}$/.test(x)) throw httpErr(400, `${w} 只能是 1–40 位字母数字 . _ -`); o[kk] = x; }
+        if (kk === "model" || kk === "fallback") vtFreeOnly(x, VT_DEFAULTS.fish[kk]);
         else if (kk === "referenceId") { if (typeof x !== "string" || !/^[0-9a-f]{32}$/.test(x)) throw httpErr(400, `${w} 应为 32 位小写十六进制`); o[kk] = x; }
         else if (kk === "temperature" || kk === "topP") o[kk] = vtNum(w, x, 0, 1);
         else if (kk === "timeoutSec") o[kk] = vtNum(w, x, 3, 120);
         else if (["perSentence", "stripLeadingUm", "emotionTags"].includes(kk)) o[kk] = vtBool(w, x);
         else if (kk === "defaultTag") { if (x !== "" && !VT_TAGS.includes(x)) throw httpErr(400, `${w} 只能为空或 ${VT_TAGS.join("/")}`); o[kk] = x; }
-        else if (kk === "fallback") { if (!["xai", "mimo", "none"].includes(x)) throw httpErr(400, `${w} 只能取 xai/mimo/none`); o[kk] = x; }
         else if (kk === "emotionMap") {
           if (typeof x !== "object" || Array.isArray(x) || Object.keys(x).length > 60) throw httpErr(400, `${w} 应为最多 60 项的对象 {中文标记: 标签}`);
           const m = {}; for (const [mk, mv] of Object.entries(x)) { const kk2 = vtMarker(`${w} 的键`, mk); if (!VT_TAGS.includes(mv)) throw httpErr(400, `${w}.${mk} 只能取 ${VT_TAGS.join("/")}`); m[kk2] = mv; } o[kk] = m;
@@ -2657,14 +2659,14 @@ function vtMerge(stored, inP) {
   }
   const e = vtEffective(s);
   if (e.voiceEmotion.markers.length) { const mk = Object.keys(e.fish.emotionMap); const bad = e.voiceEmotion.markers.filter(m => !mk.includes(m)); if (bad.length) throw httpErr(400, `voiceEmotion.markers 里这些不在情绪映射表中：${bad.join("、")}`); }
-  return s;
+  return vtFree(s);
 }
 function vtKeyPresent() { try { const st = fs.statSync(VT_KEYFILE); return st.isFile() && st.size > "FISH_API_KEY=".length + 1; } catch (e) { return e.code === "ENOENT" ? false : null; } }
 function vtVoices() { try { const d = JSON.parse(fs.readFileSync(path.join(WORKSPACE, "voices", "voices.json"), "utf8")); return (Array.isArray(d.voices) ? d.voices : []).filter(v => v && /^[0-9a-f]{32}$/.test(v.id)).map(v => ({ alias: String(v.alias || ""), id: v.id, title: String(v.title || v.alias || v.id), default: !!v.default })); } catch { return []; } }
-function vtView(s) { return { params: vtEffective(s), stored: s, defaults: VT_DEFAULTS, keyPresent: vtKeyPresent(), note: "Fish 密钥只在服务器环境变量里，这里只显示是否已配置；改动下一次合成即生效，情绪标记提示约 5 秒内生效" }; }
+function vtView(s) { return { params: vtEffective(s), stored: s, voiceRouteReady: s?.provider === VT_DEFAULTS.provider && s?.fish?.model === VT_DEFAULTS.fish.model && s?.fish?.fallback === VT_DEFAULTS.fish.fallback, defaults: VT_DEFAULTS, keyPresent: vtKeyPresent(), note: "Fish 密钥只在服务器环境变量里，这里只显示是否已配置；改动下一次合成即生效，情绪标记提示约 5 秒内生效" }; }
 Object.assign(R, {
   "GET /api/fun/voice-tts": async () => vtView(vtStored()),
-  "GET /api/fun/voice-tts/options": async () => ({ providers: [{ id: "xai", label: "Grok" }, { id: "fish", label: "Fish Audio" }, { id: "mimo", label: "小米 MiMo" }], fallbacks: ["xai", "mimo", "none"], emotionTags: VT_TAGS, voices: vtVoices(), voiceParams: "GET /api/stickers/params 的 voice 段（概率/冷却/每日上限/静音时段），用 POST /api/stickers/params/set 修改" }),
+  "GET /api/fun/voice-tts/options": async () => ({ providers: [{ id: "fish", label: "Fish Audio" }], fallbacks: ["none"], emotionTags: VT_TAGS, voices: vtVoices(), voiceParams: "GET /api/stickers/params 的 voice 段（概率/冷却/每日上限/静音时段），用 POST /api/stickers/params/set 修改" }),
   "POST /api/fun/voice-tts/set": W("fun.voicetts.set", b => Object.keys(b.params || {}).join(","), async b => {
     const s = vtMerge(vtStored(), b.params); s.version = 1; const backup = funWriteJ("voice-tts.json", s);
     return { ok: true, ...vtView(s), backup };

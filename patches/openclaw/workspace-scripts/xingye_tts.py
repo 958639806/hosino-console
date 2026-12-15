@@ -1,13 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # MEDIA-LATENCY-FIX v1
-"""星野语音：现有 Gateway 的 xAI / Ara，240 秒总预算。
-
-保留 --out/--format/--style/--voice/--model/--repeat 和 JSON 契约。
-style/model 仅为旧调用兼容，不发送给 xAI；voice 只接受原生已知音色。
-每次 synth 只发送一次 tts.convert；未收到终态时返回 uncertain，不重试。
-认证由当前 Gateway 原生处理，不读取或导出提供商凭据。
-"""
+"""使用 Fish s3-pro-free 合成星野语音，合成失败时停止。保留原有 CLI 参数和 JSON 输出。"""
 
 import argparse
 import base64
@@ -399,11 +393,11 @@ FISH_DEFAULT_EMOTION_MAP = {
     "开心": "excited", "兴奋": "excited", "惊喜": "excited",
 }
 TTS_CONFIG_DEFAULTS = {
-    "provider": "xai",  # xai | fish | mimo
-    "fish": {"model": "s2.1-pro-free", "referenceId": os.environ.get("FISH_REFERENCE_ID", "").strip(),
+    "provider": "fish",
+    "fish": {"model": "s3-pro-free", "referenceId": os.environ.get("FISH_REFERENCE_ID", "").strip(),
              "temperature": 0.5, "topP": 0.6, "timeoutSec": 30, "perSentence": True,
              "stripLeadingUm": True, "emotionTags": True, "defaultTag": "",
-             "emotionMap": FISH_DEFAULT_EMOTION_MAP, "fallback": "xai"},  # xai | mimo | none (__HS_OWNER_NAME__ 2026-11-01: Fish 失败回落 Grok)
+             "emotionMap": FISH_DEFAULT_EMOTION_MAP, "fallback": "none"},
     "mimo": {"model": "mimo-v2.5-tts", "voice": "冰糖", "style": DEFAULT_STYLE},
 }
 
@@ -418,11 +412,7 @@ def _load_tts_config(path=None):
         return cfg
     if not isinstance(raw, dict):
         return cfg
-    if raw.get("provider") in {"xai", "fish", "mimo"}:
-        cfg["provider"] = raw["provider"]
     f, r = cfg["fish"], raw.get("fish") if isinstance(raw.get("fish"), dict) else {}
-    if isinstance(r.get("model"), str) and re.fullmatch(r"[A-Za-z0-9._-]{1,40}", r["model"]):
-        f["model"] = r["model"]
     if isinstance(r.get("referenceId"), str) and re.fullmatch(r"[0-9a-f]{32}", r["referenceId"]):
         f["referenceId"] = r["referenceId"]
     for k, lo, hi in (("temperature", 0.0, 1.0), ("topP", 0.0, 1.0), ("timeoutSec", 3, 120)):
@@ -434,8 +424,6 @@ def _load_tts_config(path=None):
             f[k] = r[k]
     if r.get("defaultTag") == "" or r.get("defaultTag") in FISH_TAGS:
         f["defaultTag"] = r["defaultTag"]
-    if r.get("fallback") in {"mimo", "xai", "none"}:
-        f["fallback"] = r["fallback"]
     em = r.get("emotionMap")
     if isinstance(em, dict):
         f["emotionMap"] = {k: v for k, v in em.items()
@@ -530,6 +518,8 @@ class FishFailed(Exception):
 def _fish_one(text, fcfg, key, deadline):
     import urllib.request
     import urllib.error
+    if fcfg.get("model") != "s3-pro-free":
+        raise FishFailed("fish_model_not_free")
     body = {"text": text, "reference_id": fcfg["referenceId"], "format": "mp3",
             "temperature": fcfg["temperature"], "top_p": fcfg["topP"]}
     req = urllib.request.Request(FISH_URL, data=json.dumps(body, ensure_ascii=False).encode(),
@@ -669,8 +659,7 @@ def synth(text: str, style: str, voice: str, model: str, out: str, output_format
     out, audio_format, ffmpeg = _prepare_output(out, output_format, _deadline)
     # Legacy style/model flags remain accepted, but neither can leak MiMo's
     # payload shape or select a different provider.
-    # HOSINO-FISH-TTS v1: provider comes only from the console-written
-    # voice-tts.json (default/missing/invalid -> xai, i.e. unchanged behaviour).
+    # Read voice and delivery settings without accepting a stale paid route.
     cfg = _load_tts_config()
     trace = _VOICE_TIMING.get()
     if trace is not None:

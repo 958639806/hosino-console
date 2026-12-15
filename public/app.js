@@ -108,7 +108,8 @@ const TABS0 = ["overview", "sessions", "cli", "models", "logs"];
 // 目前 /api/me 只有 {authed}，没有角色字段 → 默认显示；一旦带了 role/isOwner 就按它来
 let CAN_CLI = true;
 const cliAllowed = me => me?.isOwner != null ? !!me.isOwner : me?.role != null ? me.role === "owner" : true;
-const hidden = k => ["cli","nook","sky"].includes(k) && !CAN_CLI;
+let CAN_COMPANION = false;
+const hidden = k => k === "companion" ? !CAN_COMPANION : ["cli","nook","sky"].includes(k) && !CAN_CLI;
 const TABS = new Proxy([], { get: (_, k) => { const a = TABS0.filter(x => !hidden(x)); const v = a[k]; return typeof v === "function" ? v.bind(a) : v; } });
 
 // ---------- 主题 ----------
@@ -133,6 +134,7 @@ function replaceView() {
   old._releaseComposer?.();
   old._releaseNook?.();
   old._releaseSky?.();
+  old._releaseCompanion?.();
   const next = old.cloneNode(false); old.replaceWith(next); return next;
 }
 
@@ -250,6 +252,9 @@ async function logout() {
 // ---------- 登录 ----------
 function showLogin({ preserve = true } = {}) {
   if (preserve && $(".login", app)) return;
+  // Never keep an open microphone, call or photo view across authentication.
+  const phone = $("#view");
+  if (phone?._releaseCompanion) { phone._releaseCompanion(); phone.replaceChildren(); }
   if (preserve && $(".shell", app)) {
     $("#view")?._pauseNook?.();
     const content = document.createDocumentFragment(), overlays = document.createDocumentFragment();
@@ -324,6 +329,48 @@ const paint = (v, html) => { v.innerHTML = `<div class="view">${html}</div>`; re
 
 // ---------- 视图 ----------
 const VIEWS = {};
+function companionEntry() {
+  if (hidden("companion")) return "";
+  return `<a href="#/companion" class="cp-entry">${ic("mic")}<span><b>星野电话与自拍</b><small>打个电话，看看她的私人相册</small></span>${ic("chev")}</a>`;
+}
+function companionRequest(signal) {
+  return async (path, data) => {
+    if (signal.aborted) throw signal.reason;
+    if (!/^\/api\/companion\/(?:status|album|selfie|favorite|delete|ticket)$/.test(path)) throw new Error("无效的请求地址");
+    const write = data !== undefined, photo = path === "/api/companion/selfie";
+    const timer = AbortSignal.timeout(photo ? 360000 : 20000);
+    let response, result;
+    try {
+      response = await fetch(path, {
+        method: write ? "POST" : "GET", mode: "same-origin", credentials: "same-origin",
+        cache: "no-store", redirect: "error", signal: AbortSignal.any([signal, timer]),
+        headers: { "X-HS": "1", ...(write ? { "Content-Type": "application/json" } : {}) },
+        body: write ? JSON.stringify(data) : undefined,
+      });
+      if (response.status === 401 && !signal.aborted) showLogin();
+      result = await response.json();
+    } catch {
+      if (signal.aborted) throw signal.reason;
+      throw new Error(photo ? "未收到生成结果，请刷新相册确认，避免重复生成" : timer.aborted ? "请求超时，请稍后再试" : "无法连接服务，请检查网络");
+    }
+    if (!response.ok) throw Object.assign(new Error(result?.error || `请求失败（${response.status}）`), { status:response.status, code:result?.code });
+    return result;
+  };
+}
+VIEWS.companion = async (v, sub) => {
+  if (hidden("companion")) return paint(v, top("星野电话与自拍") + '<div class="card empty">只有主人可以打开电话和私人相册。</div>');
+  const controller = new AbortController(), { signal } = controller;
+  v._releaseCompanion = () => controller.abort();
+  const [{ mountCompanion }, { createCallAudio }] = await Promise.all([
+    import("./companion.js?v=2026.12.15.3-phone"), import("./call-audio.js?v=2026.12.15.3-phone"),
+  ]);
+  if (!v.isConnected || signal.aborted) return;
+  const request = companionRequest(signal);
+  const initialTab = ["selfie", "album"].includes(sub) ? sub : "call";
+  document.title = "星野电话与自拍 · 星野控制台";
+  await mountCompanion(v, { signal, initialTab, request, confirm:confirmDialog, toast,
+    avatarUrl:"/api/companion/avatar", makeCall:handlers => createCallAudio({ ...handlers, request, signal }) });
+};
 VIEWS.sky = async (v, sub) => {
   if (hidden("sky")) return paint(v, top("记忆星空") + '<div class="card empty">只有主人可以打开记忆星空。</div>');
   const { mountMemorySky } = await import("./memory-sky.js?v=2026.12.15.1-sky");
@@ -3530,7 +3577,10 @@ let searchIdx = null;
 async function buildIndex() {
   await loadAliases();
   const [s, sk, cfg] = await Promise.all([cxSessionList().catch(() => null), api.skills().catch(() => null), api.config().catch(() => null)]);
-  const out = ROUTES.map(([k, t, i]) => ({ kind: "页面", t, d: "", href: "#/" + k, icon: i }));
+  const out = ROUTES.filter(([k]) => !hidden(k)).map(([k, t, i]) => ({ kind: "页面", t, d: "", href: "#/" + k, icon: i }));
+  if (!hidden("companion")) out.push(
+    { kind: "页面", t: "角色自拍", d: "选择场景、穿搭和构图", href: "#/companion/selfie", icon: "image" },
+    { kind: "页面", t: "私人相册", d: "翻看和收藏星野的自拍", href: "#/companion/album", icon: "heart" });
   for (const x of s?.sessions || []) out.push({ kind: "会话", t: sessName(x), d: [rawId(x), x.channel, x.model].filter(Boolean).join(" · "), q: [x.key, x.label, x.displayName, aliasFor(x.key)].filter(Boolean).join(" "), href: "#/sessions/" + encodeURIComponent(x.key), icon: "chat" });
   for (const x of asArr(sk?.skills ?? sk)) out.push({ kind: "技能", t: (x.emoji ? x.emoji + " " : "") + (x.name || x.id), d: x.description === "••" ? "" : x.description || "", skill: x.name || x.id, icon: "plug" });
   const walk = (o, p) => { if (!o || typeof o !== "object" || p.split(".").length > 5) return; for (const [k, v] of Object.entries(o)) { const path = p ? p + "." + k : k; out.push({ kind: "配置", t: path, d: v && typeof v === "object" ? "" : String(v).slice(0, 80), href: "#/config", cfg: path, icon: "gear" }); walk(v, path); } };
@@ -4504,7 +4554,7 @@ const V4HUE = { persona: 14, voice: 172, stickers: 38, memory: 268, groups: 214,
 const V3G = [["她怎么表达", ["persona", "voice", "stickers"]], ["她知道什么、在哪里", ["memory", "groups"]], ["后台", ["abilities", "system"]]];
 const TOPIC = Object.fromEntries(V3T.map(([k, t, i, d, secs]) => [k, { k, t, i, d, secs: secs.map(([id, title, src, sum]) => ({ id, title, src, sum })) }]));
 // 侧栏/搜索/标题：底部导航页 + 主题页
-{ const keep = ROUTES.filter(r => TABS0.includes(r[0])); keep.splice(1, 0, ["nook", "星野の小窝", "paw"], ["sky","记忆星空","sparkle"]); ROUTES.length = 0; ROUTES.push(...keep, ...V3T.map(([k, t, i]) => [k, t, i])); }
+{ const keep = ROUTES.filter(r => TABS0.includes(r[0])); keep.splice(1, 0, ["nook", "星野の小窝", "paw"], ["companion","星野电话与自拍","mic"], ["sky","记忆星空","sparkle"]); ROUTES.length = 0; ROUTES.push(...keep, ...V3T.map(([k, t, i]) => [k, t, i])); }
 
 // 旧路由 → 新锚点（d = 详情，用底部弹层打开）
 function v3alias(name, rest) {
@@ -4595,7 +4645,7 @@ async function v3topic(T, sec, opts = {}) {
   const secs = T.secs.map((s, i) => `<details class="v3sec card" id="v3s-${s.id}" data-sec="${s.id}" ${open.has(s.id) ? "open" : ""}><summary><span class="v4n" aria-hidden="true">${String(i + 1).padStart(2, "0")}</span><b>${esc(s.title)}</b>${s.sum ? `<span class="v3sum">${esc(s.sum)}</span>` : ""}<span class="v3tg" aria-hidden="true"></span></summary><div class="v3body"></div></details>`).join("");
   v.innerHTML = `<div class="view v3page" data-t="${T.k}" style="--hue:${V4HUE[T.k] || 200}"><div class="v3head"><div class="v3bc" aria-label="当前位置"><a href="#/more" data-v3back>更多</a><i class="v4sep" aria-hidden="true">›</i><b>${esc(T.t)}</b><span id="v3bcs"></span></div>
     <div class="v3row"><a class="v3back" href="#/more" data-v3back aria-label="返回更多">${ic("back")} 更多</a><span class="v4badge" aria-hidden="true">${ic(T.i)}</span><h1>${esc(T.t)}<small class="v4sub">${esc(T.d)}</small></h1><button class="iconbtn" data-act="search" aria-label="全局搜索">${ic("search")}</button><button class="iconbtn" data-act="theme" aria-label="切换深浅色">${ic(isDark() ? "sun" : "moon")}</button></div>
-    <nav class="v3chips" aria-label="分区">${chips}</nav></div>${secs}</div>`;
+    <nav class="v3chips" aria-label="分区">${chips}</nav></div>${T.k === "voice" ? companionEntry() : ""}${secs}</div>`;
   { const f = sessionStorage.getItem("v4from"); if (f && T.k !== "groups") v.querySelector(".v3bc").insertAdjacentHTML("afterbegin", `<a class="v4from" href="#/groups#overview" data-v4from>‹ 回到 各群一览</a>`); else if (T.k === "groups") sessionStorage.removeItem("v4from"); }
   V3 = { k: T.k, el: v.firstChild, rendered: new Set(), curSec: "", lastSec: "" };
   document.title = `${T.t} · 星野控制台`;
@@ -4709,7 +4759,7 @@ VIEWS.more = async v => {
   const last = sessionStorage.getItem("v3last");
   const row = (href, icon, t, d, extra = "", tag = "") => `<a class="mrow" href="${href}" ${extra}><span class="mic">${ic(icon)}</span><span class="grow"><b>${esc(t)}</b>${d ? `<small>${esc(d)}</small>` : ""}</span>${tag}<span class="mchev">${ic("chev")}</span></a>`;
   const nookLink = hidden("nook") ? "" : `<a href="#/nook" class="nk-entry"><span>${ic("paw")}</span><div><b>星野の小窝</b><small>陪星野玩一会儿，翻翻她的日记</small></div>${ic("chev")}</a>`;
-  const body = nookLink + (hidden("sky") ? "" : skyEntry()) + V3G.map(([g, ks]) => `<div class="section">${esc(g)}</div><div class="card mlist v4tiles">${ks.map(k => { const T = TOPIC[k]; return row(`#/${k}`, T.i, T.t, T.d, `data-v3t="${k}" style="--hue:${V4HUE[k]}"`, k === "system" ? `<span class="pill" id="v3tmtag" hidden></span>` : ""); }).join("")}</div>`).join("");
+  const body = nookLink + companionEntry() + (hidden("sky") ? "" : skyEntry()) + V3G.map(([g, ks]) => `<div class="section">${esc(g)}</div><div class="card mlist v4tiles">${ks.map(k => { const T = TOPIC[k]; return row(`#/${k}`, T.i, T.t, T.d, `data-v3t="${k}" style="--hue:${V4HUE[k]}"`, k === "system" ? `<span class="pill" id="v3tmtag" hidden></span>` : ""); }).join("")}</div>`).join("");
   const root = paint(v, top("更多") + body + `<div class="section">外观与账号</div><div class="card mlist">${row("#", isDark() ? "sun" : "moon", isDark() ? "切换到浅色" : "切换到深色", "跟随你的选择保存在这台设备", 'data-mx="theme"')}${row("#", "out", "退出登录", "", 'data-mx="out"')}</div>`);
   root.addEventListener("click", e => { const a = e.target.closest("[data-mx]"); if (!a) return; e.preventDefault(); if (a.dataset.mx === "theme") { toggleTheme(); route(); } else logout(); });
   api.hlGet().then(d => { const t = root.querySelector("#v3tmtag"); if (!t) return; const on = d.params?.techMode?.enabled === true; t.hidden = false; t.className = "pill" + (on ? " ac" : ""); t.textContent = "技术模式 " + (on ? "开" : "关"); }).catch(() => {});
@@ -4723,7 +4773,10 @@ async function boot() {
   let me; try { me = await api.me(); } catch { me = { authed: false }; }
   if (!me.authed) return showLogin();
   await ensureFeatures().catch(() => {});
-  if (suspendedUi && cliAllowed(me) === suspendedUi.canCli) { CAN_CLI = cliAllowed(me); restoreSuspendedUi(); return; }
+  const ownerChanged = CAN_COMPANION !== (me.isOwner === true);
+  CAN_COMPANION = me.isOwner === true;
+  if (ownerChanged) searchIdx = null;
+  if (suspendedUi && suspendedUi.current !== "companion" && !ownerChanged && cliAllowed(me) === suspendedUi.canCli) { CAN_CLI = cliAllowed(me); restoreSuspendedUi(); return; }
   discardSuspendedUi();
   CAN_CLI = cliAllowed(me); if ($(".shell") && !CAN_CLI) app.innerHTML = "";
   if (!$(".shell")) shell();

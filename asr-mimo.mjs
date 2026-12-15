@@ -194,7 +194,8 @@ export function makeAsr({ getKey, log = () => {}, env = process.env, fetchImpl =
   }
 
   // 返回 { status, body }；调用方负责 send()
-  async function transcribe(req, sid, u) {
+  async function transcribe(req, sid, u, { signal } = {}) {
+    signal?.throwIfAborted();
     const t0 = now(); let bytes = 0, durationMs = null;
     const done = (r, upstreamMs) => { log(req, `bytes=${bytes} dur=${durationMs ?? "-"}ms status=${r.status}${r.body.code ? " code=" + r.body.code : ""} ms=${now() - t0}${upstreamMs != null ? " up=" + upstreamMs : ""}`, r.status === 200, r.status); return r; };
     if (!cfg.enabled) { req.resume(); return done(err(503, "asr_not_configured", "语音识别已关闭")); }
@@ -212,13 +213,14 @@ export function makeAsr({ getKey, log = () => {}, env = process.env, fetchImpl =
     if (durationMs < ASR_DEFAULTS.minSec * 1000) return done(err(400, "too_short", "音频太短", { durationMs }));
     let key = null; try { key = await getKey(); } catch {}
     if (!key) return done(err(503, "asr_not_configured", "服务器没配置 MiMo 语音识别凭据"));
+    signal?.throwIfAborted();
     const lim = limiter.take(sid || "anon");
     if (!lim.ok) return done(err(429, lim.code, lim.error, { retryAfterMs: lim.retryAfterMs }));
     const ac = new AbortController(); const timer = setTimeout(() => ac.abort(), cfg.timeoutMs); const tu = now();
     try {
       const payload = { model: cfg.model, messages: [{ role: "user", content: [{ type: "input_audio", input_audio: { data: `data:${a.mime};base64,${buf.toString("base64")}`, format: a.format } }] }], asr_options: { language: lang }, stream: false };
       const headers = { "content-type": "application/json", accept: "application/json", ...(cfg.auth === "api-key" ? { "api-key": key } : { authorization: `Bearer ${key}` }) };
-      let r; try { r = await fetchImpl(base() + "/chat/completions", { method: "POST", headers, body: JSON.stringify(payload), signal: ac.signal, redirect: "error" }); }
+      let r; try { r = await fetchImpl(base() + "/chat/completions", { method: "POST", headers, body: JSON.stringify(payload), signal: signal ? AbortSignal.any([signal, ac.signal]) : ac.signal, redirect: "error" }); }
       catch (e) { return done(ac.signal.aborted ? err(504, "upstream_timeout", `识别超时（${Math.round(cfg.timeoutMs / 1000)} 秒）`) : err(502, "upstream_error", "连不上语音识别服务"), now() - tu); }
       if (!r.ok) {
         // 只透出上游状态码，不透出上游正文（可能回显请求片段）

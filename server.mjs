@@ -32,6 +32,7 @@ import { readProbeConfig, planProbeRun, knownLinkPorts, unconfiguredProbeResult 
 import { createLinkReachability } from "./link-reachability.mjs";
 import { createServerStatusService } from "./server-status.mjs"; // HOSINO-SERVER-STATUS v1
 import { createSub2apiStatusService } from "./sub2api-status.mjs"; // HOSINO-SUB2API-STATUS v1
+import { createCompanionService } from "./companion-service.mjs";
 import { makeAsr } from "./asr-mimo.mjs"; // HOSINO-ASR-MIMO v2
 import { resolveQqSendTo, publicSessionDelivery } from "./qq-target-normalize.mjs"; // QQ-TARGET-NORMALIZE v1
 const bcrypt = require("bcryptjs");
@@ -2862,7 +2863,11 @@ const body = req => new Promise((resolve, reject) => {
   req.on("error", fail); req.on("aborted", () => fail(httpErr(400, "请求中断")));
 });
 
-http.createServer(async (req, res) => {
+const companion = createCompanionService({
+  data: DATA, workspace: WORKSPACE, isOwner: authed, sameOrigin, cookieSid, asr, quietGuard, log: opLog,
+  getVoice: () => ({ key: vvKey(), referenceId: vtEffective(vtStored()).fish.referenceId }),
+});
+const webServer = http.createServer(async (req, res) => {
   try {
     let u; try { u = new URL(req.url, "http://x"); } catch { return send(res, 400, { error: "请求地址无效" }); }
     if (u.pathname.startsWith("/api/") && req.method === "POST" && req.headers["x-hs"] !== "1") return send(res, 403, { error: "拒绝跨站请求", code: "missing_xhs" });
@@ -2888,11 +2893,21 @@ http.createServer(async (req, res) => {
         clearTimeout(timer); loginPending.delete(ip);
       }
     }
-    if (u.pathname === "/api/logout") { const s = cookieSid(req); if (s) { sessions.delete(s); modelAuth.closeOwner(s); } return send(res, 200, { ok: true }, { "set-cookie": "hs_sid=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0" }); }
+    if (u.pathname === "/api/logout") { const s = cookieSid(req); if (s) { sessions.delete(s); companion.logout(s); modelAuth.closeOwner(s); } return send(res, 200, { ok: true }, { "set-cookie": "hs_sid=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0" }); }
     if (u.pathname === "/api/me") { const a = !!authed(req); return send(res, 200, { authed: a, isOwner: a }); } // 单密码登录：登录即主人
     if (u.pathname.startsWith("/api/cli/") && !authed(req)) return send(res, 403, { error: "仅主人可用", code: "forbidden" });
     if (u.pathname.startsWith("/api/")) {
       if (!authed(req)) return send(res, 401, { error: "请先登录" });
+      if (u.pathname.startsWith("/api/companion/")) {
+        const result = await companion.handle(req, u, req.method === "POST" ? await body(req) : null);
+        if (result?.__raw) {
+          const { buf, type } = result.__raw;
+          res.writeHead(200, { "content-type": type, "content-length": buf.length, "cache-control": "private, no-store",
+            "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin" });
+          return res.end(buf);
+        }
+        return send(res, 200, result, { "cache-control": "private, no-store" });
+      }
       if (u.pathname === "/api/media" && req.method === "GET") return await serveMedia(req, res, u);
       if (u.pathname === "/api/digests/image" && req.method === "GET") { const id = u.searchParams.get("id"); if (!isDigestId(id)) return send(res, 400, { error: "id 无效" }); let d; try { d = JSON.parse(fs.readFileSync(path.join(DIGEST_DIR, id + ".json"), "utf8")); } catch { return send(res, 404, { error: "没有图片" }); } const f = digestImagePath(id, d.image); if (!f || !fs.existsSync(f)) return send(res, 404, { error: "没有图片" }); return serveFile(res, f, "image/png", "no-store"); }
       if (u.pathname === "/api/stickers/import" && req.method === "POST") { if (req.headers["x-hs"] !== "1") return send(res, 403, { error: "拒绝跨站请求", code: "missing_xhs" }); const cat = u.searchParams.get("category"); try { const r = await stkImport(req, u); opLog(req, "stickers.import", `${cat} ${r.file}`, true); return send(res, 200, r); } catch (e) { opLog(req, "stickers.import", cat, false, e.message); return send(res, e.http || 500, { error: e.message, code: e.code }); } }
@@ -2912,3 +2927,4 @@ http.createServer(async (req, res) => {
     fs.readFile(fp, (e, d) => { if (e) { res.writeHead(404); return res.end(); } res.writeHead(200, { "content-type": MIME[path.extname(fp)] || "application/octet-stream", "cache-control": p === "/index.html" ? "no-cache" : "max-age=3600", ...SEC }); res.end(d); });
   } catch (e) { send(res, e.http || 502, { error: e.message, code: e.code, ...(e.body && typeof e.body === "object" ? e.body : {}) }); }
 }).listen(PORT, "127.0.0.1", () => console.log("hosino-console on", PORT));
+companion.attach(webServer);

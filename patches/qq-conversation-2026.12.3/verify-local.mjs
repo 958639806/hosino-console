@@ -18,7 +18,7 @@ try {
  for(const [name,sha] of Object.entries(manifest.digests))assert.equal(hash(fs.readFileSync(path.join(output,name))),sha);
  for(const [name,sha] of Object.entries(manifest.bases))assert.equal(hash(fs.readFileSync(path.join(active,name))),sha);
  fs.mkdirSync(gate);fs.mkdirSync(dir,{recursive:true});
- for(const name of ['order-state.mjs','fun-context.mjs','private-companion.mjs','package.json','index.js','conversation-runtime.mjs','conversation-lab.mjs','conversation-policy.mjs','conversation-social.mjs','conversation-rps.mjs','conversation-etiquette.mjs']){
+ for(const name of ['order-state.mjs','fun-context.mjs','private-companion.mjs','package.json','index.js','conversation-runtime.mjs','conversation-lab.mjs','conversation-policy.mjs','conversation-social.mjs','conversation-rps.mjs','conversation-etiquette.mjs','opinion-store.mjs','conversation-opinions.mjs']){
   const dest=path.join(gate,name),file=path.join(output,'gate',name);
   fs.copyFileSync(fs.existsSync(file)?file:path.join(active,name),dest);
  }
@@ -84,6 +84,14 @@ try {
   const sent=content=>call('message_sent',{sessionKey:session,runId:id,success:true,to:target,content},{channelId:'qqbot',sessionKey:session,accountId:'default',runId:id});
   return {hint,send,sent,result,id,p};
  }
+ const {createOpinionService}=await load('opinion-store.mjs');
+ const opinions=createOpinionService({dir,humanlike:()=>humanlike});
+ opinions.change({confirm:true,revision:0,action:'enable',enabled:true});
+ const coffee=await receive('你喜欢咖啡吗？',true);
+ assert.equal(opinions.view().items.length,0);
+ await coffee.sent('我喜欢咖啡，闻起来很香。');
+ assert.equal(opinions.view().items[0]?.id,'coffee');
+ assert.equal(opinions.view().items[0]?.stage,'forming');
  const a=await receive('今晚想去看电影');assert.ok(a.hint.includes('接话建议')&&!a.hint.includes('OLD_TONE'));
  const early=a.send('可以呀。');await new Promise(r=>setTimeout(r,10));
  const b=await receive('啊不，还是喝茶');assert.ok(b.hint.includes('最新意思'));assert.equal((await early)?.cancel,true);

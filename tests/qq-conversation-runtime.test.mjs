@@ -5,6 +5,7 @@ import path from "node:path";
 import os from "node:os";
 import { createConversationRuntime } from "../patches/qq-conversation-2026.12.3/conversation-runtime.mjs";
 import { createConversationLab,defaults,writeFile,readConfig,LAB,OBS } from "../conversation-lab.mjs";
+import { createOpinionService, RECORD_FILE } from "../opinion-store.mjs";
 
 const owner="F".repeat(32), peer="B".repeat(32), other="C".repeat(32), group="A".repeat(32), group2="D".repeat(32);
 const groupKey=g=>"agent:main:qqbot:group:"+g.toLowerCase();
@@ -18,6 +19,8 @@ function setup(t,options={}) {
   for (const f of Object.values(settings.features)) Object.assign(f,{probability:100,cooldownMin:0});
   const fun={_mem:{tech:new Map(),kill:new Map()},_state:()=>({selfOptOut:{}})};
   const clock=()=>now, lab=createConversationLab({dir,humanlike:()=>humanlike,now:clock});
+  const opinions=createOpinionService({dir,humanlike:()=>humanlike,now:clock});
+  const changeOpinion=change=>opinions.change({confirm:true,revision:opinions.view().revision,...change});
   function sync() { writeFile(path.join(dir,"humanlike.json"),humanlike); }
   function save() { lab.save({revision:readConfig(dir).revision,settings,confirm:true}); }
   sync();if(!options.empty)save();
@@ -36,14 +39,141 @@ function setup(t,options={}) {
     return {evt,ctx,run,row,result,attestParams,
       hint:(extra={},r=row)=>rt.prompt({}, {...run,...extra},r),
       send:(payload,kind="final",extra={})=>rt.sending({payload,kind,sessionKey:sk,channel:"qqbot",runId:id},{...ctx,runId:id,...extra}),
-      sent:(content,success=true)=>rt.sent({to:g?"qqbot:group:"+g:"qqbot:c2c:"+owner,content,success,sessionKey:sk,runId:id},{channelId:"qqbot",accountId:a,sessionKey:sk,runId:id})};
+      sent:(content,success=true,event={},context={})=>rt.sent({to:g?"qqbot:group:"+g:"qqbot:c2c:"+owner,content,success,sessionKey:sk,runId:id,...event},{channelId:"qqbot",accountId:a,sessionKey:sk,runId:id,...context})};
   }
   function direct(text,id="dm"+(++serial)) {
     return {message:{kind:"c2c",messageId:id,senderId:owner,replyTarget:{scope:"c2c",targetId:owner},content:text,
       raw:{author:{user_openid:owner},id,content:text}},state:{},signal:new AbortController().signal};
   }
-  return {dir,rt,lab,settings,humanlike,sync,save,turn,direct,fun,make,advance:n=>{now+=n;}};
+  return {dir,rt,lab,opinions,changeOpinion,settings,humanlike,sync,save,turn,direct,fun,make,advance:n=>{now+=n;}};
 }
+
+const coffeeQuestion="你喜欢咖啡吗？", likes="我喜欢咖啡，闻起来很香。", dislikes="我不喜欢咖啡，太苦了。";
+const day=86_400_000;
+function ownerOpinion(t) {
+  const fixture=setup(t);
+  const {changeOpinion,turn,advance}=fixture;
+  changeOpinion({action:"enable",enabled:true});
+  const ask=(text=coffeeQuestion,options={})=>turn(text,{g:null,...options});
+  function settle() {
+    for (let i=0;i<2;i++) {
+      const row=ask();row.hint();row.sent(likes);advance(day);
+    }
+  }
+  return {...fixture,ask,settle};
+}
+
+test("owner opinions need successful deliveries on separate days and cannot sustain themselves by echoing a hint",async t=>{
+  const {ask,opinions,advance,dir}=ownerOpinion(t);
+  const a=ask();
+  assert.equal(a.hint(),undefined);
+  await a.send({text:likes});
+  assert.deepEqual(opinions.view().items,[]);
+  a.sent(likes,false);
+  assert.deepEqual(opinions.view().items,[]);
+  a.sent(likes);a.sent(dislikes);
+  assert.equal(opinions.view().items[0].stage,"forming");
+  const sameDay=ask();sameDay.hint();sameDay.sent(dislikes);
+  assert.equal(opinions.view().items[0].days,1);
+  advance(day);
+  const b=ask();assert.equal(b.hint(),undefined);b.sent(likes);
+  assert.equal(opinions.view().items[0].stage,"settled");
+  advance(day);
+  const c=ask();assert.match(c.hint(),/星野自己的看法.*喜欢咖啡/);c.sent(likes);
+  assert.equal(opinions.view().items[0].days,2);
+  const d=ask();d.hint();d.sent(dislikes);
+  assert.equal(opinions.view().items[0].stage,"shifting");
+  advance(day);
+  const e=ask();assert.equal(e.hint(),undefined);e.sent(dislikes);
+  assert.match(ask().hint(),/不太喜欢咖啡/);
+  assert.equal(ask("你喜欢奶茶吗？").hint(),undefined);
+  assert.equal(ask("帮我查一下咖啡价格").hint(),undefined);
+  const stored=fs.readFileSync(path.join(dir,RECORD_FILE),"utf8");
+  for(const bad of [owner,coffeeQuestion,likes,dislikes,"agent:main:main"])assert.ok(!stored.includes(bad));
+  advance(30*day);
+  assert.equal(ask().hint(),undefined);
+  assert.equal(opinions.view().items[0].stage,"fading");
+});
+
+test("opinion tracker is opt-in, owner-only, account-local and never consumes unauthenticated or unrelated receipts",t=>{
+  const {turn,changeOpinion,opinions,advance,dir}=setup(t);
+  const ask=opts=>turn(coffeeQuestion,{g:null,...opts});
+  const off=ask();off.hint();off.sent(likes);
+  assert.equal(opinions.view().enabled,false);
+  changeOpinion({action:"enable",enabled:true});
+  const unprompted=ask();unprompted.sent(likes);
+  for (const opts of [{g:group,u:owner,target:"self"},{g:group,u:peer},{u:peer},{a:"other"},{attest:false},{dispatch:false}]) {
+    const r=ask(opts);r.hint();r.sent(likes);
+  }
+  const forged=ask();forged.hint();
+  for(const [e,c] of [
+    [{to:"qqbot:c2c:"+other},{}],[{to:"qqbot:group:"+group},{}],[{sessionKey:groupKey(group)},{}],
+    [{runId:"wrong"},{}],[{channel:"webchat"},{}],[{media:{url:"fake"}},{}],[{attachments:[{}]},{}],
+    [{},{senderId:peer}],[{},{channelId:"webchat"}],[{},{accountId:"other"}],[{},{runId:"wrong"}],
+  ]) forged.sent(likes,true,e,c);
+  const superseded=ask();superseded.hint();ask();superseded.sent(likes);
+  const stale=ask();stale.hint();advance(4*60_000);stale.sent(likes);
+  assert.deepEqual(opinions.view().items,[]);
+  assert.equal(fs.existsSync(path.join(dir,RECORD_FILE)),false);
+  for(let i=0;i<2;i++){const r=ask();r.hint();r.sent(likes);advance(day);}
+  assert.match(ask().hint(),/星野自己的看法/);
+  for (const opts of [{g:group,u:owner,target:"self"},{u:peer},{a:"other"},{attest:false}])
+    assert.doesNotMatch(ask(opts).hint()||"",/星野自己的看法/);
+});
+
+test("pausing or forgetting a topic fences in-flight QQ operations and a personal reset clears prior evidence",t=>{
+  const {ask,settle,changeOpinion,opinions,lab,rt,advance}=ownerOpinion(t);
+  settle();
+  const casual=ask("今天喝了杯咖啡");
+  const combined=casual.hint();
+  assert.match(combined,/接话建议[\s\S]*星野自己的看法/);
+  changeOpinion({action:"pause",id:"coffee",paused:true});
+  assert.equal(casual.hint(),combined.split("\n【星野自己的看法】")[0]);
+  changeOpinion({action:"pause",id:"coffee",paused:false});
+  const pending=ask();assert.match(pending.hint(),/喜欢咖啡/);
+  changeOpinion({action:"pause",id:"coffee",paused:true});
+  pending.sent(dislikes);
+  assert.equal(pending.hint(),undefined);
+  const paused=ask();assert.equal(paused.hint(),undefined);paused.sent(dislikes);
+  assert.equal(opinions.view().items[0].days,2);
+  const tea=ask("你喜欢奶茶吗？");tea.hint();tea.sent("我喜欢奶茶。");
+  changeOpinion({action:"pause",id:"coffee",paused:false});
+  const late=ask();assert.match(late.hint(),/喜欢咖啡/);
+  changeOpinion({action:"forget",id:"coffee"});late.sent(dislikes);
+  assert.equal(late.hint(),undefined);
+  assert.deepEqual(opinions.view().items.map(o=>o.id),["tea"]);
+  assert.equal(ask().hint(),undefined);
+  advance(day);settle();
+  const reset=ask();assert.match(reset.hint(),/喜欢咖啡/);rt.flush();
+  const v=lab.view();
+  lab.person({revision:v.revision,confirm:true,action:"reset",id:v.people[0].id});
+  reset.sent(dislikes);
+  assert.deepEqual(opinions.view().items,[]);
+  assert.equal(ask().hint(),undefined);
+});
+
+test("private chat permissions and existing lab behavior still take precedence over independent opinions",t=>{
+  const {ask,settle,humanlike,settings,sync,save,fun,changeOpinion,opinions}=ownerOpinion(t);
+  settle();
+  const a=ask();a.hint();
+  changeOpinion({action:"enable",enabled:false});
+  a.sent(dislikes);assert.equal(ask().hint(),undefined);
+  assert.equal(opinions.view().items[0].stage,"settled");
+  changeOpinion({action:"enable",enabled:true});
+  humanlike.applyToPrivate.enabled=false;sync();assert.equal(ask().hint(),undefined);
+  humanlike.applyToPrivate.enabled=true;humanlike.perGroup={"private:owner":{opinion:false}};sync();
+  assert.equal(ask().hint(),undefined);
+  delete humanlike.perGroup;sync();
+  fun._mem.tech.set("private:owner",start+4*day);assert.equal(ask().hint(),undefined);
+  fun._mem.tech.clear();
+  settings.private=false;save();assert.equal(ask().hint(),undefined);
+  settings.private=true;save();
+  assert.match(ask().hint(),/星野自己的看法/);
+  assert.match(ask("以后叫我小雨").hint(),/小雨/);
+  assert.match(ask("星野，猜拳，我出石头").result.text,/1∶0/);
+  assert.match(ask("今天别损我了").hint(),/停下调侃/);
+  assert.doesNotMatch(ask().hint()||"",/星野自己的看法/);
+});
 
 test("default off and missing identity leave no observations, user turns only, exact group source only",t=>{
   const {turn,rt,save,lab}=setup(t,{empty:true});

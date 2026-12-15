@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { readFile,writeFile,readConfig,observations,privateEnabled,hash,keys,OBS,LIFE,LAB,planSocial,planRps } from "../../conversation-lab.mjs";
 import { classifyTurn, planConversation } from "./conversation-policy.mjs";
 import { direction, boundaryPlan, audienceHint } from "./conversation-etiquette.mjs";
+import { createOpinionTracker } from "../../opinion-store.mjs"; // HOSINO-QQ-OPINIONS v1
 
 export const bridgeKey = Symbol.for("hosino.qqConversation.v1");
 const MIN=60000, MAIN="agent:main:main", GROUP=/^agent:main:qqbot:group:([a-f0-9]{32})$/i;
@@ -56,6 +57,7 @@ export function createConversationRuntime({dir,owner,getFun=()=>null,getPc=()=>n
   const inbound=bounded(now), runs=bounded(now), latest=bounded(now), closed=bounded(now);
   const single=bounded(now), lastChat=bounded(now), pending=new Map(), outputStarted=bounded(now);
   const configCache=new Map();
+  const opinions=createOpinionTracker({dir,now});
   // All three local writers replace files atomically. Reuse parsed objects only while file identity matches.
   function config(name,read) {
     const file=local(name), st=fs.statSync(file,{throwIfNoEntry:false});
@@ -130,6 +132,7 @@ export function createConversationRuntime({dir,owner,getFun=()=>null,getPc=()=>n
         h.techMode?.keywords?.some(k=>k && norm(text).includes(norm(k))) ||
         h.sensitive?.topics?.some(k=>k && norm(text).includes(norm(k)))) return;
     const blocked=new Set();
+    if (control?.opinion===false || h.optOut?.[user]?.includes("opinion") || out.includes("hl:opinion")) blocked.add("opinion");
     for (const [key,legacy] of [["emotion","mood"],["recall","followup"],["story","followup"],["relationship","favourTone"],["nook","lifeDay"]]) {
       if (control?.[legacy]===false || h.optOut?.[user]?.includes(legacy) || out.includes("hl:"+legacy)) blocked.add(key);
     }
@@ -227,7 +230,16 @@ export function createConversationRuntime({dir,owner,getFun=()=>null,getPc=()=>n
         orderRow.id!==id || orderRow.u!==u || orderRow.text!==row.text)) return;
     const scope=allowed(a,sk,u,row.text);
     if (!scope || scope.revision!==row.scope.revision) return;
-    if (row.run) return row.hint;
+    if (row.run) {
+      if (row.opinion?.hint) {
+        const live=safely(opinions.begin,scope,row.text);
+        if (live?.revision!==row.opinion.revision || live?.hint!==row.opinion.hint) {
+          row.hint=row.hint?.slice(0,-row.opinion.hint.length).trimEnd() || undefined;
+          row.opinion=undefined;
+        }
+      }
+      return row.hint;
+    }
     row.run=run; row.order=orderRow; runs.set(rk,row);
     const {text}=row;
     const who=direction({text,kind:scope.kind,target:row.target,addressed:orderRow?.flag===true});
@@ -298,13 +310,19 @@ export function createConversationRuntime({dir,owner,getFun=()=>null,getPc=()=>n
     p.at=now(); p.inputAt=row.stamp;
     modified();
     row.quiet=personal.active || social.state.listenAt!=null;
+    // A direct preference question can use an established view. It must not
+    // trigger other banter, or learn from tasks, group traffic or venting.
+    if (!group && a==="default" && !row.quiet && !personal.hint && !ventOnly) {
+      const category=classifyTurn(text);
+      if (!category.task && !category.sensitive) row.opinion=safely(opinions.begin,scope,text);
+    }
     if (protect && !ventOnly) {
       lastChat.delete(scope.id);
       if (personal.requested && personal.hint) {
         row.picked=["boundary"]; mark(scope,"boundary",personal.hint.reason);
         row.hint="【相处分寸】"+personal.hint.text;
       }
-      return row.hint;
+      return row.hint ||= row.opinion?.hint || undefined;
     }
     row.casual=casualPlan.test(text) && !bye.test(text);
     row.wait=group && !row.quiet && !addressed && row.target==="ordinary" && enabled.interrupt && row.casual;
@@ -331,6 +349,7 @@ export function createConversationRuntime({dir,owner,getFun=()=>null,getPc=()=>n
     row.picked=hints.map(h=>h.key);
     for (const h of hints) mark(scope,h.key,h.reason);
     if (hints.length) row.hint="【接话建议，只调语气】"+hints.map(h=>h.text).join(" ");
+    if (row.opinion?.hint) row.hint=[row.hint,row.opinion.hint].filter(Boolean).join("\n");
     return row.hint;
   }
 
@@ -378,6 +397,14 @@ export function createConversationRuntime({dir,owner,getFun=()=>null,getPc=()=>n
     row.delivered=true;
     const to=String(e.to||"").replace(/^qqbot:/i,"").toUpperCase();
     const expected=row.scope.group ? "GROUP:"+row.scope.group : "C2C:"+row.scope.user;
+    if (row.opinion && !row.opinionHandled && to===expected && plain(e.content) && !e.media && !e.attachments &&
+        (!e.channel || e.channel==="qqbot") && (!c.senderId || c.senderId===row.u)) {
+      const live=safely(allowed,row.a,row.sk,row.u,row.text);
+      if (live && live.revision===row.scope.revision) {
+        row.opinionHandled=true;
+        safely(opinions.delivered,row.opinion,live,{input:row.text,reply:e.content,key:row.k});
+      }
+    }
     if (to!==expected || !plain(e.content) || !(bye.test(e.content) || partingReply.test(e.content)) || !bye.test(row.text)) return;
     if (row.picked?.includes("closing")) closed.set(lane,{id:row.scope.id,at:now(),epoch:row.scope.epoch,revision:row.scope.revision,picked:true},120*MIN);
   }

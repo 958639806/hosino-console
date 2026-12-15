@@ -1,0 +1,89 @@
+/* A clipped, self-contained night sky in both themes. */
+.sky-map{
+  position:relative; width:100%; height:100%; overflow:hidden; isolation:isolate;
+  box-sizing:border-box; border-radius:inherit; color:#edf6ff; color-scheme:dark;
+  background:
+    radial-gradient(ellipse 34% 58% at 85% 20%, #874b9052, transparent),
+    radial-gradient(ellipse 47% 58% at 19% 79%, #13568b82, transparent),
+    radial-gradient(ellipse 48% 60% at 59% 57%, #413c8566, transparent),
+    linear-gradient(151deg,#080f27 2%,#101d43 37%,#1b2051 51%,#131939 66%,#081326 100%);
+}
+.sky-map::before,.sky-map::after{
+  content:""; position:absolute; pointer-events:none; inset:0;
+}
+.sky-map::before{
+  background:radial-gradient(ellipse 44% 19% at 58% 46%,#7384e528,transparent),
+    radial-gradient(ellipse 24% 15% at 41% 49%,#58acff26,transparent),
+    radial-gradient(ellipse 48% 8% at 57% 52%,#caadff14,transparent);
+  transform:rotate(-23deg) scale(1.5);
+}
+.sky-map::after{
+  border-radius:inherit; box-shadow:inset 0 0 0 1px #d0dfff21,inset 0 0 52px #050e2a50;
+}
+.sky-dust,.sky-wires{display:block; position:absolute; inset:0; width:100%; height:100%; pointer-events:none}
+.sky-wires{overflow:visible; stroke-linecap:round; fill:none}
+.sky-base{stroke:#b5ceff66; stroke-width:1}
+.sky-lit{stroke:#d0eaffd9; stroke-width:1.35; filter:drop-shadow(0 0 3px #7cc9ffbc)}
+.sky-memory{--sky-hue:#83ddff}
+.sky-opinion{--sky-hue:#ffd080}
+.sky-diary{--sky-hue:#ffacd0}
+.sky-map .sky-node{
+  position:absolute; z-index:1; display:grid; place-items:center;
+  transform:translate(-50%,-50%); width:var(--sky-hit); height:var(--sky-hit);
+  padding:0; margin:0; border:0; border-radius:50%; cursor:pointer;
+  color:var(--sky-hue); background:none; appearance:none; touch-action:manipulation;
+  box-shadow:none; -webkit-tap-highlight-color:transparent;
+}
+.sky-node::before,.sky-node::after,.sky-spark::before,.sky-spark::after{
+  content:""; position:absolute; inset:0; margin:auto; border-radius:50%; pointer-events:none;
+}
+.sky-node::before{
+  width:100%; height:100%; opacity:.61;
+  background:radial-gradient(closest-side,currentColor 0%,transparent 78%);
+}
+.sky-node::after{
+  width:21px; height:21px; border:1px solid currentColor; opacity:0;
+  transition:opacity .16s ease,transform .16s ease;
+}
+.sky-spark{
+  position:relative; display:block; width:var(--sky-size); height:var(--sky-size);
+  pointer-events:none; filter:drop-shadow(0 0 3px var(--sky-hue)); transition:transform .2s ease;
+}
+.sky-spark::before{
+  background:currentColor; border-radius:0;
+  clip-path:polygon(50% 0,56% 34%,65% 43%,97% 50%,65% 57%,56% 66%,50% 100%,44% 66%,35% 57%,3% 50%,35% 43%,44% 34%);
+}
+.sky-spark::after{
+  width:34%; height:34%; background:#fff;
+  box-shadow:0 0 0 1px currentColor,0 0 4px 1px currentColor;
+}
+.sky-node.sky-near::after{opacity:.49; transform:scale(.77)}
+.sky-node[aria-pressed=true]::after{opacity:.92; transform:scale(1.14)}
+.sky-node.sky-hot::after{opacity:.86; transform:scale(1.35)}
+.sky-node.sky-hot .sky-spark{transform:scale(1.4)}
+.sky-node.sky-hot::before{opacity:.84; transform:scale(1.35)}
+.sky-map .sky-node:focus-visible{outline:2px solid #f8fbff; outline-offset:-3px}
+.sky-tip{
+  z-index:2; position:absolute; pointer-events:none; box-sizing:border-box;
+  display:block; color:#e4ebff; font:500 12px/20px var(--font,system-ui,sans-serif);
+  text-align:center; letter-spacing:.01em; padding:0 5px; height:22px; white-space:nowrap;
+  overflow:hidden; text-overflow:ellipsis; border-radius:7px; border:1px solid transparent;
+  text-shadow:0 1px 3px #000b,0 0 6px #07091e; background:#0b12394d;
+}
+.sky-tip[hidden]{display:none!important}
+.sky-tip.sky-hot{
+  z-index:3; background:#0b1339e8; color:var(--sky-hue); font-weight:650;
+  border-color:color-mix(in srgb,var(--sky-hue) 47%,transparent);
+}
+@media (prefers-reduced-motion:no-preference){
+  .sky-node[aria-pressed=true]::before{animation:sky-breathe 5s ease-in-out infinite}
+  @keyframes sky-breathe{0%,100%{opacity:.6}50%{opacity:.97}}
+}
+@media (prefers-reduced-motion:reduce){
+  .sky-node::after,.sky-spark{transition:none}
+}
+@media (forced-colors:active){
+  .sky-map .sky-node{border:1px solid ButtonText}
+  .sky-node[aria-pressed=true]::after,.sky-map .sky-node:focus-visible{outline:2px solid Highlight}
+  .sky-tip{color:CanvasText;background:Canvas}
+}

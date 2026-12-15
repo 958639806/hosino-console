@@ -123,7 +123,10 @@ export function build(input,output) {
     "gate/conversation-social.mjs":fs.readFileSync(path.join(here,"../../conversation-social.mjs"),"utf8"),
     "gate/conversation-etiquette.mjs":fs.readFileSync(path.join(here,"conversation-etiquette.mjs"),"utf8"),
     "gate/conversation-policy.mjs":fs.readFileSync(path.join(here,"conversation-policy.mjs"),"utf8"),
-    "gate/conversation-runtime.mjs":sub(fs.readFileSync(path.join(here,"conversation-runtime.mjs"),"utf8"),'"../../conversation-lab.mjs"','"./conversation-lab.mjs"'),
+    "gate/conversation-opinions.mjs":fs.readFileSync(path.join(here,"../../conversation-opinions.mjs"),"utf8"),
+    "gate/opinion-store.mjs":fs.readFileSync(path.join(here,"../../opinion-store.mjs"),"utf8"),
+    "gate/conversation-runtime.mjs":sub(sub(fs.readFileSync(path.join(here,"conversation-runtime.mjs"),"utf8"),
+      '"../../conversation-lab.mjs"','"./conversation-lab.mjs"'),'"../../opinion-store.mjs"','"./opinion-store.mjs"'),
   };
   // A dedicated, empty local output directory avoids clobbering a checker or an installation.
   fs.mkdirSync(output,{recursive:false,mode:0o700});

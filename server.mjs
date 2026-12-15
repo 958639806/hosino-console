@@ -8,6 +8,8 @@ import { loadUsageEstimate } from "./usage-estimate.mjs";
 import { createUsageService } from "./usage-service.mjs";
 import { createNookService, createNookSignals } from "./nook-state.mjs";
 import { createConversationLab, gateInstalled } from "./conversation-lab.mjs";
+import { createOpinionService, opinionsInstalled } from "./opinion-store.mjs";
+import { readSkyMemories, composeSky } from "./memory-sky.mjs";
 import { execFile } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -1817,7 +1819,7 @@ const MEM_BK = path.join(DATA, "memory-backup");
 const MEM_BK_DAYS = 90, MEM_BK_MAX = 500;
 const MEM_FILES = path.join(WORKSPACE, "memory");
 const memFlags = jsonStore("memory-flags.json", () => ({}));
-async function qx(method, p, body) { const r = await fetch(QDRANT + p, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(30000) }); const j = await r.json().catch(() => ({})); if (!r.ok || j.status && j.status !== "ok" && typeof j.status !== "object") throw httpErr(502, `Qdrant ${r.status} ${JSON.stringify(j.status || "").slice(0, 200)}`); return j.result; }
+async function qx(method, p, body, signal = AbortSignal.timeout(30000)) { const r = await fetch(QDRANT + p, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined, signal }); const j = await r.json().catch(() => ({})); if (!r.ok || j.status && j.status !== "ok" && typeof j.status !== "object") throw httpErr(502, `Qdrant ${r.status} ${JSON.stringify(j.status || "").slice(0, 200)}`); return j.result; }
 const isPointId = s => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(s || "")) || /^\d{1,19}$/.test(String(s || ""));
 const MEM_IDX_FIELDS = ["user_id", "source_session_key", "source_openid_or_peer", "channel", "createdAt", "attributedTo", "data"];
 // v2.8.2: mem0 插件配置里的 userId（如“管理员”）是整个共享库的桶名，不是某个人
@@ -2484,6 +2486,29 @@ function hlEffective(s) {
   return o;
 }
 const hlStored = () => funReadJ("humanlike.json", () => ({ version: 1 }));
+const opinions = createOpinionService({
+  dir:FUN_DIR, humanlike:hlStored,
+  installed:() => opinionsInstalled(CFG,path.join(WORKSPACE,"..","plugins","qq-group-followup-gate")),
+});
+async function skyMemories() {
+  const signal=AbortSignal.timeout(4000);
+  let labels=aliasMem, bucket=MEM_BUCKET_DEFAULT;
+  if (!labels) {
+    try { labels=JSON.parse(fs.readFileSync(ALIASES,"utf8")); }
+    catch { labels=ALIAS_DEFAULT; }
+  }
+  try {
+    const id=JSON.parse(fs.readFileSync(CFG,"utf8")).plugins?.entries?.["openclaw-mem0"]?.config?.userId;
+    if (typeof id==="string" && id.trim()) bucket=id.trim();
+  } catch { /* No gateway round-trip for this page. */ }
+  // Display names can change or collide. Never use them to join people.
+  const noNames=new Map(), people=profiles.load();
+  return readSkyMemories({
+    scroll:body=>qx("POST",`/collections/${MEMCOL}/points/scroll`,body,signal),
+    flags:memFlags.load(),attribute:p=>memAttr(p,noNames,bucket),
+    nameOf:key=>{const id=key.split(":")[1]; return labels?.[id] || people[id]?.name || seenNames.get(id);},
+  });
+}
 const conversationLab = createConversationLab({
   dir:FUN_DIR, humanlike:hlStored, aliases:loadAliases,
   installed:() => gateInstalled(CFG,path.join(WORKSPACE,"..","plugins","qq-group-followup-gate")),
@@ -2554,6 +2579,9 @@ function hlView(s) { return { params: hlEffective(s), stored: s, defaults: HL_DE
 function pcConsumers() { try { const d = path.join(WORKSPACE, "..", "plugins", "qq-group-followup-gate"); return fs.readFileSync(path.join(d, "private-companion.mjs"), "utf8").includes("HOSINO-PRIVATE-COMPANION v1") && fs.readFileSync(path.join(d, "index.js"), "utf8").includes("HOSINO-PRIVATE-COMPANION v1"); } catch { return false; } }
 Object.assign(R, {
   "GET /api/fun/humanlike": async () => hlView(hlStored()),
+  "GET /api/memory/sky": () => composeSky({memories:skyMemories,diary:()=>nook.get().diary,opinions:opinions.view}),
+  "GET /api/fun/opinions": () => opinions.view(),
+  "POST /api/fun/opinions/set": W("fun.opinions.set", "opinions", b => opinions.change(b), { confirm:true }),
   "GET /api/fun/conversation-lab": async () => {
     try { await cached("hist-sess", 30e3, () => call("sessions.list", { limit: 500 }, 3000)); } catch { /* retain configured groups */ }
     return conversationLab.view();

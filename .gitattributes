@@ -13,3 +13,4 @@ docs/USAGE-DETAIL-CONTRACT.md -export-ignore
 # Shipped chrome-icon documentation and preview figures belong in source exports.
 docs/ICONS.md -export-ignore
 docs/icons/ -export-ignore
+docs/companion/ -export-ignore

@@ -9,12 +9,12 @@
 
 ## 完整安装包
 
-下载发布页的 `hosino-console-v2026.12.12.tar.gz`（或 ZIP）与 `SHA256SUMS`，校验后解包。
+下载发布页的 `hosino-console-v2026.12.24.tar.gz`（或 ZIP）与 `SHA256SUMS`，校验后解包。
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf hosino-console-v2026.12.12.tar.gz
-cd hosino-console-v2026.12.12
+tar -xzf hosino-console-v2026.12.24.tar.gz
+cd hosino-console-v2026.12.24
 npm ci --omit=dev
 ```
 
@@ -84,6 +84,14 @@ python3 tools/sample-link-reachability.py https://your-la-console.example/ /var/
 优先使用网关公布的原生档位。当订阅版 Luna 的 Codex 路由未公布 `off` 时，控制台只在会话允许切换引擎、型号可选、能确认唯一可用的订阅 OAuth 账号等条件满足时提供替代入口。选择该入口并保存会为当前会话指定 OpenClaw 内嵌引擎，保留网关原有的失败回退策略，回退时仍可能走 API。可在同一页恢复自动引擎和默认思考设置。
 
 保存后控制台尝试读回设置。若提示无法确认，请重新打开选择器核对。只有网关上报了实际运行信息时，页面才显示实际渠道。已保存的 `off` 不能证明某次请求的上游推理参数或计费渠道。
+
+## 电话、自拍和语音升级
+
+1. 先按锁文件安装依赖。电话和自拍依赖特定 OpenClaw 2026.12.3 安装上已有的原生 Codex 桥。核对[订阅桥接入说明](patches/companion-2026.12.3/README.md)后再应用。没有这层集成时，控制台仍可独立启动。
+2. 为同源 HTTPS 反代配置 `/api/companion/call` 的 WebSocket 升级，保留原站点的访问控制和来源检查。仅为 `/api/companion/selfie` 将上游读取超时放宽到 360 秒。麦克风由浏览器在拨打时请求。
+3. 普通档沿用独立的 `HS_ASR_API_KEY`。Fish 使用 `FISH_API_KEY` 和音色设置，低延迟档还需要实时语音权限。可通过 `HS_COMPANION_REFERENCE` 选择自有角色参考图。将 `HS_LIVE_DAILY_SECONDS` 或 `HS_SELFIE_DAILY` 设为 0 可分别停用低延迟档或自拍。
+4. 本版语音合成和试听固定使用 `s3-pro-free`。旧部署如需继续使用其他引擎，请先评估此变更。启用受控媒体时，更新工作区脚本要同步校验摘要。在「语音 → 合成」按提示同步，确认实时配置为 `fish / s3-pro-free / none`。详见[工作区脚本说明](patches/openclaw/README.md)。
+5. 升级前保留整个私有 `data/`，包括小窝记录、相册和时长账本，另保留 OpenClaw 工作区中的拟人化与语音配置。不要把任何运行数据、音色凭据或参考图提交到公开仓库。
 
 ## 已有部署升级
 

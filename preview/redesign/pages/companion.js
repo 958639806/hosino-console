@@ -96,15 +96,23 @@
   };
   const startCall = () => { stopCall(); if (!call) return; call.last = Date.now(); callTimer = setInterval(tickCall, 80); document.addEventListener("visibilitychange", callHidden); HS.syncCall?.(); };
   HS.paintCall = () => {
-    document.querySelector(".cp-mini")?.remove();
-    if (!call || location.hash.startsWith("#/phone")) return;
-    const main = document.querySelector(".main"); if (!main) return;
-    const bar = document.createElement("div");
-    bar.className = "cp-mini";
+    const show = !!(call && callHere() && !location.hash.startsWith("#/phone"));
+    let bar = document.querySelector(".cp-mini");
+    if (!show) { bar?.remove(); return; }
+    const main = document.querySelector(".main");
+    if (!main) { bar?.remove(); return; }
+    if (!bar || bar.parentElement !== main) {
+      bar?.remove();
+      bar = document.createElement("div");
+      bar.className = "cp-mini";
+      bar.innerHTML = `<a href="#/phone"><b>通话中</b><small class="num"></small></a><button type="button" class="btn" data-call-hang>挂断</button>`;
+      bar.querySelector("[data-call-hang]").onclick = () => { hang(call?.live ? "你挂断了电话" : "接通前取消了"); stopCall(); bar.remove(); };
+      main.append(bar);
+    }
+    const small = bar.querySelector("small");
     const sec = call.live ? Math.floor((Date.now() - call.t0) / 1000) : 0;
-    bar.innerHTML = `<a href="#/phone"><b>通话中</b><small class="num">${call.live ? clock(sec) : "正在接通"}，点这里回到电话</small></a><button type="button" class="btn" data-call-hang>挂断</button>`;
-    bar.querySelector("[data-call-hang]").onclick = () => { hang(call?.live ? "你挂断了电话" : "接通前取消了"); stopCall(); bar.remove(); };
-    main.append(bar);
+    const text = `${call.live ? clock(sec) : "正在接通"}，点这里回到电话`;
+    if (small && small.textContent !== text) small.textContent = text;
   };
 
   const phoneIdle = () => {

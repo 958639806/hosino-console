@@ -94,7 +94,8 @@
     f.password.focus();
   };
   const logout = async () => {
-    if (!await ask({ title: "退出登录？", body: "<p>退出后要重新输入密码才能进控制台。未发出的草稿还留在这台设备上。</p>", ok: "退出" })) return;
+    if (!await ask({ title: "退出登录？", body: "<p>退出后要重新输入密码才能进控制台。未发出的文字草稿和附件会一起清掉。</p>", ok: "退出" })) return;
+    clearDrafts();
     sessionStorage.removeItem(KEY); location.hash = "#/overview"; HS.redraw();
   };
 
@@ -282,8 +283,57 @@
     d.querySelector("[data-x]").onclick = shut; d.addEventListener("cancel", e => { e.preventDefault(); shut(); }); d.addEventListener("click", e => { if (e.target === d) shut(); });
     document.body.append(d); d.showModal();
   };
+  const DRAFT_NS = "hs-rd-draft:";
   const drafts = new Map();
-  const draftOf = id => drafts.get(id) || drafts.set(id, { text: "", dest: "self", files: [] }).get(id);
+  const draftWait = new Map();
+  const blobKeep = new Set();
+  const draftStore = () => { try { return sessionStorage; } catch { return null; } };
+  const readDraftText = id => { try { return draftStore()?.getItem(DRAFT_NS + id) || ""; } catch { return ""; } };
+  const writeDraftText = (id, text) => {
+    try {
+      const s = draftStore(); if (!s) return;
+      if (text) s.setItem(DRAFT_NS + id, text); else s.removeItem(DRAFT_NS + id);
+    } catch {}
+  };
+  const cancelDraftWrite = id => { const t = draftWait.get(id); if (t) clearTimeout(t); draftWait.delete(id); };
+  const flushDraftText = id => { cancelDraftWrite(id); writeDraftText(id, drafts.get(id)?.text || ""); };
+  const queueDraftText = id => {
+    cancelDraftWrite(id);
+    draftWait.set(id, setTimeout(() => { draftWait.delete(id); writeDraftText(id, drafts.get(id)?.text || ""); }, 160));
+  };
+  const blobUrl = file => { const url = URL.createObjectURL(file); blobKeep.add(url); return url; };
+  const urlHeld = url => {
+    for (const d of drafts.values()) if (d.files.some(f => f.url === url)) return true;
+    for (const list of Object.values(MSG)) if ((list || []).some(m => (m.atts || []).some(a => a.url === url))) return true;
+    return false;
+  };
+  const dropBlob = url => {
+    if (!url || !blobKeep.has(url) || urlHeld(url)) return;
+    try { URL.revokeObjectURL(url); } catch {}
+    blobKeep.delete(url);
+  };
+  const dropFiles = files => { (files || []).forEach(f => dropBlob(f.url)); };
+  const dropDraft = id => {
+    cancelDraftWrite(id);
+    const files = drafts.get(id)?.files || [];
+    drafts.delete(id);
+    dropFiles(files);
+    try { draftStore()?.removeItem(DRAFT_NS + id); } catch {}
+  };
+  const clearDrafts = () => {
+    [...new Set([...drafts.keys(), ...draftWait.keys()])].forEach(dropDraft);
+    try {
+      const s = draftStore(); if (!s) return;
+      const keys = [];
+      for (let i = 0; i < s.length; i++) { const k = s.key(i); if (k && k.startsWith(DRAFT_NS)) keys.push(k); }
+      keys.forEach(k => s.removeItem(k));
+    } catch {}
+  };
+  const draftOf = id => {
+    if (!drafts.has(id)) drafts.set(id, { text: readDraftText(id), dest: "self", files: [] });
+    return drafts.get(id);
+  };
+  const mediaUrl = f => isImg(f) || /^audio\//.test(f.type || "") || /^video\//.test(f.type || "") ? blobUrl(f) : "";
 
   const PEOPLE = {
     ache: { n: "阿澈", qq: "尾号 3a91", openId: "demo-ache", note: "常来开黑，周六的时间是他定的" },
@@ -498,6 +548,7 @@
         <div class="cr-tray" ${d.files.length ? "" : "hidden"}>${d.files.map((f, i) => `<div class="cr-chip">${icon(isImg(f) ? "image" : "file")}<span>${safe(f.name)}</span><button type="button" class="ib" data-rmf="${i}" aria-label="移除 ${safe(f.name)}">${icon("close")}</button></div>`).join("")}</div>
         <textarea rows="1" placeholder="${safe(DEST_PH[d.dest] || DEST_PH.self)}" aria-label="消息">${safe(d.text)}</textarea>
         <div class="note">${safe(DEST_NOTE[d.dest] || DEST_NOTE.self)}</div>
+        <div class="cr-keep">文字草稿留在这个标签页，刷新后还能看到。附件不会保存。刷新后发送方式回到「只留在控制台」。</div>
         <div class="row"><div class="dest" role="group" aria-label="发到哪里"><button type="button" data-d="self" aria-pressed="${d.dest === "self"}">控制台</button><button type="button" data-d="qq" aria-pressed="${d.dest === "qq"}">同步 QQ</button><button type="button" data-d="as" aria-pressed="${d.dest === "as"}">以她发言</button></div>
         ${s.run ? `<button type="button" class="ib cr-abort" data-abort aria-label="中止正在进行的回复">${icon("stop")}</button>` : ""}
         <input class="cr-file" type="file" accept="image/*" multiple data-pick="img">
@@ -512,6 +563,7 @@
     const f = $(".comp[data-sid]"); if (!f) return;
     const d = draftOf(f.dataset.sid), ta = $("textarea", f);
     d.text = ta.value; d.dest = f.dataset.dest || "self";
+    flushDraftText(f.dataset.sid);
   };
 
   const renameSess = async s => {
@@ -573,12 +625,14 @@
     if (k === "compact") { toast("上下文已压缩，聊天记录还在"); return; }
     if (k === "reset") {
       if (!await ask({ title: "重置这个会话？", body: `<p>「${safe(s.n)}」的对话会从头开始，之前的上下文不再带入。聊天记录还留着。</p>`, ok: "重置" })) return;
-      s.resetAt = (MSG[s.id] || []).length; drafts.delete(s.id); toast("会话已重置，聊天记录还在"); HS.redraw(); return;
+      s.resetAt = (MSG[s.id] || []).length; dropDraft(s.id); toast("会话已重置，聊天记录还在"); HS.redraw(); return;
     }
     if (k === "delete") {
       if (!await ask({ title: "删除会话", body: `<p>「${safe(s.n)}」和它的全部聊天记录会被永久删除，无法恢复。</p>`, ok: "继续", bad: 1 })) return;
       if (!await ask({ title: "最后确认一次", body: "<p>真的要删掉吗？这里发生过的对话会一起消失。</p>", ok: "永久删除", bad: 1, type: "删除" })) return;
-      const i = SESS.indexOf(s); if (i >= 0) SESS.splice(i, 1); delete MSG[s.id]; drafts.delete(s.id); toast("会话已删除"); location.hash = "#/sessions";
+      const i = SESS.indexOf(s); if (i >= 0) SESS.splice(i, 1);
+      const gone = (MSG[s.id] || []).flatMap(m => m.atts || []);
+      dropDraft(s.id); delete MSG[s.id]; dropFiles(gone); toast("会话已删除"); location.hash = "#/sessions";
     }
   };
   const askRegen = () => new Promise(res => {
@@ -677,7 +731,7 @@
     if (showRecall) setTimeout(() => { if (!d.isConnected) return; ready = 1; paintRc(); tick = setInterval(() => d.isConnected ? paintRc() : clearInterval(tick), 1000); }, 450);
   }).then(async k => {
     if (k === "copy") { try { await navigator.clipboard.writeText(m.text); toast("已复制"); } catch { toast("没能复制，可以长按选中后再复制"); } }
-    if (k === "quote") { const dr = draftOf(s.id); dr.text = "> " + m.text.split("\n").join("\n> ") + "\n\n" + dr.text; HS.redraw(); }
+    if (k === "quote") { const dr = draftOf(s.id); dr.text = "> " + m.text.split("\n").join("\n> ") + "\n\n" + dr.text; flushDraftText(s.id); HS.redraw(); }
     if (k === "tools") {
       let t = m.tools[0];
       if (m.tools.length > 1) { const pick = await menu("工具详情", m.tools.map((x, i) => ({ k: String(i), t: x.name, d: x.ms }))); if (pick == null) return; t = m.tools[+pick]; }
@@ -773,11 +827,25 @@
     const ta = $("textarea", main);
     if (ta) {
       const fit = () => { ta.style.height = "auto"; ta.style.height = Math.min(160, ta.scrollHeight) + "px"; };
-      ta.addEventListener("input", () => { draftOf(id).text = ta.value; fit(); }); fit();
-      ta.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && matchMedia("(min-width: 900px)").matches) { e.preventDefault(); $(".comp", main)?.requestSubmit(); } });
+      ta.addEventListener("input", () => { draftOf(id).text = ta.value; queueDraftText(id); fit(); }); fit();
+      let composing = false, blockEnter = false;
+      ta.addEventListener("compositionstart", () => { composing = true; ta.form && (ta.form.dataset.composing = "1"); });
+      ta.addEventListener("compositionend", () => {
+        composing = false;
+        if (ta.form) delete ta.form.dataset.composing;
+        blockEnter = true;
+        setTimeout(() => { blockEnter = false; }, 0);
+      });
+      ta.addEventListener("keydown", e => {
+        if (composing || blockEnter || e.isComposing || e.keyCode === 229) return;
+        if (e.key !== "Enter" || e.shiftKey) return;
+        if (!matchMedia("(min-width: 900px)").matches) return;
+        e.preventDefault();
+        ta.form?.requestSubmit();
+      });
       const take = files => {
         if (draftOf(id).dest === "as") return toast("以她发言不支持附件，先改回其他发送方式");
-        [...files].forEach(f => { const img = isImg(f); draftOf(id).files.push({ name: f.name || (img ? "粘贴的图片.png" : "粘贴的文件"), size: f.size, kind: img ? "image" : /^audio\//.test(f.type) ? "audio" : /^video\//.test(f.type) ? "video" : "file", type: f.type, url: img || /^audio\//.test(f.type) || /^video\//.test(f.type) ? URL.createObjectURL(f) : "" }); });
+        [...files].forEach(f => { const img = isImg(f); draftOf(id).files.push({ name: f.name || (img ? "粘贴的图片.png" : "粘贴的文件"), size: f.size, kind: img ? "image" : /^audio\//.test(f.type) ? "audio" : /^video\//.test(f.type) ? "video" : "file", type: f.type, url: mediaUrl(f) }); });
         HS.redraw();
       };
       ta.addEventListener("paste", e => { const files = [...(e.clipboardData?.files || [])]; if (!files.length) return; e.preventDefault(); take(files); });
@@ -835,7 +903,7 @@
         if (draftOf(id).dest === "as") return toast("以她发言不支持附件，先改回其他发送方式");
         $(e.target.closest("[data-imgpk]") ? "[data-pick=img]" : "[data-pick=file]", main)?.click(); return;
       }
-      const rm = e.target.closest("[data-rmf]"); if (rm) { draftOf(id).files.splice(+rm.dataset.rmf, 1); HS.redraw(); return; }
+      const rm = e.target.closest("[data-rmf]"); if (rm) { const d = draftOf(id); const [gone] = d.files.splice(+rm.dataset.rmf, 1); if (gone) dropBlob(gone.url); HS.redraw(); return; }
       if (e.target.closest("[data-abort]")) {
         if (!await ask({ title: "中止这次回复？", body: "<p>星野会停在当前进度，已经写出的内容还留在会话里。可以再发一条让她继续。</p>", ok: "中止", bad: 1 })) return;
         s.run = 0; toast("已中止"); HS.redraw(); return;
@@ -848,7 +916,7 @@
         const d = draftOf(id);
         [...file.files].forEach(f => {
           const img = file.dataset.pick === "img" || isImg(f);
-          d.files.push({ name: f.name, size: f.size, kind: img ? "image" : "file", type: f.type, url: img ? URL.createObjectURL(f) : "" });
+          d.files.push({ name: f.name, size: f.size, kind: img ? "image" : /^audio\//.test(f.type) ? "audio" : /^video\//.test(f.type) ? "video" : "file", type: f.type, url: img || /^audio\//.test(f.type) || /^video\//.test(f.type) ? blobUrl(f) : "" });
         });
         file.value = ""; HS.redraw();
       };
@@ -867,6 +935,7 @@
     const form = $(".comp", main);
     if (form) form.onsubmit = async e => {
       e.preventDefault();
+      if (form.dataset.composing === "1") return;
       const d = draftOf(id), text = ($("textarea", form).value || "").trim();
       if (!text && !d.files.length) return;
       const dest = form.dataset.dest;
@@ -878,7 +947,7 @@
       }
       MSG[id] = MSG[id] || [];
       MSG[id].push({ id: "n" + Date.now(), role: dest === "as" ? "bot" : "me", who: dest === "as" ? "星野" : "管理员", text: text || "（附件）", t: "刚刚", atts: d.files.map(f => ({ kind: f.kind, name: f.name, size: f.size, url: f.url })), recallUntil: dest === "as" ? Date.now() + 120000 : 0, model: dest === "as" ? (s.model || "openai/gpt-6-luna").split("/")[1] : "", tok: dest === "as" ? 0 : undefined, delivery: dest === "as" ? "sent" : undefined, deliveryConfidence: dest === "as" ? "high" : "", deliveryReason: dest === "as" ? "qq-send-ok" : "" });
-      d.text = ""; d.files = []; s.t = "刚刚"; s.run = dest === "as" ? 0 : 1;
+      d.text = ""; d.files = []; flushDraftText(id); s.t = "刚刚"; s.run = dest === "as" ? 0 : 1;
       win[id] = { from: Math.max(0, MSG[id].length - 8), to: MSG[id].length };
       toast(dest === "as" ? "已以星野的身份发出" : dest === "qq" ? "已发送，并同步到 QQ" : "已发送，只留在控制台");
       HS.redraw();
@@ -887,6 +956,7 @@
   });
 
   addEventListener("hashchange", saveDraft);
+  addEventListener("pagehide", () => { saveDraft(); [...drafts.keys()].forEach(flushDraftText); });
   addEventListener("hashchange", readCounts, true);
   document.addEventListener("click", e => {
     if (e.target.closest('[data-cp="believe"], [data-k="believe"]')) setTimeout(readOpinion, 50);

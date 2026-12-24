@@ -291,7 +291,8 @@ svg { display: block; }
 .dest button { min-height: 34px; padding: 0 11px; border-radius: var(--r-full); font-size: var(--t-sm); color: var(--ink2); white-space: nowrap; }
 .dest button[aria-pressed=true] { background: var(--surface); color: var(--ink); font-weight: 600; }
 .comp .go { background: var(--accent); color: var(--on-accent); }
-.comp .note { display: block; font-size: var(--t-sm); padding: 0 8px 8px; color: var(--ink2); line-height: 1.45; }
+.comp .note { display: block; font-size: var(--t-sm); padding: 0 8px 4px; color: var(--ink2); line-height: 1.45; }
+.comp .cr-keep { display: block; font-size: var(--t-xs); padding: 0 8px 6px; color: var(--ink3); line-height: 1.4; }
 .comp[data-dest="as"] { border-color: var(--warn); }
 .comp[data-dest="as"] .note { color: var(--warn); }
 .comp[data-dest="as"] .go { background: var(--warn); color: var(--surface); }

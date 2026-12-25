@@ -9,11 +9,63 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 const root = path.resolve(import.meta.dirname, "../preview/redesign");
-const edge = [
-  "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-  "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-  "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-].find(p => existsSync(p));
+const which = name => {
+  const exts = process.platform === "win32" ? (process.env.PATHEXT || ".EXE;.CMD;.BAT").split(";") : [""];
+  for (const dir of (process.env.PATH || "").split(path.delimiter)) {
+    if (!dir) continue;
+    for (const ext of exts) {
+      const file = path.join(dir, process.platform === "win32" && !name.toLowerCase().endsWith(".exe") ? name + ext : name);
+      if (existsSync(file)) return file;
+    }
+  }
+  return "";
+};
+const findBrowser = () => {
+  const home = process.env.HOME || process.env.USERPROFILE || "";
+  const local = process.env.LOCALAPPDATA || "";
+  const pf = process.env.ProgramFiles || "";
+  const pf86 = process.env["ProgramFiles(x86)"] || "";
+  const named = [
+    process.env.HS_PREVIEW_BROWSER,
+    process.env.CHROME_PATH,
+    process.env.EDGE_PATH,
+    process.env.CHROMIUM_PATH,
+    process.env.PUPPETEER_EXECUTABLE_PATH,
+  ];
+  const installed = process.platform === "win32" ? [
+    pf86 && path.join(pf86, "Microsoft", "Edge", "Application", "msedge.exe"),
+    pf && path.join(pf, "Microsoft", "Edge", "Application", "msedge.exe"),
+    local && path.join(local, "Microsoft", "Edge", "Application", "msedge.exe"),
+    pf && path.join(pf, "Google", "Chrome", "Application", "chrome.exe"),
+    pf86 && path.join(pf86, "Google", "Chrome", "Application", "chrome.exe"),
+    local && path.join(local, "Google", "Chrome", "Application", "chrome.exe"),
+  ] : process.platform === "darwin" ? [
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    home && path.join(home, "Applications", "Google Chrome.app", "Contents", "MacOS", "Google Chrome"),
+    home && path.join(home, "Applications", "Microsoft Edge.app", "Contents", "MacOS", "Microsoft Edge"),
+  ] : [
+    "/usr/bin/google-chrome",
+    "/usr/bin/google-chrome-stable",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    "/usr/bin/microsoft-edge",
+    "/usr/bin/microsoft-edge-stable",
+    "/snap/bin/chromium",
+    "/snap/bin/google-chrome",
+  ];
+  const fromPath = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "microsoft-edge-stable", "msedge", "chrome"].map(which);
+  return [...named, ...installed, ...fromPath].find(file => file && existsSync(file)) || "";
+};
+const browser = findBrowser();
+const browserArgs = [
+  "--headless=new",
+  "--disable-gpu",
+  "--no-first-run",
+  "--no-default-browser-check",
+  ...(process.platform === "linux" ? ["--no-sandbox", "--disable-dev-shm-usage"] : []),
+];
 const types = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -79,16 +131,16 @@ async function waitFor(fn, timeout = 8000) {
 }
 
 async function openPreview(t) {
-  assert.ok(edge, "Microsoft Edge or Chrome is required for preview interaction tests");
+  if (!browser) {
+    t.skip("Chrome, Chromium, or Edge is required for preview interaction tests");
+    return;
+  }
   const server = servePreview();
   const port = await listen(server);
   const debugPort = 9200 + Math.floor(Math.random() * 500);
   const profile = mkdtempSync(path.join(tmpdir(), "hs-preview-"));
-  const proc = spawn(edge, [
-    "--headless=new",
-    "--disable-gpu",
-    "--no-first-run",
-    "--no-default-browser-check",
+  const proc = spawn(browser, [
+    ...browserArgs,
     `--remote-debugging-port=${debugPort}`,
     `--user-data-dir=${profile}`,
     "about:blank",

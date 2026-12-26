@@ -762,7 +762,7 @@
         <div class="hs-hero-copy">
           <canvas class="hs-face hs-face-lg" width="48" height="48" aria-hidden="true"></canvas>
           <div>
-            <h1>星野のねこ</h1>
+            <h1>星野</h1>
             <p>今天有人来陪她聊过</p>
             <small>14 个人聊过，记仇本 3 条</small>
           </div>

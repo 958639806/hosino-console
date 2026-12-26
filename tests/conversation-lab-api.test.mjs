@@ -8,6 +8,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import bcrypt from "bcryptjs";
+import { createConversationRuntime } from "../patches/qq-conversation-2026.12.3/conversation-runtime.mjs";
 import {
   LAB, OBS, LIFE, MARK, defaults, createConversationLab, gateInstalled,
   settingsOf, blankObservations, hash, readConfig, writeFile,
@@ -55,7 +56,8 @@ test("conversation settings start inactive, require explicit confirmation and re
   assert.equal(first.settings.enabled,false);
   assert.equal(first.settings.private,false);
   assert.deepEqual(first.settings.groups,[]);
-  assert.deepEqual(first.status,{installed:true,observedAt:null,humanlike:true,privateEnabled:true});
+  assert.deepEqual(first.status,{installed:true,observedAt:null,humanlike:true,privateEnabled:true,
+    privateBlocked:false,privateOptOut:null,privateBlockedFeatures:[]});
   assert.deepEqual(fs.readdirSync(dir),[]);
   for (const confirm of [undefined,false,1,"true"]) {
     assert.throws(()=>lab.save({...confirmed(),confirm}),{http:400});
@@ -132,7 +134,8 @@ test("owner view uses aliases, filters unknown or stale events and never exposes
   writeFile(observed,state);
   const view=lab.view();
   assert.equal(view.status.observedAt,at);
-  assert.deepEqual(view.groups,[{id:group,name:"一群"},{id:other,name:"二群"}]);
+  assert.deepEqual(view.groups,[{id:group,name:"一群"},{id:other,name:"二群"}].map(g=>({...g,blocked:false,blockedFeatures:[]})));
+  assert.equal(view.status.privateOptOut,false);
   assert.deepEqual(view.people[0],{id,at,scope:"一群",name:"测试群友",inferred:"friend",relationship:"auto",optOut:false});
   assert.equal(view.people[1].name,"主人");
   assert.equal(view.people[1].scope,"主人私聊");
@@ -288,7 +291,7 @@ async function withConsole(t, quiet, check) {
       });
     }),closed.then(()=>{throw new Error("Local startup failed: "+output);})]);
     const headers={origin:base,"content-type":"application/json","x-hs":"1"};
-    const get=()=>fetch(base+endpoint,{headers});
+    const get=(route=endpoint)=>fetch(base+route,{headers});
     const post=(route,body,extra={})=>fetch(base+route,{method:"POST",headers:{...headers,...extra},body:JSON.stringify(body)});
     assert.equal((await get()).status,401);
     assert.equal((await post(endpoint+"/set",confirmed())).status,401);
@@ -301,6 +304,115 @@ async function withConsole(t, quiet, check) {
     child.kill(); await closed;
   }
 }
+
+test("group restrictions and owner exclusions are derived from their exact scopes",t=>{
+  const {lab,observed,dir,feature}=setup(t);
+  feature.perGroup={["group:"+group.toLowerCase()]:{enabled:false,followup:false}};
+  feature.optOut={[sender]:["mood"]};
+  writeFile(observed,observations());
+  const view=lab.view();
+  assert.deepEqual(view.groups[0].blockedFeatures,["recall","story"]);
+  assert.equal(view.groups[0].blocked,true);
+  assert.equal(view.groups[1].blocked,false);
+  assert.deepEqual(view.status.privateBlockedFeatures,["emotion"]);
+  assert.equal(view.status.privateOptOut,false);
+  writeFile(path.join(dir,"gate-state.json"),{selfOptOut:{[sender]:["hl:all"]}});
+  assert.equal(lab.view().status.privateOptOut,true);
+  const mixed=observations();
+  mixed.people[hash("other/owner")]={...mixed.people[privateId],alias:hash(other)};
+  writeFile(observed,mixed);
+  assert.equal(lab.view().status.privateOptOut,null);
+});
+
+test("HTTP persona saves survive readback, stale edits are rejected and follow-up evidence stays scoped",async t=>{
+  await withConsole(t,false,async({get,post,fun})=>{
+    const hl="/api/fun/humanlike", fp="/api/fun/params";
+    const first=await (await get(hl)).json();
+    const params={c2cClosing:{windowMin:1},c2cProactive:{enabled:true,minIntervalMin:4320,quietThresholdMin:4320,dailyCap:0},
+      applyToPrivate:{enabled:true},sulk:{enabled:true},lifeDay:{enabled:true}};
+    const expected={c2cClosing:first.params.c2cClosing};
+    const res=await post(hl+"/set",{params,expected,confirm:true});
+    assert.equal(res.status,200);
+    const current=await (await get(hl)).json();
+    assert.equal(current.params.c2cClosing.windowMin,1);
+    assert.equal(current.params.c2cProactive.quietThresholdMin,4320);
+    assert.equal(current.params.c2cProactive.minIntervalMin,4320);
+    assert.equal(current.params.c2cProactive.dailyCap,0);
+    assert.equal(current.params.sulk.enabled,true);
+    assert.equal((await post(hl+"/set",{params:{c2cClosing:{windowMin:30}},expected,confirm:true})).status,409);
+    assert.equal(loaded(path.join(fun,"humanlike.json")).c2cClosing.windowMin,1);
+    const p=(await (await get(fp)).json()).params;
+    assert.deepEqual(p.jealousy.otherBots,[]);
+    const body={params:{grudge:{enabled:true}},expected:{grudge:p.grudge},confirm:true};
+    assert.equal((await post(fp+"/set",body)).status,200);
+    assert.equal((await post(fp+"/set",body)).status,409);
+    assert.equal((await (await get(fp)).json()).params.grudge.enabled,true);
+    writeFile(path.join(fun,"followups.json"),{items:[{id:"x",group,topic:"later",raw:marker},{id:"y",topic:"private"}]});
+    writeFile(path.join(fun,"gate-state.json"),{asked:{x:at,y:at}});
+    writeFile(path.join(fun,"c2c-state.json"),{asked:{x:at+1}});
+    const follow=await (await get(hl+"/followups")).json();
+    assert.equal(follow.items[0].askedAt,at+1);assert.equal(follow.items[0].groupAt,at);
+    assert.equal(follow.items[1].askedAt,null);assert(!JSON.stringify(follow).includes(marker));
+  });
+});
+
+test("one running QQ consumer sees the next HTTP-saved group and probability without a restart", async t=>{
+  await withConsole(t,false,async({get,post,fun})=>{
+    const account="synthetic", session="agent:main:qqbot:group:"+group.toLowerCase();
+    const text="小陈，楼下见！";
+    let revision=0,stamp=Date.now();
+    const rt=createConversationRuntime({dir:fun,owner:other,now:()=>stamp,random:()=>0.45});
+    const cfg=active();
+    for(const [key,f] of Object.entries(cfg.features))Object.assign(f,{enabled:key==="selective",probability:100,cooldownMin:0});
+    async function save(groups,probability=100) {
+      cfg.groups=groups;
+      cfg.features.selective.probability=probability;
+      const response=await post(endpoint+"/set",confirmed(cfg,revision));
+      assert.equal(response.status,200);revision++;
+      for(const value of [await response.json(),await (await get()).json(),readConfig(fun)]) {
+        assert.equal(value.revision,revision);assert.deepEqual(value.settings,cfg);
+      }
+    }
+    function turn() {
+      stamp+=1000;
+      const id="test-"+stamp;
+      const c={accountId:account,channelId:"qqbot",channel:"qqbot",messageProvider:"qqbot",sessionKey:session,
+        senderId:sender,messageId:id,runId:id,siteQQGroupTransportId:id,trigger:"user"};
+      rt.attest({account,session,sender,id,text,kind:"group"});
+      rt.dispatch({channel:"qqbot",sessionKey:session,senderId:sender,messageId:id,content:text,isGroup:true,siteQQGroupTarget:"other"},c);
+      const hint=rt.prompt({},c,{id,u:sender,text,flag:false});
+      rt.flush();
+      return !!hint;
+    }
+    try {
+      await save([]);assert.equal(turn(),false);
+      await save([group]);assert.equal(turn(),true);
+      await save([group],0);assert.equal(turn(),false);
+      await save([group],44);assert.equal(turn(),false);
+      await save([group],46);assert.equal(turn(),true);
+      await save([]);assert.equal(turn(),false);
+    } finally {rt.stop();}
+  });
+});
+
+test("HTTP manual glossary changes are group-local and pending suggestions cannot bypass approval",async t=>{
+  await withConsole(t,false,async({get,post})=>{
+    const g="group:"+group.toLowerCase(),g2="group:"+other.toLowerCase();
+    const uri="/api/fun/lexicon",gags="/api/fun/gags";
+    const put={group:g,kind:"slang",entry:{term:"茶点",meaning:"下午茶"},confirm:true};
+    assert.equal((await post(uri+"/entry",put,{origin:"https://invalid.example"})).status,403);
+    assert.equal((await post(uri+"/entry",put)).status,200);
+    const read=async key=>(await get(uri+"?group="+encodeURIComponent(key))).json();
+    const one=await read(g);
+    assert.equal(one.lexicon.slang[0].meaning,"下午茶");
+    assert(!Object.hasOwn(one,"path"));assert.equal((await read(g2)).lexicon.slang.length,0);
+    assert.equal((await post(gags+"/add",{group:g,quote:"茶点"})).status,400);
+    assert.equal((await post(gags+"/add",{group:g,quote:"茶点",confirm:true})).status,200);
+    assert.equal((await post(gags+"/add",{group:g,quote:"茶点",confirm:true})).status,409);
+    assert.equal((await post(gags+"/scan",{group:g})).status,400);
+    assert.equal((await post(uri+"/candidate/confirm",{group:g,candidateId:"removed",confirm:true,meaning:"茶"})).status,404);
+  });
+});
 
 test("HTTP owner and same-origin checks cover both writes, revision races, redacted audit and private nook snapshots", async t=>{
   await withConsole(t,false,async ({get,post,dir,fun})=>{

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import { parseHTML } from "linkedom";
+import { sessionBrowser } from "./helpers/session-browser.mjs";
 
 const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
 function section(start, end) {
@@ -21,13 +22,15 @@ const source = [
 ].join("\n");
 
 async function render({ wide = false, key } = {}) {
-  const { document, Event, window } = parseHTML('<html><body><main></main></body></html>');
+  const { document, Event, window } = parseHTML('<html><body><main id="view"></main></body></html>');
   const view = document.querySelector("main"), calls = [], storage = new Map(), timers = new Map();
+  const browser = sessionBrowser(window, { storage, wide });
   const sessions = ["first", "second"].map(key => ({
     key, chatType: "group", modelProvider: "openai", model: "gpt-6-luna", thinkingLevel: "low",
   }));
   const noop = () => {};
   const ctx = vm.createContext({
+    ...browser.globals,
     VIEWS: {}, document, location: { hash: "#/sessions" }, history: { pushState: noop },
     routeGeneration: 1, scrollY: 37, CXF: {}, GROUPS: [{ id: "work", name: "工作" }],
     api: {
@@ -38,10 +41,8 @@ async function render({ wide = false, key } = {}) {
         return { models: [{ provider: "openai", id: "gpt-6-luna", thinkingLevels: [{ id: "off" }, { id: "low" }] }] };
       },
     },
-    sessionStorage: { getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k) },
     setTimeout: (fn, ms) => { timers.set(fn, ms); return fn; }, clearTimeout: fn => timers.delete(fn),
-    addEventListener: window.addEventListener.bind(window), removeEventListener: window.removeEventListener.bind(window),
-    matchMedia: () => ({ matches: wide }), $: (s, el) => el.querySelector(s),
+    $: (s, el = document) => el.querySelector(s),
     paint: (v, html) => { v.innerHTML = '<div class="view">' + html + '</div>'; return v.firstChild; },
     top: noop, fmtTime: noop, esc: String, ic: () => "<svg><path /></svg>",
     sessName: x => x.key, rawId: x => x.key, groupOf: () => "work", collapsed: () => new Set(),
@@ -62,7 +63,7 @@ async function render({ wide = false, key } = {}) {
   function hold() {
     for (const [fn, ms] of timers) if (ms === 450) { timers.delete(fn); fn(); }
   }
-  return { find, fire, hold, calls, storage, window, Event };
+  return { find, fire, hold, calls, storage, window, Event, setWide: browser.setWide };
 }
 
 for (const [name, opts] of [["phone", {}], ["desktop sidebar", { wide: true, key: "first" }]]) {
@@ -110,4 +111,24 @@ test("scroll cancels a hold, and group and chat header menus stay independent", 
   fire('[data-x="menu"] path');
   assert.equal(find('[data-sheet="cxmenu"] h2').textContent, "first");
   assert.deepEqual(calls, []);
+});
+
+test("returning to a wide layout mounts one working sidebar without replacing the conversation", async () => {
+  const { find, fire, calls, setWide, Event } = await render({ key: "first" });
+  assert.equal(find(".sesslist"), null);
+  const ta = find("#comp textarea");
+  ta.value = "typing in first";
+  ta.dispatchEvent(new Event("input"));
+  setWide(true);
+  setWide(false);
+  setWide(true);
+  assert.equal(find(".rd-chat-grid").querySelectorAll(".sesslist").length, 1);
+  assert.equal(find("#comp textarea"), ta);
+  assert.equal(ta.value, "typing in first");
+  assert.equal(fire('[data-rowmenu="second"] path').defaultPrevented, true);
+  assert.equal(find('[data-sheet="rowmenu"] h2').textContent, "second");
+  fire('[data-m="tune"] b');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ["second"]);
+  assert.equal(ta.value, "typing in first");
 });

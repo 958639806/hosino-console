@@ -1,4 +1,4 @@
-import { ic } from "./icons.js?v=2026.12.8.1-keyline";
+import { ic } from "./icons.js?v=2026.12.26";
 
 const API = "/api/companion/";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[c]));
@@ -48,11 +48,11 @@ const statusText = (mode,data) => {
   return [limit,remaining].filter(Boolean).join("，");
 };
 
-export async function mountCompanion(root, { signal, initialTab="call", request, confirm, toast=()=>{}, avatarUrl, makeCall }) {
+export async function mountCompanion(root, { signal, initialTab="call", request, confirm, toast=()=>{}, avatarUrl, makeCall, canAdjustVoice=false }) {
   if (signal?.aborted) return;
   root.innerHTML = `<div class="view cp-view">
     <header class="cp-header">
-      <a class="cp-back" href="#/more" aria-label="返回更多">${ic("back")}</a>
+      <a class="cp-back" href="#/hoshino" aria-label="返回星野">${ic("back")}</a>
       <h1>星野的日常</h1>
       <div class="cp-tabs" role="group" aria-label="选择功能">${tabButtons}</div>
       <button class="cp-back" data-act="refresh" aria-label="刷新状态和相册">${ic("refresh")}</button>
@@ -80,6 +80,10 @@ export async function mountCompanion(root, { signal, initialTab="call", request,
             <button data-mode="low"><span>${ic("bolt")}</span><div><b>低延迟</b><small>实时双向语音 · 可以插话</small></div><i>${ic("check")}</i></button>
           </div>
           <div class="cp-billing" aria-live="polite"><b></b><p></p><small></small></div>
+          ${canAdjustVoice ? `<div class="cp-shared-voice">
+            <div><b>与 QQ 日常语音共用音色</b><small data-voice-note></small></div>
+            <a data-act="voice-settings" aria-disabled="true">调整音色${ic("chev")}</a>
+          </div>` : ""}
           <div class="cp-note">${ic("mic")}<span>接通时需允许麦克风。切到后台或离开页面会挂断。</span></div>
         </div>
         <section class="cp-box cp-transcript" hidden>
@@ -127,6 +131,40 @@ export async function mountCompanion(root, { signal, initialTab="call", request,
   let version=0, albumVersion=0, meterTime=0;
   const filters={scene:"",outfit:""};
   const alive = () => !ended && view.isConnected;
+  const voiceLink = button("voice-settings"), voiceHref = "#/voice#tts/voice";
+  let checkingDraft=false, lastSelfie="";
+  const recipeKey = () => JSON.stringify({...choice,prompt:q(".cp-detail textarea").value.trim()});
+  function voiceHold() {
+    if (status===undefined) return "正在读取服务状态…";
+    if (dialing || call) return "通话结束后可调整";
+    if (asking || shooting || status?.selfie?.busy) return "自拍完成后可调整";
+    if (pending) return "相册更新后可调整";
+    if (checkingDraft) return "正在确认是否离开";
+    return "";
+  }
+  function voiceEntry() {
+    if (!voiceLink) return;
+    const hold=voiceHold();
+    if (hold) voiceLink.removeAttribute("href"); else voiceLink.setAttribute("href",voiceHref);
+    voiceLink.setAttribute("aria-disabled",String(!!hold));
+    q("[data-voice-note]").textContent=hold || (mode==="low" ? "实时对话，下次接通时生效" : "逐句合成，下次拨打时生效");
+  }
+  async function leaveForVoice(event) {
+    if (!voiceLink || voiceHold()) { event.preventDefault();return; }
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button) return;
+    const draft=recipeKey();
+    if (draft===lastSelfie || (!q(".cp-detail textarea").value.trim() && Object.values(choice).every(x=>x==="auto"))) return;
+    event.preventDefault();
+    checkingDraft=true;voiceEntry();
+    let ok=false;
+    try {
+      ok=await confirm({title:"离开前放弃自拍草稿？",body:"尚未生成的自拍描述和选择会丢失。",ok:"放弃并调整音色",danger:true});
+    } finally {
+      checkingDraft=false;
+      if (alive()) voiceEntry();
+    }
+    if (ok && alive() && tab==="call" && !voiceHold() && draft===recipeKey()) root.ownerDocument.defaultView.location.hash=voiceHref;
+  }
   function pages() {
     for (const b of all("[data-tab]")) b.setAttribute("aria-pressed",String(b.dataset.tab === tab));
     for (const s of all("[data-page]")) s.hidden = s.dataset.page !== tab;
@@ -138,14 +176,19 @@ export async function mountCompanion(root, { signal, initialTab="call", request,
     view.scrollIntoView?.({block:"start"});
     q(`[data-tab="${tab}"]`)?.focus({preventScroll:true});
   }
+  const paidSpeech = data => data?.ttsModel === "drama-3";
+  let activePaidSpeech = false;
   function updateCost() {
+    voiceEntry();
     const current = status?.[mode];
     for (const b of all("[data-mode]")) {
       b.setAttribute("aria-pressed",String(mode === b.dataset.mode));
       b.disabled=!!call || dialing;
     }
     const low = mode === "low";
-    q(".cp-billing b").textContent = low ? "Fish Live 3 · 1 美元 / 小时" : "Fish S3 Pro · 免费合成";
+    q(".cp-billing b").textContent = low ? "Fish Live 3 · 1 美元 / 小时" :
+      !current || current.ttsModel === null ? "普通通话 · 合成模型待确认" :
+      paidSpeech(current) ? "Fish Drama 3 · 按量计费" : "Fish S3 Pro · 免费合成";
     q(".cp-billing p").textContent = low ? "连接后按秒计费，静音时也计费。文字对话使用 ChatGPT 订阅。" : "MiMo 语音识别可能收费，文字对话使用 ChatGPT 订阅。";
     q(".cp-billing small").textContent = status ? statusText(mode,current) : status===null ? "服务状态未知，刷新后再试。" : "正在检查可用性…";
     q(".cp-billing small").classList.toggle("cp-warning",!!status && !current?.ready);
@@ -184,7 +227,8 @@ export async function mountCompanion(root, { signal, initialTab="call", request,
     elapsed=began ? Math.max(0,Math.floor((Date.now()-began)/1000)) : 0;
     q("[data-session]").textContent=names[mode]+"  ·  "+clock(elapsed);
     q("[data-timer]").textContent=clock(elapsed);
-    const cost = mode==="low" ? `语音费约 $${(elapsed/3600).toFixed(3)}，文字走订阅` : "语音合成免费，识别可能收费，文字走订阅";
+    const cost = mode==="low" ? `语音费约 $${(elapsed/3600).toFixed(3)}，文字走订阅` :
+      activePaidSpeech ? "Fish Drama 3 合成按量计费，识别可能收费，文字走订阅" : "语音合成免费，识别可能收费，文字走订阅";
     q("[data-call-info]").textContent=(limit?`剩余 ${clock(Math.max(0,limit-elapsed))} · `:"")+cost+"。切到后台会挂断。";
     if (began && limit && elapsed>=limit) finish("已到本次通话时限");
   }
@@ -238,9 +282,14 @@ export async function mountCompanion(root, { signal, initialTab="call", request,
     let session;
     try {
       const cost = picked==="low" ? "Fish Live 3 每小时 1 美元，接通后按秒计费，静音也计费。文字对话使用 ChatGPT 订阅。" :
+        paidSpeech(data) ? "Fish Drama 3 语音合成按量计费，实际费用以 Fish 账单为准。MiMo 语音识别可能收费，文字对话使用 ChatGPT 订阅。" :
         "MiMo 语音识别可能收费，Fish S3 Pro 语音合成免费。文字对话使用 ChatGPT 订阅。";
       const ok=await confirm({title:"拨打"+names[picked]+"电话？",body:cost+"<br>"+esc(statusText(picked,data))+"<br>仅在允许后使用麦克风，切到后台会挂断。",ok:"确认拨打"});
       if (!ok || !alive() || tab!=="call" || !status?.[picked]?.ready) return;
+      if (picked==="normal" && status.normal.ttsModel!==data.ttsModel) {
+        toast("通话设置已变更，请重新确认费用"); return;
+      }
+      activePaidSpeech = picked==="normal" && paidSpeech(data);
       muted=false; sound=true; captions=true; began=elapsed=0; callError="";
       state="connecting"; limit=data.maxSeconds||0;
       q(".cp-call-result").hidden=true;
@@ -266,7 +315,7 @@ export async function mountCompanion(root, { signal, initialTab="call", request,
         onEnd: reason => { if (current()) finish(reason); }
       });
       call=session; updateState();
-      const connected=await session.start(picked);
+      const connected=await session.start(picked, activePaidSpeech ? { normalTtsFeeConfirmed:true } : undefined);
       if (connected===false && current()) finish("未能接通，请检查麦克风和网络。");
     } catch {
       if (session && session===call) finish("无法接通，请检查麦克风权限后重试。");
@@ -278,6 +327,7 @@ export async function mountCompanion(root, { signal, initialTab="call", request,
     return `<button class="cp-photo ${cls}" data-id="${item.id}" aria-label="查看${esc(item.caption || "自拍")}"><img loading="lazy" alt="${esc(item.caption || "角色自拍")}" src="${photoUrl(item)}">${item.favorite ? ic("heart") : ""}</button>`;
   }
   function studio() {
+    voiceEntry();
     const info=status?.selfie;
     const busy=shooting || info?.busy;
     const current=items[0];
@@ -370,7 +420,7 @@ export async function mountCompanion(root, { signal, initialTab="call", request,
     const prompt=q(".cp-detail textarea").value.replace(/[\u0000-\u001f\u007f]+/gu," ").trim();
     if ([...prompt].length>120) {toast("请把补充描述缩短到 120 个字以内");return;}
     const recipe={...choice,prompt};
-    asking=true;
+    asking=true;voiceEntry();
     try {
       const ok=await confirm({title:"生成一张角色自拍？",body:`<b>${esc(describe(recipe))}</b>${prompt?"<br>"+esc(prompt):""}<br>将把角色参考图和描述提交给 ChatGPT，消耗订阅图片额度，不调用付费 API。提交即占用今天 1 次，可能需要几分钟，请勿重复提交。`,ok:"确认生成"});
       if (!ok || !alive() || button("create").disabled) return;
@@ -381,6 +431,7 @@ export async function mountCompanion(root, { signal, initialTab="call", request,
       if (!validItem(fresh)) throw new Error();
       ++albumVersion; fetchingAlbum=false; albumFailed=false;
       items=[fresh,...items.filter(i=>i.id!==fresh.id)];
+      lastSelfie=JSON.stringify(recipe);
       toast("自拍已收入私人相册");
     } catch(error) {
       if (alive()) {
@@ -391,6 +442,7 @@ export async function mountCompanion(root, { signal, initialTab="call", request,
       }
     } finally {
       asking=false;
+      if (alive()) voiceEntry();
       if (shooting && alive()) {
         await refreshStatus();
         shooting=false;
@@ -401,7 +453,7 @@ export async function mountCompanion(root, { signal, initialTab="call", request,
   async function editPhoto(action) {
     const item=items.find(i=>i.id===selected);
     if (!item || pending) return;
-    pending=true;
+    pending=true;voiceEntry();
     try {
       const id=item.id;
       if (action==="delete") {
@@ -427,6 +479,10 @@ export async function mountCompanion(root, { signal, initialTab="call", request,
     }
   }
   function click(event) {
+    if (alive() && voiceLink?.contains(event.target)) {
+      if (!event.defaultPrevented) void leaveForVoice(event);
+      return;
+    }
     const b=event.target.closest("button");
     if (!alive() || !b || b.disabled || !view.contains(b)) return;
     const d=b.dataset;

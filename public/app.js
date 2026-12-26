@@ -1,18 +1,23 @@
-import { modelCollapse, modelSummary, modelBodyId } from "./model-collapse.js?v=2026.11.15.1-model-collapse";
-import { openUsageDetailPage } from "./usage-detail.js?v=2026.12.8.2-keyline";
-import { renderServerStatusCard } from "./server-status-card.js?v=2026.11.21.1-server-status";
-import { renderSub2apiStatusCard } from "./sub2api-status-card.js?v=2026.12.12.3-maint";
-import { todayMoodLine } from "./today-mood.js?v=2026.12.10.1-mood";
-import { renderHostHealth, renderLinkHistory } from "./monitoring.js?v=2026.12.7-host-viz";
+import * as xyChat from "./rd/conversation.js?v=2026.12.26";
+import * as xy from "./rd/life.js?v=2026.12.26";
+import {chartHTML,bindChart} from "./rd/charts.js?v=2026.12.26";
+import * as rd from "./rd/shell.js?v=2026.12.26";
+import {latency,readDraft,saveDraft,scheduleDraft,clearDrafts,hasDrafts,guardComposition} from "./rd/signals.js?v=2026.12.26";
+import { modelCollapse, modelSummary, modelBodyId } from "./model-collapse.js?v=2026.12.26";
+import { openUsageDetailPage } from "./usage-detail.js?v=2026.12.26";
+import { renderServerStatusCard } from "./server-status-card.js?v=2026.12.26";
+import { renderSub2apiStatusCard } from "./sub2api-status-card.js?v=2026.12.26";
+import { todayMoodLine, watchMood } from "./today-mood.js?v=2026.12.26";
 
-import { api, setUnauthedHandler, notReady, mediaOf, rawReq } from "./api.js?v=2026.12.12.3-maint";
-import { makeCred } from "./cred-adapter.js?v=2026.11.11.3";
+import { api, setUnauthedHandler, notReady, mediaOf, rawReq } from "./api.js?v=2026.12.26";
+import { renderHostHealth, renderLinkHistory, renderQqTiming } from "./monitoring.js?v=2026.12.26";
+import { makeCred } from "./cred-adapter.js?v=2026.12.26";
 const cred = makeCred(rawReq);
-import { makeMemSearch, ALL as MS_ALL, pickDefaultScope } from "./memsearch-adapter.js?v=2026.11.11.3";
+import { makeMemSearch, ALL as MS_ALL, pickDefaultScope } from "./memsearch-adapter.js?v=2026.12.26";
 const memSearch = makeMemSearch(rawReq);
-import { md } from "./md.js?v=2026.11.11.3";
-import { pluginCenter } from "./plugin-center.js?v=2026.11.11.3";
-import { ic, fileIcon } from "./icons.js?v=2026.12.8.2-keyline";
+import { md } from "./md.js?v=2026.12.26";
+import { pluginCenter } from "./plugin-center.js?v=2026.12.26";
+import { ic, fileIcon } from "./icons.js?v=2026.12.26";
 
 // ---------- 小工具 ----------
 const $ = (s, el = document) => el.querySelector(s);
@@ -22,7 +27,7 @@ const raw = s => ({ __raw: s });
 const bytes = n => { if (n == null || isNaN(n)) return "—"; const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toFixed(n < 10 && i ? 1 : 0) + " " + u[i]; };
 const dur = s => { if (s == null) return "—"; s = Math.floor(s); const d = Math.floor(s / 86400), hh = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return d ? `${d} 天 ${hh} 小时` : hh ? `${hh} 小时 ${m} 分` : m ? `${m} 分钟` : `${s} 秒`; };
 const toMs = t => t == null ? null : typeof t === "number" ? (t < 1e12 ? t * 1000 : t) : Date.parse(t);
-const fmtTime = t => { const ms = toMs(t); if (!ms || isNaN(ms)) return ""; const d = new Date(ms), now = new Date(); const p = n => String(n).padStart(2, "0"); const hm = `${p(d.getHours())}:${p(d.getMinutes())}`; if (d.toDateString() === now.toDateString()) return hm; const y = new Date(now - 864e5); if (d.toDateString() === y.toDateString()) return "昨天 " + hm; return `${d.getMonth() + 1}月${d.getDate()}日 ${hm}`; };
+const fmtTime = t => xyChat.when(toMs(t));
 const ago = t => { const ms = toMs(t); if (!ms) return ""; const s = (Date.now() - ms) / 1000; if (s < 0) return "即将"; if (s < 60) return "刚刚"; if (s < 3600) return Math.floor(s / 60) + " 分钟前"; if (s < 86400) return Math.floor(s / 3600) + " 小时前"; return Math.floor(s / 86400) + " 天前"; };
 const until = t => { const ms = toMs(t); if (!ms) return ""; const s = (ms - Date.now()) / 1000; if (s <= 0) return "马上"; if (s < 3600) return Math.ceil(s / 60) + " 分钟后"; if (s < 86400) return Math.round(s / 3600) + " 小时后"; return Math.round(s / 86400) + " 天后"; };
 const num = n => n == null ? "—" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n);
@@ -98,12 +103,12 @@ function inlineRename(el, x, after) {
     const v = inp.value.trim();
     if (save && v !== old) { const ok = await act(() => api.setAlias(x.key, v), v ? `已改名为「${v}」` : "已清除别名"); if (ok) { if (v) ALIAS[x.key] = v; else delete ALIAS[x.key]; x.alias = v || null; searchIdx = null; } }
     after(); };
-  inp.onkeydown = e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); finish(true); } if (e.key === "Escape") finish(false); };
+  inp.onkeydown = e => { if (e.key === "Enter" && !e.isComposing && e.keyCode!==229) { e.preventDefault(); finish(true); } if (e.key === "Escape") finish(false); };
   inp.onblur = () => finish(true);
   inp.onclick = e => { e.preventDefault(); e.stopPropagation(); };
 }
 
-const TABS0 = ["overview", "sessions", "cli", "models", "logs"];
+const TABS0 = ["overview", "sessions", "hoshino", "models"];
 // v2.9.1 原生 CLI 仅 owner：判断字段待 API.md 最终确定。这里是唯一开关点——
 // 目前 /api/me 只有 {authed}，没有角色字段 → 默认显示；一旦带了 role/isOwner 就按它来
 let CAN_CLI = true;
@@ -114,7 +119,7 @@ const TABS = new Proxy([], { get: (_, k) => { const a = TABS0.filter(x => !hidde
 
 // ---------- 主题 ----------
 const isDark = () => (document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")) === "dark";
-function toggleTheme() { const n = isDark() ? "light" : "dark"; document.documentElement.dataset.theme = n; localStorage.setItem("hs-theme", n); renderChrome(); }
+function toggleTheme() { const n = isDark() ? "light" : "dark"; document.documentElement.dataset.theme = n; try { localStorage.setItem("hs-theme", n); } catch {} renderChrome(); }
 
 // ---------- 外壳 ----------
 const app = $("#app");
@@ -125,7 +130,7 @@ const clearTimers = () => { timers.forEach(stopViewInterval); timers = []; };
 // A delayed view must not start polling after navigation has detached its owner.
 function viewInterval(owner, fn, ms) {
   if (!owner.isConnected) return null;
-  const id = setInterval(() => { if (!owner.isConnected) return stopViewInterval(id); fn(); }, ms);
+  const id = setInterval(() => { if (!owner.isConnected) return stopViewInterval(id); if (!document.hidden) fn(); }, ms);
   timerSpecs.set(id, { owner, fn, ms });
   timers.push(id); return id;
 }
@@ -134,19 +139,14 @@ function replaceView() {
   old._releaseComposer?.();
   old._releaseNook?.();
   old._releaseSky?.();
+  old._releaseMood?.();
+  old._releaseNav?.();
   old._releaseCompanion?.();
   const next = old.cloneNode(false); old.replaceWith(next); return next;
 }
 
 function shell() {
-  app.innerHTML = `<div class="shell">
-    <aside class="side"><div class="brand"><img src="icon.svg" alt=""><div><b>星野のねこ</b><small>管理员的控制台</small></div></div>
-      <nav class="nav">${ROUTES.filter(r => !hidden(r[0])).map(([k, t, i]) => `<a href="#/${k}" data-r="${k}">${ic(i)}${t}</a>`).join("")}</nav>
-      <div class="foot"><button class="iconbtn" data-act="theme" aria-label="切换深浅色">${ic("moon")}</button><button class="iconbtn" data-act="logout" aria-label="退出登录">${ic("out")}</button></div>
-    </aside>
-    <main class="main" id="view"></main>
-    <nav class="tabbar">${TABS.map(k => { const [, t, i] = ROUTES.find(r => r[0] === k); return `<a class="tab" href="#/${k}" data-r="${k}">${ic(i)}<span>${t.replace("与用量", "")}</span></a>`; }).join("")}<a class="tab" href="#/more" data-r="more">${ic("more")}<span>更多</span></a></nav>
-  </div>`;
+  app.innerHTML = rd.navigation(hidden);
   // 注意：#app 是常驻节点，shell() 每次登录/过期重登都会再跑一遍；监听只能绑一次，否则「更多」会叠出多层
   if (!app.dataset.bound) { app.dataset.bound = "1";
   app.addEventListener("click", e => { const a = e.target.closest("[data-act]"); if (!a) return; const act = a.dataset.act; if (act === "theme") toggleTheme(); if (act === "logout") logout(); if (act === "search") searchSheet(); if (act === "newsess") newSessionSheet(); });
@@ -154,8 +154,7 @@ function shell() {
   renderChrome();
 }
 function renderChrome() {
-  document.querySelectorAll("[data-act=theme]").forEach(b => b.innerHTML = ic(isDark() ? "sun" : "moon"));
-  document.querySelectorAll("[data-r]").forEach(a => { const on = a.dataset.r === current || (a.dataset.r === "more" && current && !TABS.includes(current)); on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"); });
+  rd.highlight(current, location.hash.split("#")[2] || "");
 }
 function top(title, sub, extra = "") { const back = current && current !== "more" && !TABS.includes(current) ? `<a class="iconbtn back" href="#/more" aria-label="返回更多">${ic("back")}</a>` : ""; return `<header class="top">${back}<h1>${esc(title)}${sub ? `<span class="sub">${esc(sub)}</span>` : ""}</h1>${extra}<button class="iconbtn" data-act="search" aria-label="全局搜索">${ic("search")}</button><button class="iconbtn" data-act="theme" aria-label="切换深浅色">${ic(isDark() ? "sun" : "moon")}</button></header>`; }
 
@@ -181,7 +180,7 @@ function sheet(html, onMount, kind) {
   const previousFocus = document.activeElement;
   const s = document.createElement("div"); if (kind) s.dataset.sheet = kind; s.innerHTML = `<div class="scrim"></div><div class="sheet" role="dialog" aria-modal="true" tabindex="-1">${html}</div>`;
   s.dataset.v3sheet = "1"; document.body.append(s);
-  history.pushState({ ...(history.state || {}), sheet: 1 }, "");
+  history.pushState({ ...(history.state || {}), sheet:1, sheetDepth:(history.state?.sheetDepth||0)+1 }, "");
   // 界面关掉：不调 history.back（避免和随后的跳转抢历史），留下的空历史由 popstate 跳过
   const snap = new WeakMap(); const valueOf = t => t.type === "checkbox" || t.type === "radio" ? t.checked : t.value;
   const take = e => { const t = e.target; if (t.matches?.("input,textarea,select") && !snap.has(t)) snap.set(t, valueOf(t)); };
@@ -193,7 +192,10 @@ function sheet(html, onMount, kind) {
       dismissed = true; s.remove(); s._onclose?.(); syncSheetInert();
       const top = topSheet();
       if (top) focusSheet(top, previousFocus);
-      else if (previousFocus?.isConnected && !previousFocus.closest("[inert]")) previousFocus.focus();
+      else if (previousFocus?.isConnected && !previousFocus.closest("[inert]")) previousFocus.focus({preventScroll:kind==="conversation-groups"});
+      if(kind==="conversation-groups"&&location.hash==="#/persona#conversation-lab/groups"&&!top){
+        history.replaceState({...history.state,pickerClosed:true},"");
+      }
     }
     return true;
   };
@@ -228,13 +230,17 @@ function discardSuspendedUi() {
   for (const node of [...suspendedUi.overlays.childNodes].reverse()) { if (node._v3close) node._v3close(true); else node.remove(); }
   suspendedUi.content.querySelector("#view")?._releaseNook?.();
   suspendedUi.content.querySelector("#view")?._releaseSky?.();
+  suspendedUi.content.querySelector("#view")?._releaseMood?.();
   suspendedUi = null;
 }
 function restoreSuspendedUi() {
   const saved = suspendedUi; suspendedUi = null;
   app.replaceChildren(saved.content); document.body.append(saved.overlays);
+  resumeFaceRetries();
   $("#view")?._resumeNook?.();
   $("#view")?._resumeSky?.();
+  $("#view")?._resumeMood?.();
+  syncChatLayout();
   for (const node of document.querySelectorAll(authOverlays)) node._authSuspended = false;
   history.replaceState(saved.history, "", saved.hash); current = saved.current;
   for (const spec of saved.intervals) viewInterval(spec.owner, spec.fn, spec.ms);
@@ -244,19 +250,26 @@ function restoreSuspendedUi() {
 }
 async function logout() {
   if (loggingOut) return; loggingOut = true;
-  try { await api.logout(); showLogin({ preserve: false }); }
+  if ([...cxDrafts.values()].some(d=>d.text || d.tray.count() || d.sending) || hasDrafts()) {
+    const confirmed=await confirmDialog({title:"要退出登录吗？",body:"退出后会清空本标签页里的文字草稿和待发送附件。",ok:"确认退出",danger:true});
+    if(!confirmed){loggingOut=false;return;}
+  }
+  try { await api.logout(); clearDrafts(); showLogin({ preserve: false }); }
   catch (error) { toast(error.message); }
   finally { loggingOut = false; }
 }
 
 // ---------- 登录 ----------
 function showLogin({ preserve = true } = {}) {
+  vvStop();
+  if(!preserve) for(const ref of faceRetries.keys()) discardFaceRetry(ref);
   if (preserve && $(".login", app)) return;
   // Never keep an open microphone, call or photo view across authentication.
   const phone = $("#view");
   if (phone?._releaseCompanion) { phone._releaseCompanion(); phone.replaceChildren(); }
   if (preserve && $(".shell", app)) {
     $("#view")?._pauseNook?.();
+    $("#view")?._pauseMood?.();
     const content = document.createDocumentFragment(), overlays = document.createDocumentFragment();
     suspendedUi = { content, overlays, focus: document.activeElement, current, hash: location.hash, history: history.state, scrollY, canCli: CAN_CLI, intervals: [...timerSpecs.values()] };
     content.append(...app.childNodes);
@@ -264,15 +277,17 @@ function showLogin({ preserve = true } = {}) {
   } else if (!preserve) {
     $("#view")?._releaseNook?.();
     $("#view")?._releaseSky?.();
+    $("#view")?._releaseMood?.();
     cxDrafts.clear();
     discardSuspendedUi();
     for (const node of [...document.querySelectorAll(authOverlays)].reverse()) { if (node._v3close) node._v3close(true); else node.remove(); }
     V3 = null; v3pageHash = "";
   }
+  rd.resetState();
   ++routeGeneration; clearTimers(); current = null;
   clearTimeout(toastT); $("#toast").textContent = ""; $("#toast").classList.remove("show");
   app.innerHTML = `<div class="login"><form class="view" autocomplete="on">
-    <img src="icon.svg" alt=""><h1>欢迎回来，管理员</h1><p>星野のねこ 在等你哦</p>
+    ${rd.loginFace()}<h1>欢迎回来，管理员</h1><p>星野 在等你哦</p>
     <input class="input" type="password" name="password" autocomplete="current-password" placeholder="输入密码" aria-label="密码" required autofocus>
     <button class="btn primary" type="submit">进入控制台</button><div class="err" aria-live="polite"></div></form></div>`;
   const f = $("form", app);
@@ -282,7 +297,7 @@ function showLogin({ preserve = true } = {}) {
     catch (x) { err.textContent = x.message; f.classList.remove("shake"); void f.offsetWidth; f.classList.add("shake"); f.password.select(); b.disabled = false; b.textContent = "进入控制台"; }
     finally { if (f.isConnected) { b.disabled = false; b.textContent = "进入控制台"; } }
   };
-  syncSheetInert(); f.password.focus();
+  rd.paintArt(app); syncSheetInert(); f.password.focus();
 }
 
 // ---------- 路由 ----------
@@ -290,6 +305,9 @@ async function route() {
   const generation = ++routeGeneration;
   v3stamp();
   const h = location.hash || "#/overview", p = v3parse(h);
+  const mapped=canonicalPage(p);
+  if(mapped && mapped!==h){history.replaceState(history.state,"",mapped);return route();}
+  if(!(p.name==="system"&&p.sec==="config"))pendingConfigPath=null;
   const prevName = v3parse(v3pageHash).name;
   // 系统返回/手势离开时，有没保存的改动先问一句
   if (v3pageHash && h !== v3pageHash && !v3skip && v3dirty() && v3parse(v3pageHash).name !== p.name) {
@@ -305,17 +323,17 @@ async function route() {
     if (generation !== routeGeneration) return;
     if (!closed) { history.replaceState(history.state, "", v3pageHash); return; }
   }
-  { const mv = !p.rest && V4MOVE[p.name + "#" + p.sec]; if (mv) { history.replaceState(history.state, "", `#/${mv[0]}#${mv[1]}`); return route(); } }
-  if (TOPIC[p.name] && !p.rest) { const redraw = h === v3pageHash; current = p.name; renderChrome(); clearTimers(); v3pageHash = h; return v3topic(TOPIC[p.name], p.sec, { redraw }); }
+  if (Object.hasOwn(TOPIC,p.name) && !p.rest) { const redraw = h === v3pageHash; current = p.name; renderChrome(); if(!V3?.el?.isConnected||V3.k!==p.name)clearTimers(); v3pageHash = h; return v3topic(TOPIC[p.name], p.sec, { redraw }); }
   const al = v3alias(p.name, p.rest);
   if (al) { history.replaceState(history.state, "", `#/${al.t}#${al.sec}`); const same = V3?.k === al.t && document.contains(V3?.el); current = al.t; renderChrome(); if (!same) clearTimers(); v3pageHash = location.hash; await v3topic(TOPIC[al.t], al.sec); if (generation === routeGeneration && al.d) v3detail(al.d); return; }
   V3 = null; v3pageHash = h;
+  if(p.name==="models"&&!p.rest&&current==="models"&&$("#view")?._switchModelPanel?.(location.hash))return;
   return routeBase(generation);
 }
 async function routeBase(generation) {
   clearTimers();
-  const [, name = "overview", ...rest] = location.hash.replace(/^#/, "").split("/");
-  const r = VIEWS[name] ? name : "overview"; current = r; renderChrome();
+  const [, name = "overview", ...rest] = location.hash.replace(/^#/, "").split("#")[0].split("/");
+  const r = Object.hasOwn(VIEWS,name) ? name : "overview"; current = r; document.title=(routeTitle(r)||"星野")+" · 星野控制台"; renderChrome();
   const v = replaceView(); if (!v) return;
   v.innerHTML = `<div class="view">${top(routeTitle(r))}<div class="grid g2"><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div></div></div>`;
   try { await VIEWS[r](v, decodeURIComponent(rest.join("/"))); }
@@ -330,8 +348,8 @@ const paint = (v, html) => { v.innerHTML = `<div class="view">${html}</div>`; re
 // ---------- 视图 ----------
 const VIEWS = {};
 function companionEntry() {
-  if (hidden("companion")) return "";
-  return `<a href="#/companion" class="cp-entry">${ic("mic")}<span><b>星野电话与自拍</b><small>打个电话，看看她的私人相册</small></span>${ic("chev")}</a>`;
+  const link = hidden("companion") ? "" : `<a href="#/companion" aria-label="前往星野电话，选择通话模式">星野电话${ic("chev")}</a>`;
+  return `<div class="voice-path"><div><b>QQ 日常语音</b><small>发送规则、合成与音色库</small></div>${link}</div>`;
 }
 function companionRequest(signal) {
   return async (path, data) => {
@@ -362,50 +380,32 @@ VIEWS.companion = async (v, sub) => {
   const controller = new AbortController(), { signal } = controller;
   v._releaseCompanion = () => controller.abort();
   const [{ mountCompanion }, { createCallAudio }] = await Promise.all([
-    import("./companion.js?v=2026.12.15.3-phone"), import("./call-audio.js?v=2026.12.15.3-phone"),
+    import("./companion.js?v=2026.12.26"), import("./call-audio.js?v=2026.12.26"),
   ]);
   if (!v.isConnected || signal.aborted) return;
   const request = companionRequest(signal);
   const initialTab = ["selfie", "album"].includes(sub) ? sub : "call";
   document.title = "星野电话与自拍 · 星野控制台";
-  await mountCompanion(v, { signal, initialTab, request, confirm:confirmDialog, toast,
+  await mountCompanion(v, { signal, initialTab, request, confirm:confirmDialog, toast, canAdjustVoice: !hidden("companion"),
     avatarUrl:"/api/companion/avatar", makeCall:handlers => createCallAudio({ ...handlers, request, signal }) });
 };
 VIEWS.sky = async (v, sub) => {
   if (hidden("sky")) return paint(v, top("记忆星空") + '<div class="card empty">只有主人可以打开记忆星空。</div>');
-  const { mountMemorySky } = await import("./memory-sky.js?v=2026.12.15.1-sky");
+  const { mountMemorySky } = await import("./memory-sky.js?v=2026.12.26");
   if (v.isConnected) await mountMemorySky(v,{ request:rawReq, toast, confirmDialog, sub });
 };
 VIEWS.nook = async v => {
   if (hidden("nook")) return paint(v, top("星野の小窝") + '<div class="card empty">只有主人可以打开小窝。</div>');
-  const { mountNook } = await import("./nook.js?v=2026.12.13.1-nook");
+  const { mountNook } = await import("./nook.js?v=2026.12.26");
   if (v.isConnected) await mountNook(v, { request: rawReq, sheet, toast, isDark });
-};
-
-// 「更多」列表页（替代旧的弹出菜单）
-const MORE_GROUPS = [
-  ["聊天与人设", [["files", "人设、说话风格这些文件"], ["memory", "她记住的事，可以查和改"], ["interactions", "谁常和她聊、她回了多少"], ["digest", "每个群的每日小结"]]],
-  ["玩法", [["humanlike", "追问、主见、口癖、护短…"], ["fun", "记仇、复读梗、吃醋"], ["behavior", "主动搭话等参数，只读"]]],
-  ["素材与表情", [["stickers", "表情库、生成新表情、语音参数"]]],
-  ["系统与线路", [["channels", "QQ 等渠道的连接状态"], ["approvals", "需要你点头的事情"], ["cron", "定时让她做事"], ["plugins", "装了哪些插件和技能"], ["tools", "她能用的工具"], ["config", "网关配置"], ["audit", "审计记录和自检"]]],
-];
-VIEWS.more = async v => {
-  const used = new Set(MORE_GROUPS.flatMap(g => g[1].map(x => x[0])));
-  const rest = ROUTES.filter(r => !TABS.includes(r[0]) && !hidden(r[0]) && !used.has(r[0])).map(r => [r[0], ""]);
-  const groups = MORE_GROUPS.concat(rest.length ? [["其他", rest]] : []);
-  const row = (href, icon, t, d, extra = "") => `<a class="mrow" href="${href}" ${extra}><span class="mic">${ic(icon)}</span><span class="grow"><b>${esc(t)}</b>${d ? `<small>${esc(d)}</small>` : ""}</span><span class="mchev">${ic("chev")}</span></a>`;
-  const body = groups.map(([g, items]) => { const rows = items.filter(([k]) => ROUTES.some(r => r[0] === k) && !hidden(k) && !TABS.includes(k)).map(([k, d]) => { const [, t, i] = ROUTES.find(r => r[0] === k); return row(`#/${k}`, i, t, d); }).join("");
-    return rows ? `<div class="section">${esc(g)}</div><div class="card mlist">${rows}</div>` : ""; }).join("");
-  const root = paint(v, top("更多") + body + `<div class="section">外观与账号</div><div class="card mlist">${row("#", isDark() ? "sun" : "moon", isDark() ? "切换到浅色" : "切换到深色", "跟随你的选择保存在这台设备", 'data-mx="theme"')}${row("#", "out", "退出登录", "", 'data-mx="out"')}</div>`);
-  root.addEventListener("click", e => { const a = e.target.closest("[data-mx]"); if (!a) return; e.preventDefault(); if (a.dataset.mx === "theme") { toggleTheme(); route(); } else logout(); });
 };
 
 VIEWS.overview = async v => {
   const linkHtml = `<div class="card link"><div class="link-h"><div class="avatar">${ic("shield")}</div><div class="grow"><b>线路状态</b><div class="faint" style="font-size:13px"><span class="spin-dot"></span> 正在看看线路的情况…</div></div></div></div>`;
   let serverHtml = `<div class="card server-status"><div class="link-h"><div class="grow"><b>服务器</b><div class="faint fs"><span class="spin-dot"></span> 正在读取服务商状态…</div></div></div></div>`;
   let sub2apiHtml = `<div class="card server-status sub2api-status"><div class="link-h"><div class="avatar">${ic("bolt")}</div><div class="grow"><b>sub2api</b><div class="faint fs"><span class="spin-dot"></span> 正在读取 sub2api 状态…</div></div></div></div>`;
-  const hostHtml = `<div class="card faint">正在读取洛杉矶主机资源…</div>`;
-  const beijingHtml = `<div class="card faint">正在读取北京主机资源…</div>`;
+  const hostHtml = `<div class="card faint">正在读取本机资源…</div>`;
+  const beijingHtml = `<div class="card faint">正在读取探测端主机资源…</div>`;
   const helpers = { esc, bytes, dur, fmtTime, pill, ic };
   let hostRequest = 0;
   let lastOverviewHost = null;
@@ -434,7 +434,10 @@ VIEWS.overview = async v => {
     else if (report?.metrics) lastHostMetrics.set(id, report.metrics);
     else if (lastHostMetrics.has(id)) report = { status: "stale", metrics: lastHostMetrics.get(id) };
     const el = $("#" + id, v);
-    if (el) el.innerHTML = renderHostHealth(title, report || { status: "error" }, helpers);
+    if (el) rd.compactHost(el,title,report,renderHostHealth(title,report || {status:"error"},helpers),helpers);
+    const stamp=v.querySelector("[data-rd-stamp]");
+    const last = Math.max(0,...[...lastHostMetrics.values()].map(m=>Number(m?.sampledAt)||0));
+    if(stamp)stamp.textContent=last?"最近采样 "+fmtTime(last):"";
   };
   const loadHost = async () => {
     const request = ++hostRequest;
@@ -448,13 +451,16 @@ VIEWS.overview = async v => {
       }
     }
     if (request !== hostRequest || !v.isConnected || current !== "overview") return;
-    paintHost("hostla", "洛杉矶主机", hosts?.losAngeles);
-    paintHost("hostbj", "北京主机", hosts?.beijing);
+    paintHost("hostla", "本机", hosts?.losAngeles);
+    paintHost("hostbj", "探测端主机", hosts?.beijing);
   };
-  let linkReport, historyAvailable, checkingHistory = false;
+  let linkReport, historyReport, historyAvailable, checkingHistory=false, nextHistory=0;
   const paintLink = () => {
     const el = $("#linkst", v);
-    if (v.isConnected && el && current === "overview") el.innerHTML = linkCard(linkReport, historyAvailable === true);
+    if (v.isConnected && el && current === "overview") {
+      el.innerHTML = linkCard(linkReport, historyAvailable === true);
+      latency(v.querySelector("[data-rd-latency]"), linkReport, historyReport, esc, fmtTime);
+    }
   };
   const loadLink = async () => {
     try { linkReport = await api.link(); }
@@ -462,17 +468,18 @@ VIEWS.overview = async v => {
     if (!v.isConnected || current !== "overview") return;
     paintLink();
     // Older servers also publish directions. Check for a usable history response once per visit.
-    if (!linkReport?.reachability?.directions || historyAvailable !== undefined || checkingHistory) return;
+    if (!linkReport?.reachability?.directions || historyAvailable === false || Date.now()<nextHistory || checkingHistory) return;
     checkingHistory = true;
     try {
       const history = await api.linkHistory();
       if (history?.storageStatus !== "unconfigured" &&
           Array.isArray(history?.directions?.beijingToLosAngeles) && Array.isArray(history.directions.losAngelesToBeijing)) {
-        historyAvailable = true;
+        historyAvailable = true; nextHistory=Date.now()+5*60e3; historyReport=history;
         paintLink();
       }
     } catch (error) {
       if (notReady(error)) historyAvailable = false;
+      nextHistory=Date.now()+60000; historyReport=null; paintLink();
     } finally { checkingHistory = false; }
   };
   let serverStatusRequest = 0;
@@ -520,62 +527,54 @@ VIEWS.overview = async v => {
   });
   const gwCard = (title, val, unit, percent, sub) => `<div class="card"><h3>${title}</h3><div class="big">${val}<small>${unit}</small></div>${percent != null ? `<div class="bar ${barCls(percent)}"><i style="width:${Number(percent).toFixed(1)}%"></i></div>` : ""}<div class="faint" style="font-size:12.5px;margin-top:8px">${sub}</div></div>`;
   const gatewayCards = (o, ch, loading = false) => {
-    const qq = ch?.channels?.qqbot ?? ch?.channelAccounts?.qqbot?.[0] ?? o?.health?.channels?.qqbot ?? null;
+    const qq = ch?.channelAccounts?.qqbot?.[0] ?? ch?.channels?.qqbot ?? o?.health?.channels?.qqbot ?? null;
     const qqState = String(pick(qq, "status", "state") || "");
     const [qt, qc] = !qq?.lastError && !qq?.error && (qq?.connected === false || /^disconnected$/i.test(qqState))
       ? ["离线", "warn"] : stateOf(qq);
     const ok = typeof o?.health?.ok === "boolean" ? o.health.ok : null;
-    const state = loading ? "正在读取网关状态…" : ok === null ? "网关状态未知" : ok ? "网关运行中" : "网关异常";
-    const hour = new Date().getHours(); const hi = hour < 6 ? "夜深了" : hour < 11 ? "早上好" : hour < 14 ? "中午好" : hour < 18 ? "下午好" : "晚上好";
     const ver = pick(o?.server, "version") || pick(o?.status, "runtimeVersion") || pick(o?.info, "version") || "";
     const cpu = o?.gw?.cpu != null && !Number.isNaN(+o.gw.cpu) ? +o.gw.cpu : null;
     const mem = (() => { const t = bytes(o?.gw?.rssBytes); const p = String(t).split(" "); return { v: p[0] || "—", u: p.slice(1).join(" ") || "" }; })();
     const up = (() => { const t = dur(o?.gw?.uptimeSec); const p = String(t).split(" "); return { v: p[0] || "—", u: p.slice(1).join(" ") || "" }; })();
-    const duty = loading ? "正在看看星野现在好不好…" : ok === null ? "网关状态还没取到，稍等一下。" : ok ? "星野のねこ 一切安好，正在认真值班。" : "网关好像不太舒服，去日志看看吧。";
     return {
-      overviewHero: `<div class="card hero"><div class="hi">${hi}，管理员 <span class="hi-spark">${ic("sparkle")}</span></div><div class="muted" style="margin:4px 0 14px">${duty}</div><div class="muted hero-mood" style="margin:-6px 0 14px">${esc(moodLine())}</div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">${pill(state, ok === null ? "warn" : ok ? "ok" : "bad", ok === true)}${pill("QQ " + qt, qc, qc === "ok")}${ver ? pill("版本 " + ver) : ""}</div></div>`,
+      overviewHero: rd.gatewayHero({ok,qq:qc==="ok"?true:qc==="bad"||qc==="warn"?false:null,qqText:qt,uptime:dur(o?.gw?.uptimeSec),loading}),
       overviewGateway: `<div class="grid g4">
         ${gwCard("状态", loading ? "…" : (ok === null ? "未知" : ok ? "运行中" : "异常"), "", null, ver ? `版本 ${esc(ver)}` : "网关进程")}
         ${gwCard("内存", mem.v, mem.u, null, `进程 RSS${o?.gw?.pid != null ? " · PID " + esc(o.gw.pid) : ""}`)}
         ${gwCard("CPU", cpu != null ? cpu.toFixed(0) : "—", "%", cpu, "网关进程占用")}
         ${gwCard("已运行", up.v, up.u, null, "自上次启动以来")}
       </div>`,
-      overviewQQ: `<div class="card"><div style="display:flex;align-items:center;gap:12px"><div class="avatar">Q</div><div class="grow" style="flex:1"><b>QQ 机器人</b><div class="faint" style="font-size:13px">${qq?.lastError ? esc(qq.lastError) : qc === "ok" ? "连接稳定，消息收发正常" + (qq?.lastConnectedAt ? " · " + ago(qq.lastConnectedAt) + "连上" : "") : qq ? "目前未确认连接" : "连接状态未知"}</div></div>${pill(qt, qc, qc === "ok")}</div></div>`,
+      overviewQQ: `<div class="card"><div style="display:flex;align-items:center;gap:12px"><div class="avatar">Q</div><div class="grow" style="flex:1"><b>QQ 机器人</b><div class="faint" style="font-size:13px">${qq?.lastError ? esc(qq.lastError) : qc === "ok" ? "通道已连接" + (qq?.lastConnectedAt ? " · " + ago(qq.lastConnectedAt) + "连上" : "") : qq ? "目前未确认连接" : "连接状态未知"}</div></div>${pill(qt, qc, qc === "ok")}</div></div>`,
     };
   };
   // 今日星野心情：并行读记仇本与互动统计，不阻塞主机/网关卡片。
-  const moodSrc = { grudges: { done: false, failed: false, data: null }, interactions: { done: false, failed: false, data: null } };
-  const moodLine = () => todayMoodLine({
-    loading: !moodSrc.grudges.done || !moodSrc.interactions.done,
-    grudgesFailed: moodSrc.grudges.failed, interactionsFailed: moodSrc.interactions.failed,
-    grudges: moodSrc.grudges.data, interactions: moodSrc.interactions.data,
-  });
-  const paintMood = () => {
-    const el = v.querySelector("#overviewHero .hero-mood");
-    if (el && v.isConnected && current === "overview") el.textContent = moodLine();
-  };
-  const loadMood = () => {
-    for (const [key, fetcher] of [["grudges", () => api.funGrudges()], ["interactions", () => api.interactions()]]) {
-      const src = moodSrc[key];
-      Promise.resolve().then(fetcher).then(d => { src.data = d; src.failed = false; }, () => { src.failed = true; }).then(() => { src.done = true; paintMood(); });
-    }
-  };
   const initial = gatewayCards(null, null, true);
-  paint(v, top("概览", "") + `
-      <div id="overviewHero">${initial.overviewHero}</div>
-      <div class="section">主机</div>
-      <div id="hostla">${hostHtml}</div>
-      <div id="hostbj">${beijingHtml}</div>
-      <div class="section">网关进程</div>
-      <div id="overviewGateway">${initial.overviewGateway}</div>
-      <div class="section">服务器</div>
-      <div id="servst">${serverHtml}</div>
-      <div id="sub2st" class="s2-slot">${sub2apiHtml}</div>
-      <div class="section">线路</div>
-      <div id="linkst">${linkHtml}</div>
-      <div class="section">QQ</div>
-      <div id="overviewQQ">${initial.overviewQQ}</div>`);
+  const home = paint(v,rd.overview({
+    hero:initial.overviewHero,gateway:initial.overviewGateway,qq:initial.overviewQQ,
+    la:hostHtml,bj:beijingHtml,links:linkHtml,server:serverHtml,sub2:sub2apiHtml,
+  }));
+  rd.paintArt(home);
+  let recentBusy=false, pendingBusy=false;
+  async function refreshRecent(){
+    if(recentBusy||!home.isConnected)return;
+    recentBusy=true;
+    const el=home.querySelector("[data-rd-recent]");
+    try{
+      const data=await api.sessions();
+      if(home.isConnected)rd.recent(el,data,sessName,fmtTime,qqFace);
+    }catch{el.textContent="会话暂时无法读取";}
+    finally{recentBusy=false;}
+  }
+  async function refreshPending(){
+    if(pendingBusy||!home.isConnected)return;
+    pendingBusy=true;
+    const el=home.querySelector("[data-rd-pending]");
+    try{const data=await api.approvals();if(home.isConnected)rd.pending(el,data,until);}
+    catch{el.hidden=false;el.innerHTML='<a href="#/access#approvals" class="rd-pending">审批状态暂时无法读取，前往权限页查看 ›</a>';}
+    finally{pendingBusy=false;}
+  }
+  refreshPending(); refreshRecent();
+  viewInterval(v,refreshPending,30000); viewInterval(v,refreshRecent,60000);
   let gatewayLoading = false;
   const load = async () => {
     if (gatewayLoading) return;
@@ -588,6 +587,7 @@ VIEWS.overview = async v => {
         const el = $("#" + id, v);
         if (el) el.innerHTML = html;
       }
+      rd.paintArt();
     } finally {
       gatewayLoading = false;
     }
@@ -597,7 +597,7 @@ VIEWS.overview = async v => {
   loadSub2api(); viewInterval(v, () => loadSub2api().catch(() => {}), 30000);
   const initialOverview = load().catch(() => {});
   loadHost();
-  loadMood();
+  mountMoodCard(v,".rd-mood .hero-mood","[data-mood-stats]");
   viewInterval(v, () => load().catch(() => {}), 10000);
   viewInterval(v, loadHost, 15000);
 };
@@ -605,11 +605,11 @@ VIEWS.overview = async v => {
 
 // 会话
 let sessCache = null;
-// Drafts and attachment objects stay in this page only. Never carry over a QQ delivery mode.
+// Only draft text survives same-tab reloads. Never persist attachment objects, credentials or a QQ delivery mode.
 const cxDrafts = new Map();
 function cxComposer(key, v, root, ta, form) {
   const draft = cxDrafts.get(key) || {
-    text: "", revision: 0, sending: false,
+    text: readDraft(key), revision: 0, sending: false,
     tray: attachTray({ scope: "chat", ensureSession: async () => key }),
   };
   cxDrafts.set(key, draft);
@@ -625,7 +625,11 @@ function cxComposer(key, v, root, ta, form) {
   };
   ta.value = draft.text;
   if (ta.value) fit();
-  ta.addEventListener("input", () => { draft.text = ta.value; draft.revision++; fit(); });
+  let storageWarned=false;
+  ta.addEventListener("input", () => {
+    draft.text=ta.value; draft.revision++; fit();
+    scheduleDraft(key,draft,()=>{if(!storageWarned && ta.isConnected){storageWarned=true;toast("当前浏览器无法保存草稿，刷新后文字会丢失");}});
+  });
   draft.ready = false;
   draft.sync = tray.onChange = sync;
   tray.mount($("#tray", root)); tray.bind(form, ta); loadLimits();
@@ -637,6 +641,153 @@ function cxComposer(key, v, root, ta, form) {
   };
   return draft;
 }
+// Only the authenticated console can redeem a server-issued avatar reference.
+// Keep fallback content in the same box to prevent reflow on slow or unavailable images.
+function qqFace(ref, name, profileId, context) {
+  if (typeof ref !== "string" || !/^[\w-]{24}$/.test(ref)) return "";
+  const title = String(name || "QQ 用户"), ch = [...title.trim()][0] || "人";
+  const inner = `<span aria-hidden="true">${esc(ch)}</span>${faceRetries.get(ref)?.waiting?waitingFace(ref):faceImg(ref)}`;
+  if (context === "chat" && isOpenId(profileId))
+    return `<button type="button" class="qq-face qq-face-chat" data-prof="${esc(profileId)}" aria-label="查看${esc(title)}的档案">${inner}</button>`;
+  return `<span class="qq-face qq-face-${context}" aria-hidden="true">${inner}</span>`;
+}
+// One retry timer per unavailable avatar, not per message. The server caches failed reads for 45s.
+const faceRetries = new Map();
+const faceImg = ref => `<img loading="lazy" decoding="async" alt="" referrerpolicy="no-referrer" src="/api/qq/avatar?ref=${ref}">`;
+const waitingFace = ref => `<span hidden data-qq-wait="${ref}"></span>`;
+function avatarRefOf(node) {
+  if (!(node instanceof HTMLImageElement) || !node.parentElement?.classList.contains("qq-face")) return null;
+  return /^\/api\/qq\/avatar\?ref=([\w-]{24})$/.exec(node.getAttribute("src")||"")?.[1] || null;
+}
+function discardFaceRetry(ref) {
+  const entry = faceRetries.get(ref);
+  if (entry) clearTimeout(entry.timer);
+  faceRetries.delete(ref);
+}
+function retryVisibleFaces(ref) {
+  const job = faceRetries.get(ref); if(!job)return;
+  clearTimeout(job.timer);
+  if (document.hidden || suspendedUi) { job.due=true; return; }
+  const targets = document.querySelectorAll(`.qq-face > [data-qq-wait="${ref}"]`);
+  if (!targets.length) return discardFaceRetry(ref);
+  job.due=false;
+  job.attempt++;
+  job.waiting=false;
+  for (const placeholder of targets) placeholder.outerHTML=faceImg(ref);
+}
+function resumeFaceRetries() {
+  if (!document.hidden && !suspendedUi) for(const [ref,j] of faceRetries)if(j.due)retryVisibleFaces(ref);
+}
+document.addEventListener("visibilitychange",resumeFaceRetries);
+document.addEventListener("load",e=>{
+  const ref=avatarRefOf(e.target);
+  if(!ref||!faceRetries.has(ref))return;
+  discardFaceRetry(ref);
+  for(const node of document.querySelectorAll(`.qq-face > [data-qq-wait="${ref}"]`))node.outerHTML=faceImg(ref);
+},true);
+document.addEventListener("error", e => {
+  const node=e.target, ref=avatarRefOf(node);
+  if(!ref || !node.isConnected)return;
+  node.outerHTML=waitingFace(ref);
+  let job = faceRetries.get(ref);
+  if (!job) {
+    if (faceRetries.size>=192)discardFaceRetry(faceRetries.keys().next().value);
+    job={attempt:0, waiting:false, due:false};
+    faceRetries.set(ref,job);
+  }
+  if(job.waiting)return;
+  job.waiting=true;
+  if(job.attempt<2)job.timer=setTimeout(()=>retryVisibleFaces(ref),job.attempt===0?48000:96000);
+  else job.timer=setTimeout(()=>discardFaceRetry(ref),300000);
+}, true);
+
+function sessionActivity(x) {
+  return `${fmtTime(x.updatedAt)}<br>${x.hasActiveRun ? pill("思考中", "ac", 1) : x.unread ? pill(x.unread === true ? "未读" : x.unread, "ac") : ""}`;
+}
+function refreshSessionActivity(root, sessions) {
+  const byKey = new Map(sessions.map(x=>[x.key,x]));
+  for(const el of root.querySelectorAll(".cxrow[data-skey]")){
+    const x=byKey.get(el.dataset.skey),area=el.querySelector(".r");
+    if(!x||!area)continue;
+    const html=sessionActivity(x);
+    if(area.innerHTML!==html)area.innerHTML=html;
+  }
+}
+
+// Resolve the rendered rows against their gateway identities. Identical media controls must
+// stay connected, even while the cursor at the start of the history window advances.
+function paintChatRows(root,html,previous,next,historyKey,ctx) {
+  const stage=document.createElement("template");
+  stage.innerHTML=html;
+  const content=stage.content;
+  wrapCode(content);
+  const row=(node,items)=>items[Number(node.dataset.mi)];
+  for(const group of content.querySelectorAll(".mg")){
+    if(group.classList.contains("bot")){
+      const img=document.createElement("img");
+      img.className="rd-chat-face";img.alt="";img.src=rd.chatPortrait();
+      group.prepend(img);
+    } else {
+      const first=group.querySelector(".msg[data-mi]");
+      const m=first&&row(first,next);
+      if(m?.role==="user" && m.qqAvatarRef){
+        const maker=document.createElement("template");
+        maker.innerHTML=qqFace(m.qqAvatarRef,m.owner?"管理员":senderLabel(m),senderId(m),"chat");
+        group.prepend(maker.content);
+      }
+    }
+  }
+  const id=(node,items)=>{
+    if(node.tagName==="SECTION" && node.classList.contains("mg")){
+      const first=node.querySelector(".msg[data-mi]");
+      const m=first&&row(first,items);
+      if(m)return "group:"+historyKey(m);
+    }
+    if(node.classList.contains("msg") && node.hasAttribute("data-mi")){
+      const m=row(node,items);if(m)return "message:"+historyKey(m);
+    }
+    if(node.classList.contains("qq-face"))return "qq-face:"+node.dataset.prof;
+    if(node.classList.contains("rd-chat-face"))return "bot-avatar";
+    if(node.classList.contains("speaker"))return "speaker";
+    return "";
+  };
+  function reconcile(parent,fresh){
+    const old=new Map(), keep=new Set();
+    for(const el of parent.children){
+      const key=id(el,previous);if(key)old.set(key,el);
+    }
+    const plan=Array.from(fresh.children,el=>{
+      const key=id(el,next),prior=key&&old.get(key);
+      if(!prior||keep.has(prior)||prior.tagName!==el.tagName)return el;
+      if(el.classList.contains("mg") && el.className===prior.className){
+        reconcile(prior,el);
+      } else {
+        if(el.classList.contains("msg")){
+          if(prior.dataset.mi!==el.dataset.mi)prior.dataset.mi=el.dataset.mi;
+          // Joining or leaving the adjacent bubble changes only its corners and timestamp.
+          if(prior.querySelector("audio,video") && prior.className!==el.className){
+            prior.className=el.className;
+            const was=prior.querySelector(":scope > .meta"),now=el.querySelector(":scope > .meta");
+            if(was&&!now)was.remove();
+            if(now&&!was)prior.insertBefore(now.cloneNode(true),prior.querySelector(":scope > .cx-mact"));
+          }
+        }
+        if(!prior.isEqualNode(el))return el;
+      }
+      keep.add(prior);return prior;
+    });
+    for(const node of [...parent.childNodes])if(!keep.has(node))node.remove();
+    let cursor=parent.firstChild;
+    for(const node of plan){
+      if(node===cursor){cursor=cursor.nextSibling;continue}
+      if(node.parentNode===parent && typeof parent.moveBefore==="function")parent.moveBefore(node,cursor);
+      else parent.insertBefore(node,cursor);
+    }
+  }
+  reconcile(root,content);
+  root._visibleTools=ctx.visibleTools;
+}
+
 async function cxSessionList() {
   const first = await api.sessions();
   const rows = first.sessions || [], total = first.totalCount;
@@ -668,13 +819,15 @@ VIEWS.sessions = async (v, key) => {
   if (!v.isConnected) return;
   const lastK = !key && sessionStorage.getItem("cx-last");
   const rowHtml = x => `<a class="row cxrow ${x.key === lastK ? "cx-hl" : ""}" data-skey="${esc(x.key)}" href="#/sessions/${encodeURIComponent(x.key)}" ${x.key === key ? 'style="background:var(--accent-soft)"' : ""}>
-      <div class="avatar">${esc([...name(x)][0] || "猫")}</div>
-      <div class="grow"><div class="t"><span class="nm">${x.pinned ? `<span class="pin-ic">${ic("pin")}</span>`  : ""}${esc(sessName(x))}</span></div><div class="rid mono">${esc(rawId(x))}</div><div class="d">${esc([x.channel, x.chatType === "group" ? "群聊" : x.chatType === "direct" ? "私聊" : x.chatType, x.model].filter(Boolean).join(" · "))}</div></div>
-      <div class="r">${fmtTime(x.updatedAt)}<br>${x.hasActiveRun ? pill("思考中", "ac", 1) : x.unread ? pill(x.unread === true ? "未读" : x.unread, "ac") : ""}</div><button type="button" class="iconbtn cx-rowm" data-rowmenu="${esc(x.key)}" aria-label="会话操作：${esc(sessName(x))}">${ic("more")}</button></a>`;
+      <div class="avatar">${qqFace(x.qqAvatarRef,name(x),null,"list") || esc([...name(x)][0] || "猫")}</div>
+      <div class="grow"><div class="t"><span class="nm">${x.pinned ? `<span class="pin-ic">${ic("pin")}</span>`  : ""}${esc(sessName(x))}</span></div><div class="rid" title="${esc(rawId(x))}">${esc([x.channel==="qqbot"?"QQ":x.channel,x.chatType==="group"?"群聊":x.chatType==="direct"?"私聊":x.chatType].filter(Boolean).join(" · "))}</div><div class="d xy-list-model" title="${esc(cxProviderModel(x.modelProvider,x.model)||"")}">${esc(x.model||"")}</div></div>
+      <div class="r">${sessionActivity(x)}</div><button type="button" class="iconbtn cx-rowm" data-rowmenu="${esc(x.key)}" aria-label="会话操作：${esc(sessName(x))}">${ic("more")}</button></a>`;
   const col = collapsed(), byG = new Map([[null, []], ...GROUPS.map(g => [g.id, []])]);
   for (const x of list) { const g = groupOf(x); (byG.has(g) ? byG.get(g) : byG.get(null)).push(x); }
   const secs = [...GROUPS.map(g => ({ g, items: byG.get(g.id) })), { g: null, items: byG.get(null) }].filter(o => o.g || o.items.length);
-  const listHtml = list.length || GROUPS.length ? `<div class="sesslist grouped">${secs.map(({ g, items }) => `<details class="grp" data-gid="${esc(g?.id || "")}" ${col.has(g?.id || "_") ? "" : "open"}><summary><span class="gname">${esc(g ? g.name : GROUPS.length ? "未分组" : "全部会话")}</span><span class="gcount">${items.length}</span>${g ? `<button type="button" class="gmenu iconbtn" data-gmenu="${esc(g.id)}" aria-label="分组操作">${ic("more")}</button>` : ""}</summary><div class="list">${items.length ? items.map(rowHtml).join("") : `<div class="gempty faint">还没有会话，去会话设置里把它移进来吧</div>`}</div></details>`).join("")}<button type="button" class="newgroup" data-newgroup>${ic("plus")} 新建分组</button></div>` : `<div class="card empty"><span class="empty-ic">${ic("paw")}</span>还没有会话呢</div>`;
+  const listHtml = list.length || GROUPS.length ? `<div class="sesslist grouped">
+    <div class="rd-find"><label>${ic("search")}<input type="search" data-find-session placeholder="搜索会话、分组或模型" aria-label="筛选会话" autocomplete="off"></label><button type="button" data-act="search" aria-label="搜索历史消息" title="搜索历史消息">${ic("chat")}</button></div>
+    <div class="rd-empty" data-find-empty hidden>没有匹配的会话</div>${secs.map(({ g, items }) => `<details class="grp" data-gid="${esc(g?.id || "")}" ${col.has(g?.id || "_") ? "" : "open"}><summary><span class="gname">${esc(g ? g.name : GROUPS.length ? "未分组" : "全部会话")}</span><span class="gcount">${items.length}</span>${g ? `<button type="button" class="gmenu iconbtn" data-gmenu="${esc(g.id)}" aria-label="分组操作">${ic("more")}</button>` : ""}</summary><div class="list">${items.length ? items.map(rowHtml).join("") : `<div class="gempty faint">还没有会话，去会话设置里把它移进来吧</div>`}</div></details>`).join("")}<button type="button" class="newgroup" data-newgroup>${ic("plus")} 新建分组</button></div>` : `<div class="card empty"><span class="empty-ic">${ic("paw")}</span>还没有会话呢</div>`;
   if (!key) {
     const lr = paint(v, top("会话", s.partial ? `已加载 ${list.length} 个，部分会话未加载` : `共 ${list.length} 个`, `<button class="iconbtn" data-act="newsess" aria-label="新建会话">${ic("plus")}</button>`) + (wide ? `<div class="split">${listHtml}<div class="card empty" style="align-self:start"><span class="empty-ic">${ic("chat")}</span>选一个会话，看看大家在聊什么</div></div>` : listHtml));
     cxListWire(lr, list, s);
@@ -682,36 +835,44 @@ VIEWS.sessions = async (v, key) => {
     return;
   }
   const sess = list.find(x => x.key === key) || (s.sessions || []).find(x => x.key === key) || { key };
-  const root = paint(v, (wide ? `<div class="split">${listHtml}<div class="chatpane">` : "") + `
+  const root = paint(v, `<div class="split rd-chat-grid"><div class="chatpane">
     <div class="chat">
-      <div class="chathead">${wide ? "" : `<a class="iconbtn" href="${esc(cxFrom())}" data-cxback aria-label="返回">${ic("back")}</a>`}
+      <div class="chathead"><a class="iconbtn" href="${esc(cxFrom())}" data-cxback aria-label="返回">${ic("back")}</a>
         <div class="grow"><div class="cx-bc">会话${GROUPS.find(g => g.id === groupOf(sess)) ? " › " + esc(GROUPS.find(g => g.id === groupOf(sess)).name) : ""}</div><div class="t"><span class="nm">${esc(sessName(sess))}</span></div><div class="sub" title="${esc(rawId(sess))}">${esc([sess.chatType === "group" ? "群聊" : sess.chatType === "direct" ? "私聊" : "", cxProviderModel(sess.modelProvider, sess.model), sess.thinkingLevel && "思考 " + sess.thinkingLevel].filter(Boolean).join(" · "))}</div></div>
-        <button class="iconbtn" data-x="menu" aria-label="会话菜单" aria-haspopup="dialog">${ic("more")}</button></div>
+        <button type="button" class="iconbtn" data-x="tune" aria-label="模型和思考" title="模型和思考">${ic("tune")}</button>
+        <button type="button" class="iconbtn" data-x="menu" aria-label="会话菜单" aria-haspopup="dialog">${ic("more")}</button></div>
       <div class="msgs" id="msgs"><div class="skel"></div></div>
-      <form class="composer" id="comp">
+      <form class="composer" id="comp" autocomplete="off">
         <div class="att-tray" id="tray" hidden></div><div class="att-drop" aria-hidden="true">松手就能添加附件</div>
-        <textarea rows="1" placeholder="以管理员的身份说点什么…" aria-label="消息"></textarea>
-        <div class="qqwarn" hidden>${ic("warn")} 现在发出的内容会<b>以星野のねこ的身份</b>直接发到 ${qqDest(sess)}</div>
+        <textarea rows="1" title="仅文字草稿留在当前标签页，刷新后默认只发到控制台，退出登录后清空。" placeholder="以管理员的身份说点什么…" aria-label="消息"></textarea>
+        <div class="qqwarn" hidden>${ic("warn")} 现在发出的内容会<b>以星野的身份</b>直接发到 ${qqDest(sess)}</div>
         <div class="ctl"><button type="button" class="iconbtn optb" id="optb" aria-label="添加 / 发送方式" aria-haspopup="dialog">${ic("plus")}</button><div class="tgs" hidden><input type="checkbox" id="deliver" tabindex="-1" aria-hidden="true"><span class="tg-bot" hidden></span><input type="checkbox" id="asbot" tabindex="-1" aria-hidden="true"></div>
           ${attBtns()}<button type="button" class="iconbtn cx-abort" id="abort" aria-label="中止" title="中止" ${sess.hasActiveRun ? "" : "hidden"}>${ic("stop")}</button>
           <button class="iconbtn primary cx-send" id="sendb" aria-label="发送">${ic("send")}</button></div>
-        <div class="cx-dest" id="cxdest" aria-live="polite">只发在控制台</div>
+        <button type="button" class="cx-dest" id="cxdest" aria-live="polite" aria-haspopup="dialog" title="添加附件或选择发送方式">只发在控制台</button>
       </form>
-    </div>` + (wide ? "</div></div>" : ""));
-  const sidebar = wide && root.querySelector(".sesslist");
-  if (sidebar) cxListWire(sidebar, list, s);
+    </div></div></div>`);
+  const grid=root.querySelector(".rd-chat-grid");
+  const ensureSidebar=()=>{
+    if(!grid.isConnected||!chatDesktop.matches||grid.children.length>1)return;
+    grid.insertAdjacentHTML("afterbegin",listHtml);
+    const sidebar=grid.querySelector(".sesslist");
+    if(sidebar)cxListWire(sidebar,list,s);
+  };
+  grid._mountSidebar=ensureSidebar;
+  ensureSidebar();
   const msgs = $("#msgs", root), ta = $("textarea", root), form = $("#comp", root), abortB = $("#abort", root);
   const asbot = $("#asbot", root), deliverC = $("#deliver", root);
   const optb = $("#optb", root); let qqOk = false;
-  const destTxt = () => { const d = $("#cxdest", root); if (!d) return; d.className = "cx-dest" + (asbot.checked ? " bad" : deliverC.checked ? " ok" : ""); d.textContent = asbot.checked ? "⚠ 会以星野のねこ身份直发 QQ（发送前还会再确认）" : deliverC.checked ? "控制台 + 同时发到 QQ" : "只发在控制台"; };
-  optb.onclick = () => composerSheet({ form, asbot, deliverC, qqOk, onChange: destTxt });
+  const destTxt = () => { const d = $("#cxdest", root); if (!d) return; d.className = "cx-dest" + (asbot.checked ? " bad" : deliverC.checked ? " ok" : ""); ta.placeholder=asbot.checked?"以星野的身份直接发到 QQ…":deliverC.checked?"发给星野，并同步到 QQ…":"给星野留言，只留在控制台…"; d.textContent = asbot.checked ? "⚠ 会以星野身份直发 QQ（发送前还会再确认）" : deliverC.checked ? "控制台 + 同时发到 QQ" : "只发在控制台"; };
+  $("#cxdest",root).onclick = optb.onclick = () => composerSheet({ form, asbot, deliverC, qqOk, onChange: destTxt });
   if (!v.isConnected) return;
   // Enter must never fall through to a native form navigation during the initial history load.
   form.onsubmit = e => e.preventDefault();
   const draft = cxComposer(key, v, root, ta, form), tray = draft.tray;
   api.features().then(f => { CXF = f || {}; if (f?.qqSend === true) { qqOk = true; $(".tg-bot", root).hidden = false; } }).catch(() => {});
-  asbot.onchange = () => { const on = asbot.checked; form.classList.toggle("botmode", on); $(".qqwarn", root).hidden = !on; deliverC.disabled = on; if (on) deliverC.checked = false; ta.placeholder = on ? "以星野のねこ的身份说…" : "以管理员的身份说点什么…"; $("#sendb", root).setAttribute("aria-label", on ? "发到 QQ" : "发送"); destTxt(); };
-  deliverC.onchange = destTxt;
+  asbot.onchange = () => { const on = asbot.checked; form.classList.toggle("botmode", on); $(".qqwarn", root).hidden = !on; deliverC.disabled = on; if (on) deliverC.checked = false; ta.placeholder = on ? "以星野的身份说…" : "以管理员的身份说点什么…"; $("#sendb", root).setAttribute("aria-label", on ? "发到 QQ" : "发送"); destTxt(); };
+  deliverC.onchange = destTxt; destTxt();
   msgs.addEventListener("click", e => { const im = e.target.closest("[data-full]"); if (im) lightbox(im.dataset.full, im.getAttribute("aria-label")); });
   let lastMs = [], lastSig = "", historyPage, historyRequest = 0, historyBusy = false;
   const openK = new Set(), revealK = new Set(), isGroup = sess.chatType === "group" || qqTarget(key)?.kind === "group";
@@ -742,6 +903,15 @@ VIEWS.sessions = async (v, key) => {
   };
   msgs.addEventListener("toggle", e => { const k = e.target.dataset?.k; if (k) e.target.open ? openK.add(k) : openK.delete(k); }, true);
   msgs.addEventListener("click", async e => {
+    const token=e.target.closest("[data-show-tokens]");
+    if(token){
+      const step=token.closest("[data-usage-idx]");
+      const index=step?.dataset.usageIdx??token.closest(".msg[data-mi]")?.dataset.mi;
+      if(!/^\d+$/.test(index??""))return;
+      const m=lastMs[Number(index)];
+      if(m?.role==="assistant")sheet(xyChat.tokenBreakdown(m,!!step),(host,close)=>{host.querySelector("[data-done]").onclick=()=>close()});
+      return;
+    }
     const cp = e.target.closest("[data-copy]");
     if (cp) { const ok = await copyText(cp.closest(".codewrap")?.querySelector("code")?.textContent || ""); toast(ok ? "已复制" : "复制没成功，可以长按选中后再复制"); if (ok) { const sp = cp.querySelector("span"); sp.textContent = "已复制 ✓"; cp.classList.add("done"); setTimeout(() => { sp.textContent = "复制"; cp.classList.remove("done"); }, 1800); } return; }
     const pf = e.target.closest("[data-prof]"); if (pf) return profileSheet(pf.dataset.prof, () => { lastSig = ""; loadHist(true); }, isGroup ? key : null);
@@ -770,9 +940,12 @@ VIEWS.sessions = async (v, key) => {
     const tail = hst.nextAfter != null || hst.gap ? `<div class="oldnote">${hst.gap ? "有较新的消息尚未加载" : "正在查看历史消息"}</div>
       ${hst.nextAfter != null ? `<button type="button" class="older" data-newer="${esc(hst.nextAfter)}">加载较新的消息</button>` : ""}
       <button type="button" class="older" data-latest>回到最新消息</button>` : "";
+    const previousMs=lastMs;
     lastMs = ms.map((m, i) => ({ ...m, _i: i }));
-    msgs.innerHTML = ms.length ? head + renderList(lastMs, ctx) + tail : `<div class="empty"><span class="empty-ic">${ic("sleep")}</span>这里还很安静</div>`;
-    wrapCode(msgs); lastSig = sig;
+    ctx.visibleTools=new Map();
+    const rows = ms.length ? head + renderList(lastMs, ctx) + tail : `<div class="empty"><span class="empty-ic">${ic("sleep")}</span>这里还很安静</div>`;
+    paintChatRows(msgs,rows,previousMs,lastMs,historyKey,ctx);
+    lastSig = sig;
     if (prepend) msgs.scrollTop = y + msgs.scrollHeight - height;
     else if (!keep && (atBottom || !msgs.dataset.init)) msgs.scrollTop = msgs.scrollHeight;
     else msgs.scrollTop = y;
@@ -819,7 +992,10 @@ VIEWS.sessions = async (v, key) => {
       if (!msgs.isConnected || historyBusy || document.hidden) return;
       const request = historyRequest, ss = await api.sessions();
       const x = ss.sessions.find(y => y.key === key);
-      if (x && request === historyRequest && msgs.isConnected) abortB.hidden = !x.hasActiveRun;
+      if (request === historyRequest && msgs.isConnected) {
+        if (x) abortB.hidden = !x.hasActiveRun;
+        refreshSessionActivity(v, ss.sessions);
+      }
     } catch {} finally { polling = false; }
   };
   msgs._historyVisibility = e => {
@@ -847,18 +1023,19 @@ VIEWS.sessions = async (v, key) => {
   else await loadHist();
   viewInterval(v, () => poll(), 4000);
   if (!form.isConnected) return;
+  const composing=guardComposition(ta,form);
   draft.ready = true; draft.sync();
   ta.addEventListener("keydown", e => {
-    if (e.key !== "Enter" || e.shiftKey || e.isComposing || !wide) return;
+    if (e.key !== "Enter" || e.shiftKey || composing(e) || !chatDesktop.matches) return;
     e.preventDefault();
     if (!draft.sending && !e.repeat) form.requestSubmit();
   });
   form.onsubmit = async e => {
     e.preventDefault();
-    if (!draft.ready || draft.sending || !form.isConnected) return;
+    if (composing(e) || !draft.ready || draft.sending || !form.isConnected) return;
     const text = ta.value.trim(), direct = asbot.checked, deliver = deliverC.checked;
     if (!text && !tray.count()) return;
-    if (direct && tray.count()) return toast("以星野のねこ身份发到 QQ 暂不支持附件，先移除附件");
+    if (direct && tray.count()) return toast("以星野身份发到 QQ 暂不支持附件，先移除附件");
     const blk = tray.blocker(); if (blk) return toast(blk);
     const ids = tray.ids(), revision = draft.revision;
     const signature = JSON.stringify([text, ids, !!direct, !!deliver]);
@@ -867,14 +1044,14 @@ VIEWS.sessions = async (v, key) => {
     try {
       if (direct) {
         if (!qqDestResolved(sess)) return toast("投递目标无法解析，已取消发送");
-        if (!await confirmDialog({ title: "以星野のねこ身份发到 QQ？", body: `这条消息会<b>以机器人的身份</b>直接发出，<b>不会</b>经过星野のねこ思考，发出后无法撤回。<div class="dest">${qqDest(sess, true)}</div><div class="quote">${esc(text.slice(0, 300))}</div>`, ok: "确认发送", danger: true })) return;
+        if (!await confirmDialog({ title: "以星野身份发到 QQ？", body: `这条消息会<b>以机器人的身份</b>直接发出，<b>不会</b>经过星野思考，发出后无法撤回。<div class="dest">${qqDest(sess, true)}</div><div class="quote">${esc(text.slice(0, 300))}</div>`, ok: "确认发送", danger: true })) return;
         if (!form.isConnected || !qqDestResolved(sess) || draft.revision !== revision || tray.count()) return toast("内容或目标已变化，已取消发送");
         await api.qqSend(key, text, requestId);
       } else {
         await api.send(key, text, deliver, ids, requestId);
       }
       draft.retry = null;
-      if (draft.revision === revision) draft.text = "";
+      if (draft.revision === revision) { draft.text = ""; if (cxDrafts.get(key)===draft) saveDraft(key,""); }
       tray.removeSent(ids);
       if (direct) { asbot.checked = false; asbot.onchange(); }
       else abortB.hidden = false;
@@ -884,7 +1061,7 @@ VIEWS.sessions = async (v, key) => {
       if (x.status === 404 && ids.length) tray.expire(ids);
       if (x.status === 401 || !form.isConnected) return;
       return toast(uncertain ? "发送结果尚未确认，请先查看会话记录" :
-        direct ? x.code === "attachments_unsupported" ? "以星野のねこ身份发到 QQ 不支持附件" : notReady(x) ? "这个功能后台还没开放" : x.message :
+        direct ? x.code === "attachments_unsupported" ? "以星野身份发到 QQ 不支持附件" : notReady(x) ? "这个功能后台还没开放" : x.message :
         x.status === 404 && ids.length ? "附件已过期，点 ↻ 重新上传后再发" :
         x.code === "too_many_attachments" ? `附件太多了，每条最多 ${(LIMITS || LIMITS0).maxPerMessage} 个` :
         x.status === 413 ? "附件太大了，网关收不下，删掉几个再试" :
@@ -895,7 +1072,7 @@ VIEWS.sessions = async (v, key) => {
       if (!draft.sync && !tray.busy() && !draft.text && !tray.count() && cxDrafts.get(key) === draft) cxDrafts.delete(key);
     }
     if (!form.isConnected) return;
-    toast(direct ? "已以星野のねこ的身份发到 QQ" : deliver ? "已提交，已请求同步到 QQ" : "已发送（仅在控制台）");
+    toast(direct ? "已以星野的身份发到 QQ" : deliver ? "已提交，已请求同步到 QQ" : "已发送（仅在控制台）");
     lastSig = "";
     try { if (await loadHist(false, { latest: true })) msgs.scrollTop = msgs.scrollHeight; }
     catch (x) { if (x.status !== 401 && form.isConnected) toast("已发送，聊天记录暂未刷新，请勿重复发送"); }
@@ -911,7 +1088,7 @@ VIEWS.sessions = async (v, key) => {
     } catch (x) { toast(x.message); }
     finally { abortB.disabled = false; }
   };
-  root.addEventListener("click", e => { const b = e.target.closest("[data-x]"); if (!b) return; if (b.dataset.x === "menu") chatMenu(sess, s.defaults); });
+  root.addEventListener("click", e => { const b = e.target.closest("[data-x]"); if (!b) return; if (b.dataset.x === "menu") chatMenu(sess, s.defaults); if (b.dataset.x === "tune") openSessionModels(sess,s.defaults); });
   root.querySelector("[data-cxback]")?.addEventListener("click", e => { e.preventDefault(); const to = cxFrom(); sessionStorage.removeItem("cx-from"); location.hash = to; });
   sessionStorage.setItem("cx-last", key);
   if (sessionStorage.getItem("cx-open-tune") === key) { sessionStorage.removeItem("cx-open-tune"); openSessionModels(sess, s.defaults); }
@@ -921,9 +1098,12 @@ VIEWS.sessions = async (v, key) => {
   const lpStop = e => { if (!lpT) return; if (e.type === "pointermove" && lpXY && Math.hypot(e.clientX - lpXY[0], e.clientY - lpXY[1]) < 10) return; clearTimeout(lpT); lpT = null; };
   ["pointerup", "pointercancel", "pointermove"].forEach(t => msgs.addEventListener(t, lpStop)); msgs.addEventListener("scroll", lpStop, { passive: true });
   msgs.addEventListener("contextmenu", e => { if (e.target.closest(".msg[data-mi]") && !getSelection()?.toString()) e.preventDefault(); });
-  msgs.addEventListener("click", e => { const b = e.target.closest("[data-mact]"); if (b) { const m = msgOf(b); if (m) msgMenu(m, { ta, isGroup, key, sess, after: () => { lastSig = ""; loadHist(true); } }); return; } const td = e.target.closest("[data-tool]"); if (td) toolSheet(td.dataset.tool); });
+  msgs.addEventListener("click", e => { const b = e.target.closest("[data-mact]"); if (b) { const m = msgOf(b); if (m) msgMenu(m, { ta, isGroup, key, sess, after: () => { lastSig = ""; loadHist(true); } }); return; } const td = e.target.closest("[data-tool]"); if (td) toolSheet(td.dataset.tool, msgs._visibleTools); });
 };
 // Delegate once so a closed conversation is not retained by a window listener.
+const chatDesktop=matchMedia("(min-width:880px)");
+const syncChatLayout=()=>document.querySelector("#view .rd-chat-grid")?._mountSidebar?.();
+chatDesktop.addEventListener("change",syncChatLayout);
 const visibleHistory = e => document.querySelector("#msgs")?._historyVisibility?.(e);
 document.addEventListener("visibilitychange", visibleHistory);
 addEventListener("pagehide", visibleHistory);
@@ -932,7 +1112,7 @@ document.addEventListener("click", e => {
   if (gm) { e.preventDefault(); e.stopPropagation(); const g = GROUPS.find(x => x.id === gm.dataset.gmenu); if (g) groupMenu(g, () => route()); return; }
   if (ng) { e.preventDefault(); groupEdit(null, () => route()); return; }
 }, true);
-document.addEventListener("toggle", e => { const d = e.target; if (!d.classList?.contains("grp")) return; const c = collapsed(), k = d.dataset.gid || "_"; d.open ? c.delete(k) : c.add(k); localStorage.setItem("hs-gcol", JSON.stringify([...c])); }, true);
+document.addEventListener("toggle", e => { const d = e.target; if (!d.classList?.contains("grp") || d.closest(".sesslist")?.querySelector("[data-find-session]")?.value.trim()) return; const c = collapsed(), k = d.dataset.gid || "_"; d.open ? c.delete(k) : c.add(k); try { localStorage.setItem("hs-gcol", JSON.stringify([...c])); } catch {} }, true);
 document.addEventListener("click", e => {
   const n = e.target.closest("[data-rename]"); if (!n || !sessCache) return;
   e.preventDefault(); e.stopPropagation();
@@ -973,25 +1153,34 @@ function deliveryBadge(m, ctx) {
   const d = m.delivery; if (!d) return "";
   const r = m.deliveryReason || "", why = DRS[r] || DR[r] || r;
   const inf = d === "sent" && m.deliveryConfidence !== "high";
-  const st = d === "sent" ? { c: "ok", t: inf ? "已发到 QQ（推断）" : "已发到 QQ" } : d === "silent" ? { c: "bad", t: "没发到 QQ" } : { c: "warn", t: "无法确认是否发到 QQ" };
+  const st = d === "sent" ? { c: inf?"warn":"ok", t: inf ? "已发到 QQ（推断）" : "已发到 QQ" } : d === "silent" ? { c: "bad", t: "没发到 QQ" } : { c: "warn", t: "无法确认是否发到 QQ" };
   const k = "dv" + (m.id || m.ts);
-  return `<details class="dvd" data-k="${esc(k)}" ${ctx.openK.has(k) ? "open" : ""}><summary role="button" aria-label="${esc(st.t)}，点开看原因" title="${esc(st.t)}"><i class="dot ${st.c}" aria-hidden="true"></i></summary><span class="dvn" role="note"><b>${esc(st.t)}</b>${why ? "：" + esc(why) : ""}</span></details>`;
+  return `<details class="dvd" data-k="${esc(k)}" ${ctx.openK.has(k) ? "open" : ""}><summary role="button" aria-label="${esc(st.t)}，点开看原因" title="${esc(st.t)}"><i class="dot ${st.c}" aria-hidden="true"></i><span class="xy-delivery ${st.c}">${inf?"推断已发":d==="sent"?(r==="qq-send-ok"?"日志确认":"已发 QQ"):d==="silent"?"未发 QQ":"未确认"}</span></summary><span class="dvn" role="note"><b>${esc(st.t)}</b>${why ? "：" + esc(why) : ""}</span></details>`;
 }
 function blk(label, o, k, ctx) {
   if (!o || o.text == null || o.text === "") return "";
   const kk = k + label; let t = o.text; try { if (/^[\[{]/.test(t) && !o.truncated) t = JSON.stringify(JSON.parse(t), null, 2); } catch {}
   return `<details class="blk" data-k="${esc(kk)}" ${ctx.openK.has(kk) ? "open" : ""}><summary>${label}<span class="faint"> · ${o.length ?? t.length} 字</span></summary><pre>${esc(t)}</pre>${o.truncated || o.gatewayTruncated ? `<div class="trunc">⚠️ 内容太长，只显示了前 ${label === "参数" ? 2048 : 4096} 字（共 ${o.length ?? "?"} 字）${o.gatewayTruncated ? "，网关本身也截断过" : ""}</div>` : ""}</details>`;
 }
+function toolUsageRows(items) {
+  if (!items.some(x=>x.tokenUsage || x.model)) return "";
+  const blocks=items.map((x,index)=>{
+    const part=index+1;
+    const model=cxProviderModel(x.provider,x.model)||"型号未记录";
+    return `<div class="xy-tool-usage" data-usage-idx="${x._i}"><span>步骤 ${part}</span><b>${esc(model)}</b>${xyChat.usageOf(x.tokenUsage)}</div>`;
+  });
+  return `<div class="xy-tool-bill"><strong>调用工具时的模型用量</strong>${blocks.join("")}${items.some(x=>x.tokenUsage?.totalTokens===0)?"<small>0 为网关上报值，无法据此确认实际费用。</small>":""}</div>`;
+}
 function chainHtml(m, ctx, compact) {
   const ts = m.tools || []; if (!ts.length) return "";
   const k = "c" + (m.id || m.ts), total = ts.reduce((a, t) => a + (t.durationMs || 0), 0), errs = ts.filter(t => t.isError || t.status === "error").length, pend = ts.some(t => t.status === "pending");
   const icon = t => t.status === "pending" ? `<span class="spin-dot"></span>` : t.isError || t.status === "error" ? `<span class="st err">${ic("close")}</span>` : `<span class="st ok">${ic("check")}</span>`;
   const short = n => String(n || "工具").replace(/^mcp__[^_]+__/, "");
-  return `<details class="chain ${compact ? "compact" : ""}" data-k="${esc(k)}" title="${esc(ts.map(t => short(t.name)).join("、") + (total ? " · 工具合计 " + tdur(total) : ""))}" ${ctx.openK.has(k) ? "open" : ""}><summary><span class="ch-ic">${ic("wrench")}</span><span class="ch-sum">调用了 ${ts.length} 个工具${errs ? `，<span class="ch-err">${errs} 个出错</span>` : ""}${pend ? "，还在进行" : ""}</span>${pend ? `<span class="spin-dot"></span>` : ""}</summary><ol>${ts.map((t, i) => [t, i]).sort((a, b) => (+!!(b[0].isError || b[0].status === "error")) - (+!!(a[0].isError || a[0].status === "error")) || a[1] - b[1]).map(([t]) => { const tk = "t" + (++TOOLSEQ); TOOLS.set(tk, t); if (TOOLS.size > 400) TOOLS.delete(TOOLS.keys().next().value); return `<li class="step ${t.status || ""} ${t.isError ? "error" : ""}"><div class="step-h">${icon(t)}<b class="mono" title="${esc(t.name)}">${esc(short(t.name))}</b><span class="faint">${t.status === "pending" ? "进行中…" : tdur(t.durationMs)}</span><button type="button" class="btn sm cx-tdet" data-tool="${tk}">详情</button></div>${t.result?.text ? `<div class="cx-tres ${t.isError ? "err" : ""}">${esc(String(t.result.text).slice(0, 160))}${String(t.result.text).length > 160 ? "…" : ""}</div>` : t.status === "pending" ? "" : `<div class="faint small">没有返回结果</div>`}</li>`; }).join("")}</ol></details>`;
+  return `<details class="chain ${compact ? "compact" : ""}" data-k="${esc(k)}" title="${esc(ts.map(t => short(t.name)).join("、") + (total ? " · 工具合计 " + tdur(total) : ""))}" ${ctx.openK.has(k) ? "open" : ""}><summary><span class="ch-ic">${ic("wrench")}</span><span class="ch-sum">调用了 ${ts.length} 个工具${errs ? `，<span class="ch-err">${errs} 个出错</span>` : ""}${pend ? "，还在进行" : ""}</span>${pend ? `<span class="spin-dot"></span>` : ""}</summary><ol>${ts.map((t, i) => [t, i]).sort((a, b) => (+!!(b[0].isError || b[0].status === "error")) - (+!!(a[0].isError || a[0].status === "error")) || a[1] - b[1]).map(([t]) => { const tk = ctx.visibleTools ? "v" + ctx.visibleTools.size : "t" + (++TOOLSEQ); (ctx.visibleTools||TOOLS).set(tk, t); return `<li class="step ${t.status || ""} ${t.isError ? "error" : ""}"><div class="step-h">${icon(t)}<b class="mono" title="${esc(t.name)}">${esc(short(t.name))}</b><span class="faint">${t.status === "pending" ? "进行中…" : tdur(t.durationMs)}</span><button type="button" class="btn sm cx-tdet" data-tool="${tk}">详情</button></div>${t.result?.text ? `<div class="cx-tres ${t.isError ? "err" : ""}">${esc(String(t.result.text).slice(0, 160))}${String(t.result.text).length > 160 ? "…" : ""}</div>` : t.status === "pending" ? "" : `<div class="faint small">没有返回结果</div>`}</li>`; }).join("")}</ol>${compact?toolUsageRows(m.usageSteps||[m]):""}</details>`;
 }
 const TOOLS = new Map(); let TOOLSEQ = 0;
-function toolSheet(tk) {
-  const t = TOOLS.get(tk); if (!t) return;
+function toolSheet(tk, tools=TOOLS) {
+  const t = tools?.get(tk); if (!t) return;
   const ctx = { openK: new Set(["x参数", "x结果", "x错误"]) };
   sheet(`<h2 class="mono" style="overflow-wrap:anywhere">${esc(String(t.name || "工具").replace(/^mcp__[^_]+__/, ""))}</h2><div class="faint" style="margin:-6px 0 10px">${t.status === "pending" ? "进行中…" : (t.isError || t.status === "error" ? "出错了" : "完成") + (t.durationMs != null ? " · " + tdur(t.durationMs) : "")}</div><div class="cx-tool">${blk("参数", t.args, "x", ctx) || `<div class="faint">没有参数</div>`}${t.result ? blk(t.isError ? "错误" : "结果", t.result, "x", ctx) : `<div class="faint">没有返回结果</div>`}</div><button type="button" class="btn" data-close style="width:100%;margin-top:14px">关闭</button>`, (el, close) => { el.querySelector("[data-close]").onclick = () => close(); }, "tool");
 }
@@ -1100,8 +1289,8 @@ async function copyText(text) {
     document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, text.length); const ok = document.execCommand("copy"); ta.remove(); return ok;
   } catch { return false; }
 }
-const DAY = ms => { const d = new Date(ms), n = new Date(), y = new Date(n - 864e5); return d.toDateString() === n.toDateString() ? "今天" : d.toDateString() === y.toDateString() ? "昨天" : `${d.getMonth() + 1}月${d.getDate()}日`; };
-const HM = ms => { const d = new Date(ms), p = x => String(x).padStart(2, "0"); return `${p(d.getHours())}:${p(d.getMinutes())}`; };
+const DAY = ms => xyChat.day(ms);
+const HM = ms => xyChat.clock(ms);
 // 这一轮的反应耗时（估算）：助手消息 ts − 触发这一轮的那条用户 / 系统消息 ts。接口没有「整轮用时」字段，所以一律标「约」；
 // 拿不到触发消息（在翻页之外）、时间倒挂、超过 30 分钟（多半是排队 / 恢复）、投递镜像消息，都不显示，绝不编数字。
 const costText = (m, ctx) => {
@@ -1123,7 +1312,7 @@ const srcOf = m => {
   if (/^channel-user:/i.test(k) || isOpenId(m.senderId)) return "QQ";
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:user$/i.test(k) ? "控制台" : "";
 };
-const MPATH = /\/home\/ubuntu\/\.openclaw\/media\/[^\s"'\\)\]<>]+\.(?:jpe?g|png|gif|webp|bmp|mp4|webm|mov|mp3|wav|ogg|m4a|amr|silk|txt|md|pdf|zip)/gi;
+const MPATH = /(?:\/home\/[^\/\s"\\]+|\/root|\/Users\/[^\/\s"\\]+)\/\.openclaw\/media\/[^\s"'\\)\]<>]+\.(?:jpe?g|png|gif|webp|bmp|mp4|webm|mov|mp3|wav|ogg|m4a|amr|silk|txt|md|pdf|zip)/gi;
 // 仅展示用：把正文里的本地媒体路径包成灰字（只改渲染出来的 HTML，不碰要发送的内容；代码块里不动）
 const grayPaths = (html, seen) => { let pre = 0; return html.split(/(<[^>]+>)/).map(seg => { if (seg[0] === "<") { if (/^<pre\b/i.test(seg)) pre++; else if (/^<\/pre>/i.test(seg)) pre--; return seg; } return pre > 0 ? seg : seg.replace(MPATH, p => (seen?.add(p), `<span class="mpath">${p}</span>`)); }).join(""); };
 const gkey = m => m.role === "user" ? (m.owner ? "me" + srcOf(m) : "u:" + (senderId(m) || "")) : m.role === "assistant" ? "bot" : "t";
@@ -1136,7 +1325,7 @@ const isNoReply = m => m.role === "assistant" && !m.tools?.length && /^\s*(NO_RE
 function foldMsgs(ms, ctx) {
   const out = []; let tr = [], hb = null;
   const hbTurns = new Set(ms.filter(isHb).map(m => m.turnId).filter(t => t != null));
-  const flushT = () => { if (tr.length > 1) out.push({ role: "_fold", _fold: "tools", id: tr[0].id, ts: tr[0].ts, ts2: tr[tr.length - 1].ts, tools: tr.flatMap(x => x.tools || []) }); else if (tr.length) out.push(tr[0]); tr = []; };
+  const flushT = () => { if (tr.length > 1) out.push({ role: "_fold", _fold: "tools", id: tr[0].id, ts: tr[0].ts, ts2: tr[tr.length - 1].ts, usageSteps: tr, tools: tr.flatMap(x => x.tools || []) }); else if (tr.length) out.push(tr[0]); tr = []; };
   const flushH = () => { if (hb) out.push({ role: "_fold", _fold: "hb", id: hb.id, ts: hb.ts, ts2: hb.polls[hb.polls.length - 1], polls: hb.polls }); hb = null; };
   for (const m of ms) {
     if (isAnn(m)) { flushT(); flushH(); out.push({ role: "_fold", _fold: "ann", id: m.id || m.ts, ts: m.ts, src: m }); continue; }
@@ -1168,34 +1357,35 @@ function maskSecrets(t) {
 }
 const ANN_MAX = 6000;
 const annText = m => { const r = scrub(maskSecrets(textOf(m.content))); return r.length > ANN_MAX ? r.slice(0, ANN_MAX) + "\n…（内容很长，只显示前 " + ANN_MAX + " 字）" : r; };
-const foldTimes = (a, b) => { const x = toMs(a), y = toMs(b); if (!x) return ""; const same = !y || new Date(x).toDateString() === new Date(y).toDateString(); return (DAY(x) === "今天" ? "" : DAY(x) + " ") + HM(x) + (y && HM(y) !== HM(x) ? "–" + (same ? "" : DAY(y) + " ") + HM(y) : ""); };
+const foldTimes = (a, b) => { const x = toMs(a), y = toMs(b); if (!x) return ""; const same = !y || xyChat.dayKey(x) === xyChat.dayKey(y); return (DAY(x) === "今天" ? "" : DAY(x) + " ") + HM(x) + (y && HM(y) !== HM(x) ? "–" + (same ? "" : DAY(y) + " ") + HM(y) : ""); };
 function foldHtml(m, ctx) {
   const t = foldTimes(m.ts, m.ts2);
-  if (m._fold === "tools") return `<div class="chainrow">${chainHtml({ id: m.id + "~f", tools: m.tools }, ctx, true)}<span class="meta">${esc(t)}</span></div>`;
+  if (m._fold === "tools") return `<div class="chainrow">${chainHtml({ id: m.id + "~f", tools: m.tools, usageSteps:m.usageSteps }, ctx, true)}<span class="meta">${esc(t)}</span></div>`;
   const k = (m._fold === "ann" ? "a" : "h") + (m.id || m.ts);
   if (m._fold === "ann") {
     const on = !!ctx.revealK?.has(k);
     return `<div class="chainrow annrow"><details class="chain fold" data-k="${esc(k)}" ${on || ctx.openK.has(k) ? "open" : ""}><summary><span class="ch-ic">${ic("bell")}</span><span class="ch-sum">一条内部通知</span></summary>${on ? `<div class="foldbody annraw"><div class="annnote">已把密码、密钥这类内容打码。只能在这里看，不能复制或引用。</div><div class="annbox" draggable="false">${esc(annText(m.src))}</div></div>` : `<div class="foldbody">内部内容已隐藏</div>`}</details>${on ? `<button type="button" class="btn rvl" data-unreveal="${esc(k)}">收起原文</button>` : `<button type="button" class="btn rvl" data-reveal="${esc(k)}">查看原文</button>`}<span class="meta">${esc(t)}</span></div>`;
   }
   const first = toMs(m.polls[0]);
-  return `<div class="chainrow"><details class="chain fold" data-k="${esc(k)}" ${ctx.openK.has(k) ? "open" : ""}><summary><span class="ch-ic">${ic("sleep")}</span><span class="ch-sum">保活 ${m.polls.length} 次</span></summary><div class="foldbody tchips">${m.polls.map(p => { const x = toMs(p); return `<span class="tchip">${x ? esc((new Date(x).toDateString() === new Date(first).toDateString() ? "" : DAY(x) + " ") + HM(x)) : "—"}</span>`; }).join("")}</div></details><span class="meta">${esc(t)}</span></div>`;
+  return `<div class="chainrow"><details class="chain fold" data-k="${esc(k)}" ${ctx.openK.has(k) ? "open" : ""}><summary><span class="ch-ic">${ic("sleep")}</span><span class="ch-sum">保活 ${m.polls.length} 次</span></summary><div class="foldbody tchips">${m.polls.map(p => { const x = toMs(p); return `<span class="tchip">${x ? esc((xyChat.dayKey(x) === xyChat.dayKey(first) ? "" : DAY(x) + " ") + HM(x)) : "—"}</span>`; }).join("")}</div></details><span class="meta">${esc(t)}</span></div>`;
 }
 function renderList(ms, ctx) {
   let out = "", prev = null, open = false;
   ctx.trig = new Map(); for (const m of ms) if ((m.role === "user" || m.role === "system") && m.turnId != null && !ctx.trig.has(m.turnId) && toMs(m.ts) != null) ctx.trig.set(m.turnId, toMs(m.ts));
+  ctx.messageParts=new WeakMap();
   ms = foldMsgs(ms, ctx);
   const close = () => { if (open) { out += "</section>"; open = false; } };
   ms.forEach((m, i) => {
     const html0 = renderMsg(m, ctx, { first: true, last: true }); if (!html0) return;
     if (html0.startsWith('<div class="chainrow">')) { close(); out += html0; if (prev) prev.k = "~"; return; }
     const ts = toMs(m.ts); let sep = "";
-    if (ts && (!prev || new Date(ts).toDateString() !== new Date(prev.ts).toDateString())) sep = `<div class="dsep"><span>${DAY(ts)}</span></div>`;
+    if (ts && (!prev || xyChat.dayKey(ts) !== xyChat.dayKey(prev.ts))) sep = `<div class="dsep"><span>${DAY(ts)}</span></div>`;
     else if (ts && prev && ts - prev.ts > 20 * 60e3) sep = `<div class="dsep t"><span>${HM(ts)}</span></div>`;
     const same = prev && !sep && prev.k === gkey(m) && ts - prev.ts <= 3 * 60e3;
     if (!same) close();
     out += sep;
     let nx = null; for (let j = i + 1; j < ms.length; j++) { const h = renderMsg(ms[j], ctx, { first: true, last: true }); if (h) { nx = h.startsWith('<div class="chainrow">') ? null : ms[j]; break; } }
-    const nts = nx && toMs(nx.ts), last = !(nx && gkey(nx) === gkey(m) && nts - ts <= 3 * 60e3 && new Date(nts).toDateString() === new Date(ts).toDateString());
+    const nts = nx && toMs(nx.ts), last = !(nx && gkey(nx) === gkey(m) && nts - ts <= 3 * 60e3 && xyChat.dayKey(nts) === xyChat.dayKey(ts));
     if (!same) { out += `<section class="mg ${gkey(m).startsWith("me") ? "me" : gkey(m) === "bot" ? "bot" : "oth"}">`; open = true; }
     out += renderMsg(m, ctx, { first: !same, last });
     prev = { k: gkey(m), ts: ts || 0 };
@@ -1204,18 +1394,25 @@ function renderList(ms, ctx) {
 }
 function renderMsg(m, ctx = { openK: new Set() }, pos = { first: true, last: true }) {
   if (m._fold) return foldHtml(m, ctx);
+  const memo=ctx.messageParts?.get(m);
+  if (memo) return memo(pos);
   const media = mediaOf(m);
-  const t = textOf(m.content).replace(/^\s*-?\s*Attachment origins \(host metadata[^\n]*$/gim, "").replace(/^\[图片\]$/gm, media.some(x => x.kind === "image") ? "" : "[图片]");
+  const split=xyChat.splitBody(textOf(m.content),m);
+  const t = split.text.replace(/^\s*-?\s*Attachment origins \(host metadata[^\n]*$/gim, "").replace(/^\[图片\]$/gm, media.some(x => x.kind === "image") ? "" : "[图片]");
   const role = m.role === "user" ? "user" : m.role === "assistant" ? "assistant" : "tool";
   const hasTools = role === "assistant" && m.tools?.length;
   const atts = attHtml(m.attachments, true);
   if (!t.trim() && !media.length && !atts) return hasTools ? `<div class="chainrow">${chainHtml(m, ctx, true)}<span class="meta">${fmtTime(m.ts)}</span></div>` : "";
   const cost = costText(m, ctx), src = srcOf(m);
   const metaParts = role === "assistant" ? [cxProviderModel(m.provider, m.model), cost] : role === "tool" ? [m.kind || m.role || "系统"] : [];
-  const showMeta = role === "assistant" || pos.last, seen = new Set();
-  const sid = senderId(m), spk = !pos.first ? "" : role === "user" && m.owner ? `<span class="speaker me">管理员${src ? `<small>${src}</small>` : ""}</span>` : !ctx.group ? "" : role === "assistant" ? `<span class="speaker bot">星野のねこ</span>` : role === "user" ? `<button type="button" class="speaker" ${isOpenId(sid) ? `data-prof="${esc(sid)}"` : "disabled"} title="${esc(sid || "")}">${esc(senderLabel(m) || (m.owner ? "管理员" : "未知发言人"))}</button>` : "";
+  const seen = new Set();
+  const sid = senderId(m), spk = role === "user" && m.owner ? `<span class="speaker me">管理员${src ? `<small>${src}</small>` : ""}</span>` : !ctx.group ? "" : role === "assistant" ? `<span class="speaker bot">星野</span>` : role === "user" ? `<button type="button" class="speaker" ${isOpenId(sid) ? `data-prof="${esc(sid)}"` : "disabled"} title="${esc(sid || "")}">${esc(senderLabel(m) || (m.owner ? "管理员" : "未知发言人"))}</button>` : "";
   const mact = m._i != null && role !== "tool" ? `<button type="button" class="cx-mact" data-mact aria-label="这条消息的操作">${ic("more")}</button>` : ""; const cxRc = m.id && CX_RECALLED.has(m.id) ? `<span class="cx-recalled">已在 QQ 撤回</span>` : "";
-  return spk + `<div ${m._i != null ? `data-mi="${m._i}"` : ""} class="msg ${role} ${pos.first ? "gf" : ""} ${pos.last ? "gl" : ""} ${role === "user" && !m.owner ? "other" : ""} ${m.isError ? "err" : ""} ${role === "tool" ? "" : "md"}">${hasTools ? chainHtml(m, ctx) : ""}${role === "tool" ? esc(t.slice(0, 2000)) : t.trim() ? grayPaths(md(t), seen) : ""}${renderMedia(media, seen)}${atts}${showMeta ? `<span class="meta">${metaParts.filter(Boolean).map(x => `<span>${esc(x)}</span>`).join("")}<span class="tm">${HM(toMs(m.ts))}</span>${deliveryBadge(m, ctx)}</span>` : ""}${cxRc}${mact}</div>`;
+  const quote=split.quote?`<details class="xy-quote" data-k="${esc('qt'+(m.id||m.ts))}" ${ctx.openK?.has('qt'+(m.id||m.ts))?"open":""}><summary>引用消息 · ${esc(split.quote.split("\n").map(x=>x.trim()).filter(Boolean).at(-1)?.slice(0,58)||"查看")}</summary><div>${esc(split.quote)}</div></details>`:"";
+  const inside = `${quote}${hasTools ? chainHtml(m, ctx) : ""}${role === "tool" ? esc(t.slice(0, 2000)) : t.trim() ? grayPaths(md(t), seen) : ""}${renderMedia(media, seen)}${atts}`;
+  const render = pos => (pos.first ? spk : "") + `<div ${m._i != null ? `data-mi="${m._i}"` : ""} class="msg ${role} ${pos.first ? "gf" : ""} ${pos.last ? "gl" : ""} ${role === "user" && !m.owner ? "other" : ""} ${m.isError ? "err" : ""} ${role === "tool" ? "" : "md"}">${inside}${role === "assistant" || pos.last ? `<span class="meta">${role==="assistant"?`${metaParts[0]?`<span class="xy-model-id">${esc(metaParts[0])}</span>`:""}${xyChat.usageOf(m.tokenUsage)}${cost?`<span>${esc(cost)}</span>`:""}`:metaParts.filter(Boolean).map(x=>`<span>${esc(x)}</span>`).join("")}<span class="tm">${HM(toMs(m.ts))}</span>${deliveryBadge(m, ctx)}</span>` : ""}${cxRc}${mact}</div>`;
+  ctx.messageParts?.set(m,render);
+  return render(pos);
 }
 // ---------- chat-ux 2026-11-03：会话设置只剩 模型 + 思考；引擎自动配套 ----------
 // openclaw 和 pi 是同一个默认引擎；空值 / null 也表示跟随默认
@@ -1436,7 +1633,7 @@ function chatMenu(sess, defaults) {
 // 两个操作都先 confirmDialog 二次确认，请求体带 confirm:true；错误按 code 映射成中文，未知 code 用通用兜底。
 let CXF = {};
 let CXF_P = null;
-// 管理员已批准三项写入默认开放；/api/features 里有同名键时以它为准，这样后端仍能整块关掉。
+// 功能开关由部署方管理。/api/features 里有同名键时以它为准，这样后端仍能整块关掉。
 const CP_FLAGS = { pluginToggle: true, skillToggle: true, secretWrite: true };
 const cpOn = k => typeof CXF?.[k] === "boolean" ? CXF[k] : CP_FLAGS[k];
 const ensureFeatures = () => CXF_P ||= api.features().then(f => { CXF = f || {}; return CXF; }).catch(() => CXF);
@@ -1469,11 +1666,13 @@ function msgMenu(m, { ta, isGroup, key, after }) {
   const txt = cxPlain(m), sid = senderId(m), isA = m.role === "assistant", isU = m.role === "user";
   const showRegen = CXF.chatRegenerate === true && (isA || isU) && !!m.id;
   const showRecall = CXF.chatRecall === true && (isA || (isU && isGroup));
+  const showTiming = isA && m.id && /:qqbot:/i.test(key);
   const mode = isA ? "self" : "admin";
   sheet(`<h2>消息操作</h2>${txt ? `<div class="cx-prev">${esc(txt.slice(0, 120))}${txt.length > 120 ? "…" : ""}</div>` : ""}<div class="cx-menu">
     ${cxItem("copy", "⧉", "复制全文", "", "", txt ? "" : "没有文字")}
     ${cxItem("quote", ic("quote"), "引用到输入框", "", "", txt ? "" : "没有文字")}
     ${m.tools?.length ? cxItem("tools", ic("wrench"), "看工具详情", `${m.tools.length} 个工具`) : ""}
+    ${showTiming ? cxItem("qq-timing", ic("clock"), "查看 QQ 回复耗时") : ""}
     ${isGroup && isU && isOpenId(sid) ? cxItem("prof", ic("user"), "看发言人资料", senderLabel(m)) : ""}
     ${showRegen ? cxItem("regenerate", "⟳", "重新生成", "默认只在控制台，可选同时发到 QQ") : ""}
     ${showRecall ? `<div class="cx-rc" id="cxrc"><div class="cx-rcst faint" id="cxrcst">正在查能不能撤回…</div>
@@ -1497,6 +1696,11 @@ function msgMenu(m, { ta, isGroup, key, after }) {
       const b = e.target.closest("[data-m]:not([disabled])"); if (!b) return; const k = b.dataset.m; clearInterval(tick); await close(true);
       if (k === "copy") { const ok = await copyText(txt); return toast(ok ? "已复制" : "复制没成功，可以长按选中后再复制"); }
       if (k === "quote") { const q = txt.slice(0, 300).split("\n").map(l => "> " + l).join("\n") + (txt.length > 300 ? "…" : "") + "\n\n"; ta.value = q + ta.value; ta.dispatchEvent(new Event("input")); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); return; }
+      if (k === "qq-timing") return sheet(`<h2>QQ 回复耗时</h2><div data-qq-timing-content class="faint">正在读取这条回复的记录…</div>`, async panel => {
+        const content = panel.querySelector("[data-qq-timing-content]");
+        try { content.innerHTML = renderQqTiming(await api.qqReplyTiming(key, m.id), { esc, fmtTime }); }
+        catch (error) { content.textContent = notReady(error) ? "当前后端尚未提供耗时记录。" : "读取失败，请稍后重试。"; }
+      }, "qq-timing");
       if (k === "tools") { if (m.tools.length === 1) { const tk = "t" + (++TOOLSEQ); TOOLS.set(tk, m.tools[0]); return toolSheet(tk); } return sheet(`<h2>工具详情</h2><div class="cx-menu">${m.tools.map(t => { const tk = "t" + (++TOOLSEQ); TOOLS.set(tk, t); return `<button type="button" class="cx-mi ${t.isError ? "danger" : ""}" data-tool="${tk}"><span class="cx-mic">${t.isError ? "✕" : t.status === "pending" ? "…" : "✓"}</span><span class="grow"><b class="mono">${esc(String(t.name || "").replace(/^mcp__[^_]+__/, ""))}</b><small>${esc(tdur(t.durationMs))}</small></span></button>`; }).join("")}</div>`, (el2, c2) => el2.addEventListener("click", async ev => { const tb = ev.target.closest("[data-tool]"); if (tb) { await c2(true); toolSheet(tb.dataset.tool); } })); }
       if (k === "prof") return profileSheet(sid, null, isGroup ? key : null);
       if (k === "regenerate") return cxRegen(m, key, after);
@@ -1512,10 +1716,10 @@ function composerSheet({ form, asbot, deliverC, qqOk, onChange }) {
     <div class="section" style="margin:4px 0 8px">添加</div><div class="grid g2"><button type="button" class="btn" data-pk="img">${ic("image")} 图片</button><button type="button" class="btn" data-pk="file">${ic("clip")} 文件</button></div>
     <div class="section" style="margin:18px 0 8px">发到哪里</div><div class="cx-menu" role="radiogroup">
       <button type="button" class="cx-mi" role="radio" data-mode="console" aria-checked="${mode() === "console"}"><span class="cx-mic">${mode() === "console" ? "◉" : "○"}</span><span class="grow"><b>只在控制台</b><small>默认</small></span></button>
-      <button type="button" class="cx-mi" role="radio" data-mode="qq" aria-checked="${mode() === "qq"}"><span class="cx-mic">${mode() === "qq" ? "◉" : "○"}</span><span class="grow"><b>控制台 + 同时发到 QQ</b><small>星野のねこ的回复也会发到 QQ</small></span></button></div>
-    ${qqOk ? `<details class="cx-danger" ${mode() === "bot" ? "open" : ""}><summary>危险操作</summary><label class="cx-mi danger"><span class="switch warn"><input type="checkbox" id="cxbot" ${asbot.checked ? "checked" : ""}><i></i></span><span class="grow"><b>以星野のねこ身份直发 QQ</b><small>不经过她思考，发送前还会再确认；不能带附件</small></span></label></details>` : ""}
+      <button type="button" class="cx-mi" role="radio" data-mode="qq" aria-checked="${mode() === "qq"}"><span class="cx-mic">${mode() === "qq" ? "◉" : "○"}</span><span class="grow"><b>控制台 + 同时发到 QQ</b><small>星野的回复也会发到 QQ</small></span></button></div>
+    ${qqOk ? `<details class="cx-danger" ${mode() === "bot" ? "open" : ""}><summary>危险操作</summary><label class="cx-mi danger"><span class="switch warn"><input type="checkbox" id="cxbot" ${asbot.checked ? "checked" : ""}><i></i></span><span class="grow"><b>以星野身份直发 QQ</b><small>不经过她思考，发送前还会再确认；不能带附件</small></span></label></details>` : ""}
     <button type="button" class="btn primary" data-close style="width:100%;margin-top:16px">好</button>`, (el, close) => {
-    el.querySelectorAll("[data-pk]").forEach(b => b.onclick = async () => { if (asbot.checked) return toast("以星野のねこ身份直发不支持附件"); await close(true); form.querySelector(`[data-pick=${b.dataset.pk}]`).click(); });
+    el.querySelectorAll("[data-pk]").forEach(b => b.onclick = async () => { if (asbot.checked) return toast("以星野身份直发不支持附件"); await close(true); form.querySelector(`[data-pick=${b.dataset.pk}]`).click(); });
     el.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => { if (asbot.checked) { asbot.checked = false; asbot.onchange(); const c = el.querySelector("#cxbot"); if (c) c.checked = false; } deliverC.checked = b.dataset.mode === "qq"; el.querySelectorAll("[data-mode]").forEach(x => { const on = x === b; x.setAttribute("aria-checked", on); x.querySelector(".cx-mic").textContent = on ? "◉" : "○"; }); onChange(); });
     el.querySelector("#cxbot")?.addEventListener("change", e => { asbot.checked = e.target.checked; asbot.onchange(); el.querySelectorAll("[data-mode]").forEach(x => { x.setAttribute("aria-checked", false); x.querySelector(".cx-mic").textContent = "○"; }); });
     el.querySelector("[data-close]").onclick = () => close(true);
@@ -1525,6 +1729,25 @@ function composerSheet({ form, asbot, deliverC, qqOk, onChange }) {
 const cxFrom = () => sessionStorage.getItem("cx-from") || "#/sessions";
 function cxListWire(lr, list, s) {
   const find = k => list.find(x => x.key === k) || { key: k };
+  const filter=lr.querySelector("[data-find-session]");
+  const rows=[...lr.querySelectorAll(".cxrow[data-skey]")].map(el=>{
+    const item=find(el.dataset.skey);
+    return {el,index:[sessName(item),item.key,item.channel,item.model,item.modelProvider,el.closest("details")?.querySelector(".gname")?.textContent].filter(Boolean).join(" ").toLocaleLowerCase()};
+  });
+  const groups=[...lr.querySelectorAll("details.grp")];
+  let openBefore=null;
+  filter?.addEventListener("input",()=>{
+    const q=filter.value.trim().toLocaleLowerCase();
+    if(q && !openBefore)openBefore=new Map(groups.map(x=>[x,x.open]));
+    for(const {el,index} of rows)el.hidden=!!q&&!index.includes(q);
+    for(const group of groups){
+      group.hidden=!!q&&!group.querySelector(".cxrow:not([hidden])");
+      if(q&&!group.hidden)group.open=true;
+      else if(!q&&openBefore)group.open=openBefore.get(group);
+    }
+    lr.querySelector("[data-find-empty]").hidden=!q||rows.some(x=>!x.el.hidden);
+    if(!q)openBefore=null;
+  });
   let lpT = null, fired = false;
   lr.addEventListener("click", e => {
     const mb = e.target.closest("[data-rowmenu]"); if (mb) { e.preventDefault(); e.stopPropagation(); return rowMenu(find(mb.dataset.rowmenu), s); }
@@ -1638,7 +1861,7 @@ function renderReachability(r, { esc, fmtTime }, historyAvailable = false) {
     return `<div class="ln-top"><span class="link-dot ${tone}" aria-hidden="true"></span><div class="grow"><b>${esc(name)}</b><div class="faint" style="font-size:12.5px">${esc(details.join(" · "))}</div></div></div>`;
   };
   const historyButton = historyAvailable ? '<button type="button" class="btn" data-link-history>24 小时历史</button>' : "";
-  return `<div class="ln reach"><div class="link-h"><b class="grow">北京 ↔ 洛杉矶</b>${historyButton}</div>${row("北京 → 洛杉矶", r.directions.beijingToLosAngeles)}${row("洛杉矶 → 北京", r.directions.losAngelesToBeijing)}</div>`;
+  return `<div class="ln reach"><div class="link-h"><b class="grow">探测端 ↔ 本机</b>${historyButton}</div>${row("探测端 → 本机", r.directions.beijingToLosAngeles)}${row("本机 → 探测端", r.directions.losAngelesToBeijing)}</div>`;
 }
 
 function renderLinkCard(d, h, historyAvailable = false) {
@@ -1654,7 +1877,7 @@ function renderLinkCard(d, h, historyAvailable = false) {
   const allDown = d.__fail || (!xr && !baks.length && !svcs.length && !(instances && instances.length)) || instDown && !xr;
   const bakBad = (instances || []).some(i => i.role === "backup" && i.service && i.service.running === false) || baks.some(w => w.online === false);
   const overall = allDown ? ["连不上", "bad"] : xOn === false ? ["主线路停了", "bad"] : bakBad ? ["部分异常", "warn"] : d.error ? ["部分数据缺失", "warn"] : ["运行中", "ok"];
-  const errBox = d.error ? `<div class="link-err">⚠️ ${allDown ? "暂时拿不到线路状态" : "有一部分信息没取到"}：${esc(scrub(d.error))}</div>` : "";
+  const errBox = d.error ? `<div class="link-err">⚠️ ${allDown ? "暂时拿不到线路状态" : "有一部分信息没取到"}<details class="xy-raw-error"><summary>原始说明</summary><code>${esc(scrub(String(d.error)))}</code></details></div>` : "";
   const head = sub => `<div class="link-h"><div class="avatar">${ic("shield")}</div><div class="grow"><b>线路状态</b><div class="faint" style="font-size:13px">${sub}</div></div>${pill(overall[0], overall[1], overall[1] === "ok")}</div>`;
   const reachHtml = renderReachability(d.reachability, { esc, fmtTime }, historyAvailable);
   if (allDown && !instances) return `<div class="card link">${head("先别担心，可能只是查询超时，过一会儿会自动再看")}${d.reachability?.directions ? reachHtml : ""}${errBox}</div>`;
@@ -1750,7 +1973,7 @@ function cxModelUnavail(x, usage) {
 }
 function usageCard(p) {
   const name = p.displayName || p.provider || p.id;
-  const wins = (p.windows || []).filter(w => (w.usedPercent ?? w.percent) != null).sort((a, b) => +(b.usedPercent ?? b.percent) - +(a.usedPercent ?? a.percent));
+  const wins = (p.windows || []).filter(w => (w.usedPercent ?? w.percent) != null && Number.isFinite(+(w.usedPercent ?? w.percent)) && +(w.usedPercent ?? w.percent)>=0).sort((a, b) => +(b.usedPercent ?? b.percent) - +(a.usedPercent ?? a.percent));
   const fp = v => v < 10 ? String(Math.round(v * 10) / 10) : String(Math.round(v));
   const bal = (p.billing || []).find(b => b.type === "balance");
   const parts = (p.summary || "").split("·").map(x => x.trim()).filter(Boolean);
@@ -1759,11 +1982,11 @@ function usageCard(p) {
   if (wins.length) {
     const w = wins[0], used = +(w.usedPercent ?? w.percent);
     tag = pill(winLabel(w.label || w.window), barCls(used) === "bad" ? "bad" : barCls(used) === "warn" ? "warn" : "ac");
-    metric = `<div class="big tnum">${fp(used)}<small>% 已用</small></div>`;
-    bar = `<div class="bar ${barCls(used)}"><i style="width:${Math.min(100, used)}%"></i></div>`;
+    metric = `<div class="big tnum">${fp(Math.max(0,100-used))}<small>% 剩余</small></div>`;
+    bar = `<div class="bar ${barCls(used)}"><i style="width:${Math.max(0,Math.min(100,100-used))}%"></i></div>`;
     const sum = omitted ? "" : (p.summary ? `<span class="uc-sum">${esc(p.summary)}</span>` : "");
     sub = [w.resetAt ? `${until(w.resetAt)}重置` : "", sum].filter(Boolean).join("<br>") || "用量窗口";
-    extra = wins.slice(1).map(x => { const u2 = +(x.usedPercent ?? x.percent); return `<div class="uc-mini"><span>${esc(winLabel(x.label || x.window))}</span><div class="bar thin ${barCls(u2)}"><i style="width:${Math.min(100, u2)}%"></i></div><b class="tnum">${fp(u2)}%</b>${x.resetAt ? `<i class="uc-rs">${until(x.resetAt)}重置</i>` : ""}</div>`; }).join("");
+    extra = wins.slice(1).map(x => { const u2 = +(x.usedPercent ?? x.percent); return `<div class="uc-mini"><span>${esc(winLabel(x.label || x.window))}</span><div class="bar thin ${barCls(u2)}"><i style="width:${Math.max(0,Math.min(100,100-u2))}%"></i></div><b class="tnum">剩 ${fp(Math.max(0,100-u2))}%</b>${x.resetAt ? `<i class="uc-rs">${until(x.resetAt)}重置</i>` : ""}</div>`; }).join("");
   } else if (bal && omitted) {
     const amt = +bal.amount || 0, sym = CUR[bal.unit] || "";
     const money = sym ? `${sym}${amt.toFixed(2)}` : `${amt.toFixed(2)}${bal.unit ? " " + bal.unit : ""}`;
@@ -1859,10 +2082,11 @@ const CX_DEFRT = new Set(["openclaw", "pi"]);
 const CX_PINGERR = { unknown_model: "网关里没有配置这个模型", rate_limited: "同一个模型 10 秒内只能测一次", busy: "同时最多测 2 个，稍等再点", cancelled: "已取消", client_timeout: "等了 75 秒还没回来，算超时" };
 const cxSgt = at => { try { return new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Singapore", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(new Date(at)) + "（新加坡）"; } catch { return ""; } };
 function cxPingHtml(r) {
+  const ref=r.modelRef;
   const st = r.status || (r.ok ? "ok" : "error"), ok = st === "ok", sec = r.latencyMs != null ? (r.latencyMs / 1000).toFixed(1) + " 秒" : "";
   return `<div class="cx-pst ${st}"><i class="cx-dot"></i><b>${ok ? `通 · ${sec}` : st === "timeout" ? `超时${sec ? " · " + sec : ""}${r.error ? " · " + esc(r.error) : ""}` : `不通 · ${esc(r.error || "未知错误")}`}</b></div>
-  ${r.upstreamModel || r.modelMismatch ? `<div class="cx-pkv ${r.modelMismatch ? "cx-mm" : ""}"><span>上游实际模型</span><b class="mono">${esc(r.upstreamModel || "拿不到")}</b>${r.modelMismatch ? `<span class="cx-mmtag">⚠ 与配置名不同（配置 ${esc(r.requestedModel || r.modelRef || "")}）</span>` : ""}</div>` : `<div class="cx-pkv"><span>上游实际模型</span><span class="faint">拿不到</span></div>`}
-  ${r.fallbackUsed ? `<div class="cx-pfb">目标模型没直接响应，网关改用了 <b class="mono">${esc(r.effectiveModel || "")}</b></div>` : ""}
+  ${xyChat.modelCheck(r,ref)}
+
   ${r.warnMessage ? `<div class="cx-pfb">${esc(scrub(r.warnMessage))}</div>` : ""}
   ${r.note ? `<div class="faint cx-note">${esc(scrub(r.note))}</div>` : ""}
   ${r.replyPreview != null && r.replyPreview !== "" ? `<div class="cx-pkv"><span>回复</span><code class="cx-prep">${esc(String(r.replyPreview).slice(0, 200))}</code></div>` : ""}
@@ -1951,12 +2175,24 @@ async function cxPlanApply(ops, ctx, title) {
 function cxPingCard(refs) {
   sheet(`<h2>要不要测一下？</h2><div class="faint">刚改过的模型，点 ping 测通不通（逐个排队）。</div><div class="list cx-pcard">${refs.map(r => `<div class="row cx-mrow"><div class="grow"><div class="t mono">${esc(r)}</div></div><div class="r"><button type="button" class="btn cx-ping" data-ping="${esc(r)}">ping</button></div></div><div class="cx-pres" data-pres="${esc(r)}" hidden></div>`).join("")}</div><button type="button" class="btn" data-close style="width:100%;margin-top:14px;min-height:44px">关闭</button>`, (el, close) => { el.querySelector("[data-close]").onclick = () => close(); cxPingWire(el, { queue: true }); }, "pingcard");
 }
-function cxManage(host, models) {
+function cxManage(host, models, credentials = () => api.modelAuth()) {
   let ov = null, order = null, auth = null;
   const ctx = { hash: null, reload: async () => { await load(); } };
   const authRow = provider => (auth?.providers || []).find(x => x.provider === provider);
   const profRef = (provider, id) => { const pr = (authRow(provider)?.profiles || []).find(p => p.profileId === id || p.profileRef === id || p.id === id); return pr?.profileRef || id; };
-  const load = async () => { try { ov = await api.manage(); ctx.hash = ov.baseHash; order = [...(ov.fallbacks || [])]; auth = await api.modelAuth().catch(() => auth); draw(); } catch (x) { host.innerHTML = `<div class="card muted">模型管理暂时打不开：${esc(x.message)}</div>`; } };
+  const load = async () => {
+    const refresh = !!ov;
+    if (!ov) host.innerHTML = '<div class="skel xy-model-loading"></div>';
+    try {
+      ov = await api.manage(); ctx.hash = ov.baseHash; order = [...(ov.fallbacks || [])];
+      auth = await credentials(refresh).catch(() => null);
+      draw();
+    } catch (x) {
+      if (host.querySelector("#cxaddf")) { toast("模型配置刷新失败，已保留正在填写的内容。"); return; }
+      host.innerHTML = `<div class="card muted">模型管理暂时打不开：${esc(x.message)} <button type="button" class="btn sm" data-reload-manage>再试一次</button></div>`;
+      host.querySelector("[data-reload-manage]").onclick = load;
+    }
+  };
   const allRefs = () => (ov.providers || []).flatMap(p => (p.models || []).map(m => m.ref));
   const draw = () => {
     modelCollapse.capture(host);
@@ -2152,17 +2388,126 @@ async function cxLoginSheet(provider, ctx, method) {
 }
 VIEWS.models = async (v, rest) => {
   if (rest === "cost") { await openUsageDetailPage(v, rest, refresh => rawReq("GET", "/api/usage/cost?days=30" + (refresh ? "&refresh=1" : ""))); return; }
-  const [m, u] = await Promise.all([api.models(), api.usage().catch(e => ({ __err: e.message }))]);
-  let providers = asArr(u?.providers ?? u?.usage ?? u);
-  // OpenAI 官方 API：/api/usage 里有就直接用（只取一条，避免重复卡片）；没有才单独请求一次，接口不存在就不显示
-  let seenOa = false; providers = providers.filter(p => p?.provider !== OA_ID || (!seenOa && (seenOa = true)));
-  if (!u?.__err && !seenOa) { const oa = await api.usageOpenaiApi().catch(() => null); if (oa && oa.provider === OA_ID) { const i = providers.findIndex(p => p?.provider === "openai"); providers.splice(i < 0 ? providers.length : i + 1, 0, oa); } }
-  const usageHtml = u?.__err ? `<div class="card muted">用量暂时取不到：${esc(u.__err)}</div>` : providers.length && providers.some(p => p.provider || p.displayName) ? `<div class="grid g2 g3w uc-grid">${providers.map(p => p?.provider === OA_ID ? oaCard(p) : usageCard(p)).join("")}</div>` : `<div class="tree list"><details><summary>原始用量数据</summary>${jsonView(u)}</details></div>`;
-  const groups = {}; for (const x of m.models || []) (groups[x.provider || "其他"] ||= []).push(x);
-  paint(v, top("模型与用量", `可用模型 ${(m.models || []).filter(x => x.available !== false).length} 个`) + `<div class="section">额度</div>${usageHtml}` +
-    `<div class="section">模型列表 <span class="faint">点服务商展开，点 ping 测一下通不通</span></div>` +
-    Object.entries(groups).map(([g, xs]) => `<details class="cx-mg" data-pv="${esc(g)}" data-model-collapse="${esc("catalog:" + g)}">${modelSummary("catalog:" + g, g, xs)}<div class="list" id="${esc(modelBodyId("catalog:" + g))}">${xs.map(x => { const ref = (x.provider ? x.provider + "/" : "") + x.id, slow = x.runtime && !CX_DEFRT.has(x.runtime), un = cxModelUnavail(x, u); return `<div class="row cx-mrow" data-mid="${esc(ref)}"><div class="grow"><div class="t">${esc(x.alias || x.name || x.id)}</div><div class="d mono">${esc(x.id)}${x.contextWindow ? " · 上下文 " + num(x.contextWindow) : ""}${x.runtime ? " · " + esc(x.runtime) : ""}</div>${un.line}${slow ? `<div class="d cx-slow">CLI 模型较慢（10–60 秒）</div>` : ""}</div><div class="r">${x.reasoning ? pill("推理", "ac") : ""} ${un.pill}<button type="button" class="btn cx-ping" data-ping="${esc(ref)}" aria-label="ping ${esc(ref)}">ping</button></div></div><div class="cx-pres" data-pres="${esc(ref)}" hidden></div>`; }).join("")}</div></details>`).join("") + `<div id="cxmm"></div><div id="cost"></div><div id="auth"></div>`);
-  costSection($("#cost", v)); authSection($("#auth", v)); cxPingWire(v); cxManage($("#cxmm", v), m.models || []);
+  const areas = [
+    ["quota", "配额", "xyQuota"], ["trend", "用量趋势", "xyTrend"], ["catalog", "模型列表", "xyModels"],
+    ["manage", "模型管理", "cxmm"], ["accounts", "凭据与测试", "auth"],
+  ];
+  const tabs = [["", "总览", "all"], ...areas];
+  const root = paint(v, top("模型与用量") + `<div class="xy-model-hub">
+    <nav class="xy-jumps xy-model-nav" aria-label="模型与用量分区">
+      <div class="xy-model-links">${tabs.map(([key,label,id])=>`<button type="button" data-model-tab="${key}" data-xy-jump="${id}" aria-controls="${key ? "model-area-"+key : "model-areas"}"${key==="accounts"?' aria-label="账号凭据与连通测试"':""}>${label}</button>`).join("")}</div>
+      <a href="#/models/cost">消耗详情 ${ic("chev")}</a>
+    </nav>
+    <div class="xy-model-help"><span>切换单个会话的模型或思考档位，请打开会话里的「模型和思考」。</span><a href="#/sessions">去会话 ${ic("chev")}</a></div>
+    <div id="model-areas">
+      <section id="model-area-quota" data-model-panel="quota" aria-label="配额" hidden><div class="section" id="xyQuota">剩余额度与余额</div><div data-model-usage></div></section>
+      <section id="model-area-trend" data-model-panel="trend" aria-label="用量趋势与估价" hidden><div class="xy-model-subhead"><h2 class="section">用量趋势</h2><button type="button" data-xy-jump="cost">查看估价 ${ic("chev")}</button></div><div id="xyTrend" aria-live="polite"></div><div id="cost"></div></section>
+      <section id="model-area-catalog" data-model-panel="catalog" aria-label="模型列表" hidden><div class="section" id="xyModels">模型列表 <span class="faint" data-model-count></span></div><p class="xy-model-copy">展开服务商可核对型号。点击 ping 会发起真实请求，可能消耗额度或产生费用。</p><div data-model-catalog></div></section>
+      <section id="model-area-manage" data-model-panel="manage" aria-label="模型管理" hidden><p class="xy-model-copy xy-model-scope">这里的默认模型和备用顺序会影响全局配置。展开服务商可管理模型与账号。</p><div id="cxmm"></div></section>
+      <section id="model-area-accounts" data-model-panel="accounts" aria-label="账号凭据与连通测试" hidden><p class="xy-model-copy xy-model-scope">这里查看账号凭据并手动测试连通性。登录、更换密钥或调整账号顺序，请到<a href="#/models#manage">模型管理</a>展开对应服务商。</p><div id="auth"></div></section>
+    </div>
+  </div>`);
+  const panels = [...root.querySelectorAll("[data-model-panel]")], buttons = [...root.querySelectorAll("[data-model-tab]")];
+  const loaded = new Set(), pending = new Map();
+  // Keep shared reads and unsaved forms scoped to this mounted page.
+  const read = (name, loader) => {
+    if (!pending.has(name)) {
+      const request = Promise.resolve().then(loader);
+      pending.set(name, request);
+      request.catch(() => { if (pending.get(name) === request) pending.delete(name); });
+    }
+    return pending.get(name);
+  };
+  const models = () => read("models", () => api.models()).then(d => Array.isArray(d?.models) ? d.models.filter(Boolean) : []);
+  const usage = () => read("usage", () => api.usage());
+  const credentials = (refresh = false) => {
+    if (refresh) pending.delete("accounts");
+    return read("accounts", () => api.modelAuth());
+  };
+  const manageCredentials = refresh => {
+    const data = credentials(refresh);
+    if (refresh && loaded.has("accounts") && v.isConnected) void authSection($("#auth", v), credentials);
+    return data;
+  };
+  const quota = async () => {
+    const u = await usage();
+    let providers = asArr(u?.providers ?? u?.usage ?? u).filter(Boolean);
+    // OpenAI 官方 API：/api/usage 里有就直接用（只取一条，避免重复卡片）；没有才单独请求一次，接口不存在就不显示
+    let seenOa = false; providers = providers.filter(p => p?.provider !== OA_ID || (!seenOa && (seenOa = true)));
+    if (!u?.__err && !seenOa) { const oa = await api.usageOpenaiApi().catch(() => null); if (oa && oa.provider === OA_ID) { const i = providers.findIndex(p => p?.provider === "openai"); providers.splice(i < 0 ? providers.length : i + 1, 0, oa); } }
+    return u?.__err ? `<div class="card muted">用量暂时取不到：${esc(u.__err)}</div>` : providers.length && providers.some(p => p.provider || p.displayName) ? `<div class="grid g2 g3w uc-grid xy-quota-list">${providers.map(p => p?.provider === OA_ID ? oaCard(p) : usageCard(p)).join("")}</div>` : `<div class="tree list"><details><summary>原始用量数据</summary>${jsonView(u)}</details></div>`;
+  };
+  const loaders = {
+    async quota() {
+      const box = $("[data-model-usage]", v);
+      box.innerHTML = await quota();
+    },
+    trend() {
+      const cost = api.usageCost(30), trend = $("#xyTrend", v);
+      trend.innerHTML = '<div class="xy-no-chart">正在读取近 30 天的用量…</div>';
+      cost.then(data => {
+        if (!trend.isConnected) return;
+        trend.innerHTML = chartHTML(data) || '<div class="xy-no-chart">当前统计格式无法绘制趋势</div>';
+        bindChart(trend,data);
+      }).catch(() => { if (trend.isConnected) trend.innerHTML = '<div class="xy-no-chart">用量暂时不可用。<a href="#/models/cost">前往消耗详情重试 ›</a></div>'; });
+      return costSection($("#cost", v), cost);
+    },
+    async catalog() {
+      const [rows, u] = await Promise.all([models(), usage().catch(() => null)]);
+      const groups = Object.create(null);
+      for (const x of rows) (groups[x.provider || "其他"] ||= []).push(x);
+      $("[data-model-count]", v).textContent = `可用 ${rows.filter(x => x.available !== false).length} / ${rows.length}`;
+      const box = $("[data-model-catalog]", v);
+      box.innerHTML = Object.entries(groups).map(([g, xs]) => `<details class="cx-mg" data-pv="${esc(g)}" data-model-collapse="${esc("catalog:" + g)}">${modelSummary("catalog:" + g, g, xs)}<div class="list" id="${esc(modelBodyId("catalog:" + g))}">${xs.map(x => { const ref = (x.provider ? x.provider + "/" : "") + x.id, slow = x.runtime && !CX_DEFRT.has(x.runtime), un = cxModelUnavail(x, u); return `<div class="row cx-mrow" data-mid="${esc(ref)}"><div class="grow"><div class="t">${esc(x.alias || x.name || x.id)}</div><div class="d mono">${esc(x.id)}${x.contextWindow ? " · 上下文 " + num(x.contextWindow) : ""}${x.runtime ? " · " + esc(x.runtime) : ""}</div>${un.line}${slow ? `<div class="d cx-slow">CLI 模型较慢（10–60 秒）</div>` : ""}</div><div class="r">${x.reasoning ? pill("推理", "ac") : ""} ${un.pill}<button type="button" class="btn cx-ping" data-ping="${esc(ref)}" aria-label="ping ${esc(ref)}">ping</button></div></div><div class="cx-pres" data-pres="${esc(ref)}" hidden></div>`; }).join("")}</div></details>`).join("") || '<div class="card empty">当前没有可显示的模型。</div>';
+      cxPingWire(box);
+    },
+    async manage() {
+      const rows = await models().catch(() => []);
+      if (v.isConnected) cxManage($("#cxmm", v), rows, manageCredentials);
+    },
+    accounts() { return authSection($("#auth", v), credentials); },
+  };
+  function renderPanel(panel) {
+    const key = panel.dataset.modelPanel;
+    if (loaded.has(key)) return;
+    loaded.add(key);
+    panel.setAttribute("aria-busy", "true");
+    const loading = document.createElement("div");
+    loading.className = "skel xy-model-loading";
+    panel.append(loading);
+    Promise.resolve().then(loaders[key]).catch(err => {
+      if (!v.isConnected || err?.status === 401) return;
+      const error = document.createElement("div");
+      error.className = "card xy-model-error"; error.setAttribute("role","status");
+      error.innerHTML = `<span>${esc(areas.find(a => a[0] === key)[1])}暂时无法加载。</span><button type="button" class="btn sm">再试一次</button>`;
+      error.querySelector("button").onclick = () => { error.remove(); loaded.delete(key); renderPanel(panel); };
+      panel.append(error);
+    }).finally(() => { loading.remove(); panel.removeAttribute("aria-busy"); });
+  }
+  let selected;
+  function show(hash) {
+    const match = /^#\/models(?:#([^/]*))?$/.exec(hash);
+    if (!match || !v.isConnected) return false;
+    const key = areas.some(a => a[0] === match[1]) ? match[1] : "";
+    const change = selected !== undefined && selected !== key;
+    selected = key;
+    for (const button of buttons) button.setAttribute("aria-pressed", String(button.dataset.modelTab === key));
+    for (const panel of panels) {
+      panel.hidden = !!key && panel.dataset.modelPanel !== key;
+      if (!panel.hidden) renderPanel(panel);
+    }
+    root.dataset.modelsActive = key || "overview";
+    if (change) window.scrollTo(0, 0);
+    return true;
+  }
+  v._switchModelPanel = show;
+  for (const b of buttons) b.onclick = () => {
+    const target = "#/models" + (b.dataset.modelTab ? "#" + b.dataset.modelTab : "");
+    if (location.hash !== target) location.hash = target;
+    else window.scrollTo(0, 0);
+  };
+  root.querySelector('[data-xy-jump="cost"]').onclick = () => $("#cost", v).scrollIntoView({ block:"start", behavior:"auto" });
+  show(location.hash) || show("#/models");
 };
 
 VIEWS.channels = async v => {
@@ -2172,8 +2517,8 @@ VIEWS.channels = async v => {
   paint(v, top("渠道", "消息从这些地方进出") + (chans.length ? `<div class="grid g2">${chans.map(ch => {
     const [t, cls] = stateOf(ch); const accs = asArr(accounts[ch.id]);
     return `<div class="card"><div style="display:flex;align-items:center;gap:12px;margin-bottom:10px"><div class="avatar">${esc((labels[ch.id] || ch.label || ch.id || "?")[0].toUpperCase())}</div><div style="flex:1"><b>${esc(labels[ch.id] || ch.label || ch.id)}</b><div class="faint" style="font-size:12.5px">${ch.configured === false ? "尚未配置" : ch.lastInboundAt ? "最近收信 " + ago(ch.lastInboundAt) : ch.lastConnectedAt ? ago(ch.lastConnectedAt) + "连上" : "已配置"}</div></div>${pill(t, cls, cls === "ok")}</div>
-      ${ch.lastError ? `<div class="pill bad" style="white-space:normal">${esc(ch.lastError)}</div>` : ""}
-      ${accs.length ? `<dl class="kv" style="margin-top:8px">${accs.map(a => `<dt>${esc(a.name || a.accountId || a.id)}</dt><dd>${esc(stateOf(a)[0])}</dd>`).join("")}</dl>` : ""}</div>`;
+      ${ch.lastError ? `<div class="xy-fault">渠道报告了异常，请检查连接状态。<details class="xy-raw-error"><summary>原始说明</summary><code>${esc(scrub(String(ch.lastError)))}</code></details></div>` : ""}
+      ${accs.length ? `<dl class="kv xy-channel-accounts" style="margin-top:8px">${accs.map((a,i) => `<dt>${esc(a.name || a.accountId || a.id || ("账号 "+(i+1)))}</dt><dd>${esc(stateOf(a)[0])}</dd>`).join("")}</dl>` : ""}</div>`;
   }).join("")}</div>` : "") + `<div class="section">详细数据</div><div class="tree list"><details><summary>原始状态</summary>${jsonView(c)}</details></div>`);
 };
 
@@ -2257,7 +2602,7 @@ VIEWS.plugins = async v => {
     $("#pl", root).innerHTML = tab === "plugins"
       ? `<div class="list">${p.plugins.filter(f).map(x => `<div class="row cp-plrow" data-pid="${esc(x.id)}"><div class="grow"><div class="t">${esc(x.name || x.id)} <span class="faint mono">${esc(x.version || "")}</span></div><div class="d">${esc(x.description || x.origin || "")}</div></div><div class="r cp-pr">${x.enabled ? pill(cpPlErr(x) ? "出错" : "已启用", cpPlErr(x) ? "bad" : "ok") : pill("已停用")}${x.protected ? pill("受保护", "ac") : ""}</div>
           ${x.protected ? `<div class="cp-perr"><span class="faint">${ic("lock")} 受保护 · ${esc(protTxt(x.protectedReason))} · 不能开关</span></div>` : plugOn ? `<label class="switchrow cp-tg"><span class="switch"><input type="checkbox" data-ptoggle="${esc(x.id)}" ${x.enabled ? "checked" : ""} aria-label="${x.enabled ? "停用" : "启用"} ${esc(x.name || x.id)}"><i></i></span></label>` : ""}
-          ${cpPlErr(x) ? `<div class="cp-perr"><span class="faint">${esc(scrub(cpPlErrorText(x)))}</span>${x.missingSecret ? `<a class="btn" href="#/system#secrets" data-cpjump>缺密钥 · 去密钥页</a>` : ""}</div>` : ""}</div>`).join("") || `<div class="empty">没有找到</div>`}</div>`
+          ${cpPlErr(x) ? `<div class="cp-perr"><span class="faint">${esc(scrub(cpPlErrorText(x)))}</span>${x.missingSecret ? `<a class="btn" href="#/access#secrets" data-cpjump>缺密钥 · 去密钥页</a>` : ""}</div>` : ""}</div>`).join("") || `<div class="empty">没有找到</div>`}</div>`
       : `<div class="list">${skills.filter(f).map(x => { const key = x.skillKey || x.name || x.id; const on = x.eligible !== false && !x.disabled; return `<div class="row cp-plrow" data-skill="${esc(key)}"><div class="grow"><div class="t">${x.pinned ? `<span class="pin-ic">${ic("pin")}</span>`  : ""}${x.emoji ? esc(x.emoji) + " " : ""}${esc(x.name || x.id)}</div><div class="d">${esc(x.description || x.source || "")}</div></div><div class="r">${pill(x.disabled ? "已停用" : on ? "可用" : "缺依赖", x.disabled ? "" : on ? "ok" : "warn")}</div>
           ${skillOn ? `<label class="switchrow cp-tg"><span class="switch"><input type="checkbox" data-stoggle="${esc(key)}" ${x.disabled ? "" : "checked"} aria-label="${x.disabled ? "启用" : "停用"} ${esc(x.name || key)}"><i></i></span></label>` : ""}</div>`; }).join("") || `<div class="empty">没有找到</div>`}</div>`;
   };
@@ -2299,11 +2644,14 @@ VIEWS.cron = async v => {
   root.addEventListener("click", e => { const b = e.target.closest("[data-job]"); if (b) cronSheet(jobs.find(j => String(j.id) === b.dataset.job), sched); if (e.target.closest("[data-x=newcron]")) cronEdit(null); });
 };
 
-VIEWS.logs = async v => {
+const logsNav=active=>`<nav class="nav-log-tabs" aria-label="日志与诊断"><a href="#/logs" ${active==="logs"?'aria-current="page"':""}>运行日志</a><a href="#/logs/audit" ${active==="audit"?'aria-current="page"':""}>审计与诊断</a></nav>`;
+VIEWS.logs = async (v,sub) => {
+  document.title=(sub==="audit"?"审计与诊断":"运行日志")+" · 星野控制台";
+  if(sub==="audit")return VIEWS.audit(v);
   let lv = localStorage.getItem("hs-lv") || "ALL", q = "", data = await api.logs(300, lv === "ALL" || lv === "DEBUG" ? undefined : lv);
   const LV = [["ALL", "全部"], ["ERROR", "错误"], ["WARN", "警告"], ["INFO", "信息"], ["DEBUG", "调试"]];
   const rank = { TRACE: 0, DEBUG: 1, INFO: 2, WARN: 3, ERROR: 4, FATAL: 5 };
-  const root = paint(v, top("日志", data.file || "", `<button class="iconbtn" data-x="rf" aria-label="刷新">${ic("refresh")}</button>`) + `<div class="toolbar"><div class="seg">${LV.map(([k, t]) => `<button data-lv="${k}" aria-pressed="${k === lv}">${t}</button>`).join("")}</div><div class="search" style="flex:1;min-width:180px">${ic("search")}<input class="input" placeholder="筛选关键字" aria-label="筛选"></div><label class="tg muted" style="display:flex;gap:8px;align-items:center;font-size:13px"><span class="switch"><input type="checkbox" id="live" checked><i></i></span>实时</label></div><div class="logs" id="lg"></div>`);
+  const root = paint(v, top("日志与诊断", data.file || "", `<button class="iconbtn" data-x="rf" aria-label="刷新">${ic("refresh")}</button>`) + logsNav("logs") + `<div class="toolbar"><div class="seg">${LV.map(([k, t]) => `<button data-lv="${k}" aria-pressed="${k === lv}">${t}</button>`).join("")}</div><div class="search" style="flex:1;min-width:180px">${ic("search")}<input class="input" placeholder="筛选关键字" aria-label="筛选"></div><label class="tg muted" style="display:flex;gap:8px;align-items:center;font-size:13px"><span class="switch"><input type="checkbox" id="live" checked><i></i></span>实时</label></div><div class="logs" id="lg"></div>`);
   const draw = () => {
     const min = lv === "ALL" ? -1 : rank[lv];
     const rows = data.lines.filter(l => (min < 0 || (lv === "DEBUG" ? rank[l.lv] <= 1 : (rank[l.lv] ?? 2) >= min)) && (!q || (l.msg + l.sub).toLowerCase().includes(q))).slice(-400);
@@ -2347,7 +2695,7 @@ VIEWS.memory = async (v, sub) => {
   const d = await memCtx(); await loadAliases();
   const ss = (d.subjects || []).slice().sort((a, b) => (a.key === "unattributed") - (b.key === "unattributed") || (b.lastAt || 0) - (a.lastAt || 0));
   const root = paint(v, top("记忆", d.collection ? `${ss.reduce((a, s) => a + (s.count || 0), 0)} 条` : "") + memTabs("") + `
-    <div class="faint fs" style="margin:0 0 10px">星野のねこ记得的事，按“关于谁”分好了。同一个人的不同写法已经合并在一起。${d.bucket ? `<br>「${esc(d.bucket)}」是共享记忆库的名字，不代表某个人；只写着这个名字的记忆会放进「未归属」。` : ""}</div>
+    <div class="faint fs" style="margin:0 0 10px">星野记得的事，按“关于谁”分好了。同一个人的不同写法已经合并在一起。${d.bucket ? `<br>「${esc(d.bucket)}」是共享记忆库的名字，不代表某个人；只写着这个名字的记忆会放进「未归属」。` : ""}</div>
     <div class="search" style="margin-bottom:12px">${ic("search")}<input class="input" type="search" id="sq" placeholder="找人或群…" aria-label="找人或群"></div>
     <div id="sl"></div>`);
   const draw = () => { const q = $("#sq", root).value.trim().toLowerCase(); const l = ss.filter(s => !q || [s.name, s.key, aliasFor(s.key)].some(x => String(x || "").toLowerCase().includes(q)));
@@ -2379,7 +2727,7 @@ async function memSubject(v, key) {
 async function memFlagged(v) {
   await memCtx();
   const d = await api.memFlags(); const fl = Object.entries(d.flags || {}).filter(([, f]) => f?.wrong).sort(([, a], [, b]) => (b.at || 0) - (a.at || 0));
-  const root = paint(v, top("记忆", "记错的") + memTabs("flags") + `<div class="faint fs" style="margin:0 0 10px">这里的标记只记在控制台，星野のねこ回忆时仍然会用到它们。真要她忘掉，请在详情里删除。</div><div class="faint fs" id="fc" style="margin-bottom:8px">共 ${fl.length} 条</div><div id="fl">${fl.length ? `<div class="skel" style="height:120px"></div>` : `<div class="card empty">没有标记为记错的记忆 🎉</div>`}</div>`);
+  const root = paint(v, top("记忆", "记错的") + memTabs("flags") + `<div class="faint fs" style="margin:0 0 10px">这里的标记只记在控制台，星野回忆时仍然会用到它们。真要她忘掉，请在详情里删除。</div><div class="faint fs" id="fc" style="margin-bottom:8px">共 ${fl.length} 条</div><div id="fl">${fl.length ? `<div class="skel" style="height:120px"></div>` : `<div class="card empty">没有标记为记错的记忆 🎉</div>`}</div>`);
   if (!fl.length) return;
   const out = new Array(fl.length); let i = 0;
   const worker = async () => { while (i < fl.length) { const k = i++; const [id, f] = fl[k]; try { out[k] = { ...(await api.memGet(id)), flag: f }; } catch (x) { out[k] = { id, flag: f, __err: x.status === 404 ? "这条记忆已经不在了" : "暂时读不到" }; } } };
@@ -2590,27 +2938,77 @@ async function cliPane(pane, id, ctx) {
 
 }
 // ---------- v2.12 小脾气参数（记仇小本本 / 群梗回旋镖 / 吃醋） ----------
-const FUN_TABS = [["", "设置"], ["grudges", "记仇本"], ["gags", "群梗"], ["trash", "备份"]];
+const FUN_GK_RE = /^group:[0-9a-f]{32}$/; // 词典和群聊设置
+const funWords = s => { const seen = new Set(); return String(s || "").split(/[,，、\s]+/).map(x => x.trim()).filter(x => { const n = x.replace(/\s+/g, "").toLowerCase(); if (!n || seen.has(n)) return false; seen.add(n); return true; }); }; // 关键词/叫法：按逗号、顿号、空格拆
+let GAG_ADD_GROUP = "", LEX_GROUP = ""; // 记住手工收录 / 黑话词典里选的群
+
+const FUN_TABS = [["", "设置"], ["grudges", "记仇本"], ["gags", "群梗"], ["lexicon", "黑话词典"], ["trash", "备份"]];
 const FUN_SEC = {
   grudge: { t: "记仇小本本", d: "把群友的「黑历史」记下来，偶尔翻旧账", ov: ["recallProbability", "recallCooldownDays"],
     f: [["recallProbability", "翻旧账概率", "", 0, 1, 0.01, "p"], ["recallCooldownDays", "同一人冷却", "天", 1, 365], ["maxEntriesPerPerson", "每人最多记", "条", 1, 200], ["maxQuoteChars", "每条最长", "字", 10, 200]],
     ph: [["optOutPhrase", "不想被记的口令"], ["clearPhrase", "撕本本口令"]] },
-  gag: { t: "群梗回旋镖", d: "群里刷屏的梗，过几天再丢回来", ov: ["minScore", "minDistinctPeople", "requireApproval", "perGroupDailyCap"],
+  gag: { t: "群梗回旋镖", d: "群里刷屏的梗，过几天再丢回来", ov: ["minScore", "minDistinctPeople", "perGroupDailyCap"],
     f: [["minScore", "成梗分数至少", "分", 1, 50], ["minDistinctPeople", "至少几个人参与", "人", 1, 20], ["windowMin", "统计窗口", "分钟", 1, 60], ["cooldownDays", "同一梗冷却", "天", 0, 365], ["maxUses", "每个梗最多用", "次", 1, 100], ["perGroupDailyCap", "每群每天最多", "次", 0, 50]],
-    b: [["requireApproval", "新梗要先审核", "收录前要你点头。审核入口会和新梗生成功能一起上线"]],
+    hint: `点<a href="#/persona#gags">群梗</a>里的「找出候选」才会统计。符合门槛的内容只进候选，必须手动确认才会收录。`,
     ph: [["optOutPhrase", "别拿我的话玩梗"], ["deletePhrase", "删梗口令"]] },
-  jealousy: { t: "吃醋", d: "看到群友夸别的机器人时小小吃个醋", ov: ["tierA", "tierB", "groupCooldownMin"],
-    f: [["perPersonDailyCap", "每人每天最多", "次", 0, 20], ["personCooldownMin", "同一人冷却", "分钟", 0, 1440], ["groupCooldownMin", "同一群冷却", "分钟", 0, 1440]],
-    b: [["tierA", "被@或被回复时吃醋", "A 档"], ["tierB", "主动插嘴吃醋", "B 档"]],
+  jealousy: { t: "吃醋", d: "看到群友夸别的机器人时小小吃个醋", ov: ["tierA", "tierB", "tierBProbability", "groupCooldownMin"],
+    f: [["tierBProbability", "B 档触发概率", "0–1", 0, 1, 0.01, "p"], ["perPersonDailyCap", "每人每天最多", "次", 0, 20], ["personCooldownMin", "同一人冷却", "分钟", 0, 1440], ["groupCooldownMin", "同一群冷却", "分钟", 0, 1440]],
+    b: [["tierA", "被@或被回复时吃醋", "A 档"], ["tierB", "主动插嘴吃醋", "B 档 · 每群每天最多 3 次，概率 0.3 表示 30%"]],
     ph: [["optOutPhrase", "不想看她吃醋的口令"]] },
+  lexicon: { t: "黑话词典", d: "遇到群内用语或熟悉的群友时，给星野提示", ov: ["maxSlang", "maxNames"],
+    hint: `到<a href="#/persona#lexicon">黑话词典</a>维护词条和称呼。这里控制聊天时的提示，每项设为 0 可单独关闭。`,
+    f: [["maxSlang", "每轮最多提示黑话", "条", 0, 10], ["maxNames", "每轮最多提示称呼", "条", 0, 10]],
+    b: [["includeDerogatory", "包含标成贬义的词条和称呼", "默认跳过这类内容"]], ph: [] },
 };
 let FUN_LOCK = {}; // requires 里的 "sec.key"：只显示存储值，不允许改，也不发送
 const funLk = (sec, k) => FUN_LOCK[`${sec}.${k}`] || "";
-const FUN_KIND = { all: "全部", grudge: "记仇", gag: "群梗", jealousy: "吃醋" };
+const FUN_KIND = { all: "全部", grudge: "记仇", gag: "群梗", jealousy: "吃醋", lexicon: "黑话词典" };
+function toggleOptOut(current, key) {
+  if (key === "all") return ["all"];
+  const kinds = new Set(current);
+  if (kinds.has("all")) return [key];
+  if (!kinds.delete(key)) kinds.add(key);
+  if (!kinds.size) { toast("要恢复所有效果，请点「移出」"); return current; }
+  return [...kinds];
+}
 const funErr = x => x.status === 400 ? scrub(x.message) : x.status === 404 ? "已经不在了，刷新看看" : x.message;
 const funName = (id, n) => aliasFor(id) || n || shortId(id);
 const funGroupName = (k, groups) => groups.find(g => g.k === k)?.name || aliasFor(k.slice(6)) || "群 " + shortId(k.slice(6).toUpperCase());
 const twice = async (t1, b1, t2, b2, ok) => await confirmDialog({ title: t1, body: b1, ok: "继续", danger: true }) && await confirmDialog({ title: t2, body: b2, ok, danger: true });
+// Only refresh the editor that issued this request. The user may already
+// be editing a different open section when the response arrives.
+async function reloadPersonaEditor(root) {
+  const body = root.closest(".v3body");
+  if (!root.isConnected) return;
+  if (!body || typeof V3 === "undefined" || !V3) return route();
+  if (!V3.el.contains(body)) return;
+  const topic = TOPIC[V3.k], sec = topic?.secs.find(x => x.id === body.dataset.v3sec);
+  if (sec) await v3renderSec(topic, sec, body);
+}
+async function submitPersonaEditor(root, request, success, message) {
+  if (root.hasAttribute("inert")) return;
+  root.setAttribute("inert", ""); root.setAttribute("aria-busy","true");
+  try {
+    const r = await request();
+    if (!root.isConnected) return;
+    toast(success(r));
+    await reloadPersonaEditor(root);
+  } catch (x) {
+    if (!root.isConnected) return;
+    if (x?.status === 409) {
+      root.dataset.personaConflict = "1";
+      const bar = root.querySelector(".savebar");
+      if (bar) {
+        bar.hidden = false;
+        bar.querySelector("[data-reset]").textContent = "放弃并重读";
+        bar.querySelector("[data-save]").disabled = true;
+      }
+    }
+    toast(message(x));
+  } finally {
+    root.removeAttribute("inert"); root.removeAttribute("aria-busy");
+  }
+}
 VIEWS.fun = async (v, sub) => {
   const tab = FUN_TABS.some(t => t[0] === sub) ? sub : "";
   const tabs = `<div class="toolbar"><div class="seg stk-tabs" role="tablist">${FUN_TABS.map(([k, t]) => `<a role="tab" href="#/fun${k ? "/" + k : ""}" aria-pressed="${k === tab}">${t}</a>`).join("")}</div></div>`;
@@ -2618,26 +3016,32 @@ VIEWS.fun = async (v, sub) => {
   const freq = d.requires || {}, known = new Set(Object.entries(FUN_SEC).flatMap(([sec, S]) => [...(S.b || []).map(x => x[0]), ...(S.ov || [])].map(k => `${sec}.${k}`)));
   FUN_LOCK = Object.fromEntries(Object.entries(freq).filter(([k]) => known.has(k)).map(([k, t]) => [k, String(t || "暂不可用")]));
   const fTop = Object.entries(freq).filter(([k]) => !known.has(k));
-  const banner = d.consumers === false || fTop.length ? `<div class="fun-warn" role="status">🚧 <b>${d.consumers === false ? "功能还没上线，这里只保存设置" : "部分功能有前置条件"}</b>${d.consumers === false ? `<span>${esc(scrub(d.note || "改了也暂时不会影响星野的行为。"))}</span>` : ""}${fTop.length ? `<ul class="hl-req">${fTop.map(([k, t]) => `<li><code>${esc(k)}</code>：${esc(scrub(t))}</li>`).join("")}</ul>` : ""}</div>` : "";
-  const groups = (ss.sessions || []).map(x => ({ x, t: qqTarget(x.key) })).filter(o => o.t?.kind === "group").map(o => ({ k: "group:" + o.t.id.toLowerCase(), name: sessName(o.x) }));
-  const head = top("小脾气参数", "记仇 · 群梗 · 吃醋") + banner + tabs;
+  const banner = d.consumers === false || fTop.length ? `<div class="fun-warn" role="status">🚧 <b>${d.consumers === false ? "执行端未就绪" : "部分功能有前置条件"}</b>${d.consumers === false ? `<span>${esc(scrub(d.note || "改了也暂时不会影响星野的行为。"))}</span>` : ""}${fTop.length ? `<ul class="hl-req">${fTop.map(([k, t]) => `<li><code>${esc(k)}</code>：${esc(scrub(t))}</li>`).join("")}</ul>` : ""}</div>` : "";
+  const groups = [...new Map((ss.sessions || []).map(x => ({x,t:qqTarget(x.key)}))
+    .filter(o => o.t?.kind==="group" && /^[a-f0-9]{32}$/i.test(o.t.id))
+    .map(o => {const k="group:"+o.t.id.toLowerCase();return [k,{k,name:sessName(o.x)}]})).values()];
+  const head = top("小脾气参数", "记仇 · 群梗 · 吃醋 · 黑话词典") + banner + tabs;
   if (tab === "grudges") return funGrudges(v, head, groups);
   if (tab === "gags") return funGags(v, head, groups);
+  if (tab === "lexicon") return funLexicon(v, head, groups, d.params);
   if (tab === "trash") { const t = await api.funTrash(); return paint(v, head + `<div class="faint fs" style="margin-bottom:8px">每次修改前的旧文件都会备份在这里。恢复需要后端手动拷回，没有一键恢复。</div>` + ((t.items || []).length ? `<div class="list">${t.items.map(f => `<div class="row"><div class="grow"><div class="t mono" style="font-size:13px;overflow-wrap:anywhere">${esc(f.file)}</div><div class="d">${bytes(f.size)} · ${fmtTime(f.mtime)}</div></div></div>`).join("")}</div>` : `<div class="card empty"><b>🗂️</b>还没有备份</div>`)); }
   return funSettings(v, head, d, groups);
 };
 function funSettings(v, head, d, groups) {
   const P0 = JSON.parse(JSON.stringify(d.params || {})), DF = d.defaults || {}; let P = JSON.parse(JSON.stringify(P0));
+  const sections = Object.keys(FUN_SEC).filter(sec => P[sec] && typeof P[sec] === "object");
+  let openGroups = new Set();
   const gks = sec => { const out = groups.map(g => g.k); for (const k of Object.keys(P[sec]?.perGroup || {})) if (!out.includes(k)) out.push(k); return out; };
   const sw = (attr, on, label = "") => `<span class="switch"><input type="checkbox" ${attr} ${on ? "checked" : ""} ${label ? `aria-label="${esc(label)}"` : ""}><i></i></span>`;
   const num = (sec, [k, label, unit, mn, mx, st = 1, kind]) => `<label class="field"><span>${esc(label)}${kind === "p" ? ` <b class="tnum">${Math.round((P[sec][k] ?? 0) * 100)}%</b>` : ""}</span><div class="inrow"><input class="input" type="number" min="${mn}" max="${mx}" step="${st}" inputmode="${st < 1 ? "decimal" : "numeric"}" value="${esc(P[sec][k] ?? "")}" data-fs="${sec}" data-k="${k}" data-min="${mn}" data-max="${mx}" data-int="${st < 1 ? "" : 1}"><span class="faint">${esc(unit || `${mn}–${mx}`)}</span></div></label>`;
   const phrase = (sec, k, label) => `<label class="field"><span>${esc(label)}</span><input class="input" maxlength="20" value="${esc((sec ? P[sec][k] : P[k]) ?? "")}" data-ph="${k}" ${sec ? `data-fs="${sec}"` : ""} autocomplete="off"></label>`;
   const ovInput = (sec, gk, k, c) => { const spec = [...FUN_SEC[sec].f, ...(FUN_SEC[sec].b || [])].find(x => x[0] === k); const isB = (FUN_SEC[sec].b || []).some(x => x[0] === k);
-    return isB ? `<label class="tg ${funLk(sec, k) ? "locked" : ""}">${sw(`data-ov="${sec}" data-g="${esc(gk)}" data-k="${k}"${funLk(sec, k) ? " disabled" : ""}`, c[k] ?? P[sec][k], spec[1])}${esc(spec[1])}${funLk(sec, k) ? `<span class="faint">（${esc(scrub(funLk(sec, k)))}）</span>` : c[k] == null ? `<span class="faint">（跟随）</span>` : ""}</label>`
+    return isB ? `<label class="tg ${funLk(sec, k) ? "locked" : ""}">${sw(`data-ov="${sec}" data-g="${esc(gk)}" data-k="${k}"${funLk(sec, k) ? " disabled" : ""}`, c[k] ?? P[sec][k], spec[1])}${esc(spec[1])}${funLk(sec, k) ? `<span class="faint">（${esc(scrub(funLk(sec, k)))}）</span>` : c[k] == null ? `<span class="faint">（跟随）</span>` : ""}</label>${c[k] != null && !funLk(sec, k) ? `<button type="button" class="btn sm" data-ovunset="${sec}" data-g="${esc(gk)}" data-k="${k}" aria-label="${esc(spec[1])}跟随默认">跟随默认</button>` : ""}`
       : `<label class="ovf"><span>${esc(spec[1])}</span><input class="input" type="number" min="${spec[3]}" max="${spec[4]}" step="${spec[5] || 1}" value="${esc(c[k] ?? "")}" placeholder="${esc(P[sec][k] ?? "")}" data-ov="${sec}" data-g="${esc(gk)}" data-k="${k}" data-min="${spec[3]}" data-max="${spec[4]}" data-int="${(spec[5] || 1) < 1 ? "" : 1}"></label>`; };
   const secCard = sec => { const S = FUN_SEC[sec], p = P[sec];
     return `<div class="section">${esc(S.t)} <span class="faint fs" style="font-weight:400">${esc(S.d)}</span></div><div class="card form fun-sec ${p.enabled ? "" : "off"}">
       <label class="switchrow"><div class="grow"><b>${esc(S.t)}开关</b></div>${sw(`data-fs="${sec}" data-k="enabled"`, p.enabled)}</label>
+      ${S.hint ? `<div class="faint fs">${S.hint}</div>` : ""}
       <div class="fun-reset"><button type="button" class="btn sm" data-secreset="${sec}">↺ ${esc(S.t)}恢复默认…</button></div>
       ${(S.b || []).map(([k, l, h]) => `<label class="switchrow ${funLk(sec, k) ? "locked" : ""}"><div class="grow"><b>${esc(l)}</b><div class="faint fs">${esc(h)}${funLk(sec, k) ? " · " + esc(scrub(funLk(sec, k))) : ""}</div></div>${sw(`data-fs="${sec}" data-k="${k}"${funLk(sec, k) ? " disabled" : ""}`, p[k])}</label>`).join("")}
       ${S.f.map(f => num(sec, f)).join("")}
@@ -2645,31 +3049,32 @@ function funSettings(v, head, d, groups) {
       ${S.ph.map(([k, l]) => phrase(sec, k, l)).join("")}
       <div class="sub-h">各个群</div>
       <label class="switchrow"><div class="grow"><b>没单独设置的群</b><div class="faint fs">默认开不开</div></div>${sw(`data-fs="${sec}" data-k="defaultEnabled"`, p.defaultEnabled)}</label>
-      <div class="list flat">${gks(sec).map(gk => { const c = p.perGroup?.[gk]; const on = c ? c.enabled !== false : !!p.defaultEnabled; const nm = funGroupName(gk, groups);
-        return `<div class="fun-g"><div class="row"><div class="grow"><div class="t">${esc(nm)}</div><div class="d">${c ? "单独设置" + (Object.keys(c).length > 1 ? ` · ${Object.keys(c).length - 1} 项覆盖` : "") : "跟随默认"}</div></div>${c ? `<button type="button" class="btn sm" data-gunset="${sec}" data-g="${esc(gk)}">恢复默认</button>` : ""}${sw(`data-gsw="${sec}" data-g="${esc(gk)}"`, on, nm)}</div>
-          ${c ? `<details class="fun-ov"><summary>这个群的单独参数（留空跟随上面）</summary><div class="fun-ovs">${S.ov.map(k => ovInput(sec, gk, k, c)).join("")}</div></details>` : ""}</div>`; }).join("") || `<div class="faint">还没有群会话</div>`}</div>
+      <div class="list flat">${gks(sec).map(gk => { const c = p.perGroup?.[gk]; const on = c?.enabled ?? !!p.defaultEnabled; const count = S.ov.filter(k => c?.[k] != null).length; const nm = funGroupName(gk, groups);
+        return `<div class="fun-g"><div class="row"><div class="grow"><div class="t">${esc(nm)}</div><div class="d">${c ? "单独设置" + (count ? ` · ${count} 项覆盖` : "") : "跟随默认"}</div></div>${c ? `<button type="button" class="btn sm" data-gunset="${sec}" data-g="${esc(gk)}">恢复默认</button>` : ""}${sw(`data-gsw="${sec}" data-g="${esc(gk)}"`, on, nm)}</div>
+          <details class="fun-ov" data-fun-group="${esc(sec + ":" + gk)}" ${openGroups.has(sec + ":" + gk) ? "open" : ""}><summary>单群参数（数字留空跟随默认）</summary><div class="fun-ovs">${S.ov.map(k => ovInput(sec, gk, k, c || {})).join("")}</div></details></div>`; }).join("") || `<div class="faint">还没有群会话</div>`}</div>
     </div>`; };
-  const optRows = () => Object.entries(P.optOut || {}).filter(([, a]) => a).map(([id, a]) => `<div class="row fun-opt"><div class="grow"><div class="t">${esc(funName(id))}</div><div class="d mono">${esc(shortId(id))}</div><div class="chips">${Object.entries(FUN_KIND).map(([k, t]) => `<button type="button" class="chip" aria-pressed="${a.includes(k)}" data-opt="${esc(id)}" data-kind="${k}" ${k !== "all" && a.includes("all") ? "disabled" : ""}>${t}</button>`).join("")}</div></div><button type="button" class="btn sm" data-optdel="${esc(id)}">移出</button></div>`).join("");
+  const optRows = () => Object.entries(P.optOut || {}).filter(([, a]) => a).map(([id, a]) => `<div class="row fun-opt"><div class="grow"><div class="t">${esc(funName(id))}</div><div class="d mono">${esc(shortId(id))}</div><div class="chips">${Object.entries(FUN_KIND).map(([k, t]) => `<button type="button" class="chip" aria-pressed="${a.includes(k)}" data-opt="${esc(id)}" data-kind="${k}">${t}</button>`).join("")}</div></div><button type="button" class="btn sm" data-optdel="${esc(id)}">移出</button></div>`).join("");
   const draw = () => {
     const y = scrollY;
+    openGroups = new Set([...root.querySelectorAll("details[data-fun-group][open]")].map(el => el.dataset.funGroup));
     root.querySelector("#ff").innerHTML = `<div class="card form">
-        <label class="switchrow"><div class="grow"><b>小脾气总开关</b><div class="faint fs">关掉后三个功能都不生效</div></div>${sw(`data-top="enabled"`, P.enabled)}</label>
+        <label class="switchrow"><div class="grow"><b>小脾气总开关</b><div class="faint fs">关闭后，记仇、群梗、吃醋和词典提示都暂停</div></div>${sw(`data-top="enabled"`, P.enabled)}</label>
         ${phrase(null, "killPhrase", "一键全关的暗号")}
         <label class="switchrow"><div class="grow"><b>只认管理员说的暗号</b><div class="faint fs">关掉后谁说都算</div></div>${sw(`data-top="killOwnerOnly"`, P.killOwnerOnly)}</label>
         ${phrase(null, "optOutAllPhrase", "群友一句话退出全部的口令")}
         <div class="faint fs">所有暗号和口令都是 1–20 字，不能重复。</div>
       </div>
-      <div class="section">退出名单 <span class="faint fs" style="font-weight:400">这些人不会被整</span></div>
+      <div class="section" id="fun-optout">退出名单 <span class="faint fs" style="font-weight:400">选中的效果将停用。点单项可从全部切换为只停该项。</span></div>
       <div class="card form"><div class="list flat">${optRows() || `<div class="faint fs">还没有人退出</div>`}</div>
         <div class="inrow wrap" style="margin-top:8px"><input class="input" id="noid" placeholder="群友的 32 位 openid" autocomplete="off" style="flex:1;min-width:200px"><button type="button" class="btn sm" data-optadd>加入（先退出全部）</button></div></div>
-      ${["grudge", "gag", "jealousy"].map(secCard).join("")}`;
-    root.querySelector("#fsb").hidden = !Object.keys(changes()).length; scrollTo(0, y);
+      ${sections.map(secCard).join("")}`;
+    root.querySelector("#fsb").hidden = !root.dataset.personaConflict && !Object.keys(changes()).length; scrollTo(0, y);
   };
   const eq = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
   const changes = () => { const o = {};
     for (const k of ["enabled", "killOwnerOnly", "killPhrase", "optOutAllPhrase"]) if (!eq(P[k], P0[k])) o[k] = P[k];
     const oo = {}; for (const id of new Set([...Object.keys(P0.optOut || {}), ...Object.keys(P.optOut || {})])) if (!eq(P.optOut?.[id], P0.optOut?.[id])) oo[id] = P.optOut?.[id] ?? null; if (Object.keys(oo).length) o.optOut = oo;
-    for (const sec of ["grudge", "gag", "jealousy"]) { const a = P0[sec] || {}, b = P[sec] || {}, so = {};
+    for (const sec of sections) { const a = P0[sec] || {}, b = P[sec] || {}, so = {};
       for (const k of Object.keys(b)) if (k !== "perGroup" && !funLk(sec, k) && !eq(a[k], b[k])) so[k] = b[k];
       const pg = {}; for (const g of new Set([...Object.keys(a.perGroup || {}), ...Object.keys(b.perGroup || {})])) if (!eq(a.perGroup?.[g], b.perGroup?.[g])) pg[g] = b.perGroup?.[g] ?? null; // 整项写入
       if (Object.keys(pg).length) so.perGroup = pg; if (Object.keys(so).length) o[sec] = so; }
@@ -2681,7 +3086,7 @@ function funSettings(v, head, d, groups) {
     if (t.dataset.top) P[t.dataset.top] = t.checked;
     else if (t.dataset.ph) { const s = t.value.trim(); if (!s || [...s].length > 20 || /\n/.test(s)) return bad(t, "口令要是 1–20 字的一行"); if (sec) P[sec][t.dataset.ph] = s; else P[t.dataset.ph] = s; }
     else if (t.dataset.gsw) { const s2 = t.dataset.gsw, g = t.dataset.g; P[s2].perGroup = { ...(P[s2].perGroup || {}), [g]: { ...(P[s2].perGroup?.[g] || {}), enabled: t.checked } }; }
-    else if (t.dataset.ov) { const s2 = t.dataset.ov, g = t.dataset.g, c = { ...P[s2].perGroup[g] }; if (t.type === "checkbox") c[k] = t.checked; else { const r = numOf(t); if (r.err) return bad(t, r.err); if (r.empty) delete c[k]; else c[k] = r.n; } P[s2].perGroup = { ...P[s2].perGroup, [g]: c }; }
+    else if (t.dataset.ov) { const s2 = t.dataset.ov, g = t.dataset.g, c = { enabled: !!P[s2].defaultEnabled, ...P[s2].perGroup?.[g] }; if (t.type === "checkbox") c[k] = t.checked; else { const r = numOf(t); if (r.err) return bad(t, r.err); if (r.empty) delete c[k]; else c[k] = r.n; } P[s2].perGroup = { ...P[s2].perGroup, [g]: c }; }
     else if (t.dataset.bot != null) { const s = t.value.trim(); if (!s || [...s].length > 20) return bad(t, "名字要 1–20 字"); P.jealousy.otherBots = P.jealousy.otherBots.map((b, i) => i === +t.dataset.bot ? { ...b, name: s } : b); }
     else if (sec && t.type === "checkbox") P[sec][k] = t.checked;
     else if (sec && t.type === "number") { const r = numOf(t); if (r.err || r.empty) return bad(t, r.err || "不能留空"); P[sec][k] = r.n; }
@@ -2690,17 +3095,21 @@ function funSettings(v, head, d, groups) {
   root.addEventListener("click", async e => { const b = e.target.closest("button"); if (!b) return;
     if (b.dataset.secreset) { const sec = b.dataset.secreset, nm = FUN_SEC[sec].t;
       if (!await confirmDialog({ title: `${nm}恢复默认？`, body: `这一整段设置（开关、频率、口令、各群设置）都会回到默认值，默认是关闭的。`, ok: "继续", danger: true })) return;
-      if (!await confirmDialog({ title: "确定恢复默认吗？", body: "旧设置会备份，恢复要找后端。其他还没保存的改动不会一起提交。", ok: "恢复默认", danger: true })) return;
-      try { const r = await api.funSet({ [sec]: null }); toast(`${nm}已恢复默认${r?.backup ? "，旧设置已备份" : ""}`); route(); } catch (x) { toast(funErr(x)); } return; }
+      if (!await confirmDialog({ title: "确定恢复默认吗？", body: "会先备份旧设置，再保存默认值。此页其他未保存的修改会丢失。", ok: "恢复默认", danger: true })) return;
+      return submitPersonaEditor(root, () => api.funSet({ [sec]: null }, d.params), r => `${nm}已恢复默认${r?.backup ? "，旧设置已备份" : ""}`, funErr); }
     if (b.dataset.gunset) { const s2 = b.dataset.gunset; P[s2].perGroup = { ...P[s2].perGroup }; delete P[s2].perGroup[b.dataset.g]; return draw(); }
-    if (b.dataset.opt) { const a = new Set(P.optOut[b.dataset.opt]); a.has(b.dataset.kind) ? a.delete(b.dataset.kind) : a.add(b.dataset.kind); if (!a.size) return toast("至少留一项，不想要了就点「移出」"); P.optOut = { ...P.optOut, [b.dataset.opt]: a.has("all") ? ["all"] : Object.keys(FUN_KIND).filter(k => a.has(k)) }; return draw(); }
+    if (b.dataset.ovunset) { const { ovunset: sec, g, k } = b.dataset, c = P[sec].perGroup?.[g]; if (c && !funLk(sec, k)) delete c[k]; return draw(); }
+    if (b.dataset.opt) { const id = b.dataset.opt; P.optOut = { ...P.optOut, [id]: toggleOptOut(P.optOut[id],b.dataset.kind) }; return draw(); }
     if (b.dataset.optdel) { P.optOut = { ...P.optOut }; delete P.optOut[b.dataset.optdel]; return draw(); }
     if (b.hasAttribute("data-optadd")) { const id = root.querySelector("#noid").value.trim().toUpperCase(); if (!/^[0-9A-F]{32}$/.test(id)) return toast("openid 要是 32 位十六进制"); if (P.optOut?.[id]) return toast("已经在名单里了"); P.optOut = { ...(P.optOut || {}), [id]: ["all"] }; return draw(); }
     if (b.dataset.botdel != null) { P.jealousy.otherBots = P.jealousy.otherBots.filter((_, i) => i !== +b.dataset.botdel); return draw(); }
     if (b.hasAttribute("data-botadd")) { const id = root.querySelector("#nbid").value.trim().toUpperCase(), nm = root.querySelector("#nbn").value.trim(); if (!/^[0-9A-F]{32}$/.test(id)) return toast("openid 要是 32 位十六进制"); if (!nm || [...nm].length > 20) return toast("名字要 1–20 字"); if (P.jealousy.otherBots.some(x => x.id === id)) return toast("这个机器人已经在了"); P.jealousy.otherBots = [...P.jealousy.otherBots, { id, name: nm }]; return draw(); }
-    if (b.hasAttribute("data-reset")) { P = JSON.parse(JSON.stringify(P0)); return draw(); }
+    if (b.hasAttribute("data-reset")) {
+      if (root.dataset.personaConflict) return reloadPersonaEditor(root);
+      P = JSON.parse(JSON.stringify(P0)); return draw();
+    }
     if (b.hasAttribute("data-save")) { const c = changes(); if (!Object.keys(c).length) return;
-      b.disabled = true; try { const r = await api.funSet(c); toast(`已保存${r?.backup ? "，旧设置已备份" : ""}`); route(); } catch (x) { toast(funErr(x)); b.disabled = false; } }
+      return submitPersonaEditor(root, () => api.funSet(c, d.params), r => `已保存${r?.backup ? "，旧设置已备份" : ""}`, funErr); }
   });
   void DF; draw();
 }
@@ -2719,26 +3128,263 @@ async function funGrudges(v, head, groups) {
 }
 async function funGags(v, head, groups) {
   const d = await api.funGags(); const gs = d.groups || [];
-  const root = paint(v, head + `<div class="faint fs" style="margin-bottom:8px">已经收录的群梗。候选梗的审核等统计任务做好后再加。</div>` + (gs.some(g => g.items?.length) ? gs.filter(g => g.items?.length).map(g => `<div class="section">${esc(funGroupName(g.group, groups))}</div><div class="list">${g.items.map(it => `<div class="row"><div class="grow"><div class="t">「${esc(it.quote)}」 ${it.retired ? `<span class="pill">已退役</span>` : ""}${it.promotedToSlang ? `<span class="pill ok">成黑话了</span>` : ""}</div><div class="d">${it.context ? esc(it.context) + " · " : ""}${(it.keywords || []).map(k => "#" + esc(k)).join(" ")}</div><div class="d faint">${it.score} 分 · 用了 ${it.uses} 次${it.lastUsedAt ? " · 上次 " + ago(it.lastUsedAt) : ""} · 收录于 ${fmtTime(it.addedAt)}</div></div><button type="button" class="btn sm" data-g="${esc(g.group)}" data-id="${esc(it.id)}">删除</button></div>`).join("")}</div>`).join("") : `<div class="card empty"><b>🪃</b>还没有收录的梗</div>`));
-  root.addEventListener("click", async e => { const b = e.target.closest("[data-id]"); if (!b) return; const it = gs.find(g => g.group === b.dataset.g).items.find(x => x.id === b.dataset.id);
+  const gks = groups.map(g => g.k).filter(k => FUN_GK_RE.test(k)); for (const g of gs) if (FUN_GK_RE.test(g.group || "") && !gks.includes(g.group)) gks.push(g.group); // 会话里没有、但 gags.json 里已有的群也列出来
+  if (!gks.includes(GAG_ADD_GROUP)) GAG_ADD_GROUP = gks[0] || "";
+  let cand = { groups: [] }, candErr = "";
+  try { cand = await api.funGagCandidates(); } catch (x) { if (x?.status === 401) throw x; candErr = x?.message || "候选列表读不到"; }
+  const candGroups = (cand.groups || []).filter(g => (g.items || []).length);
+  const candHtml = `<div class="section">候选梗 <span class="faint fs" style="font-weight:400">点「找出候选」才去看聊天记录。收录前要你点头，不会自动写进已收录。</span></div>
+    <div class="inrow" style="margin-bottom:8px"><button type="button" class="btn" data-gagscan>找出候选</button></div>
+    ${candErr ? `<div class="card empty"><b>🛠</b>${esc(candErr)}</div>` : ""}
+    ${candGroups.length ? candGroups.map(g => `<div class="section">${esc(funGroupName(g.group, groups))}</div><div class="list">${g.items.map(it => `<div class="row"><div class="grow"><div class="t">「${esc(it.quote)}」</div><div class="d">${esc(it.context || "")}${it.score != null ? " · " + it.score + " 分" : ""}${it.people ? " · " + it.people + " 人" : ""}</div></div><button type="button" class="btn sm primary" data-gagcok="${esc(g.group)}" data-cid="${esc(it.id)}">收录</button><button type="button" class="btn sm" data-gagcno="${esc(g.group)}" data-cid="${esc(it.id)}">不要</button></div>`).join("")}</div>`).join("") : `<div class="card empty"><b>🔎</b>还没有待审核的候选</div>`}`;
+  const addForm = `<div class="section">手工收录一个梗</div><div class="card form fun-gag-add">
+      <label class="field"><span>群</span><select class="input" id="gagGroup" ${gks.length ? "" : "disabled"}>${gks.map(k => `<option value="${esc(k)}" ${k === GAG_ADD_GROUP ? "selected" : ""}>${esc(funGroupName(k, groups))}</option>`).join("") || `<option value="">还没有群</option>`}</select></label>
+      <label class="field"><span>梗的原文 <span class="faint fs">（1–40 字，一行）</span></span><input class="input" id="gagQuote" maxlength="40" placeholder="群里原样的那句话，比如：感觉，不如奶龙" autocomplete="off"></label>
+      <label class="field"><span>关键词 <span class="faint fs">（可选，最多 8 个，每个最多 20 字，用逗号、顿号或空格分开；不填就用原文前 20 字）</span></span><input class="input" id="gagKw" placeholder="奶龙、不如" autocomplete="off"></label>
+      <label class="field"><span>说明 <span class="faint fs">（可选，最多 40 字，这个梗在群里怎么用）</span></span><input class="input" id="gagCtx" maxlength="40" autocomplete="off"></label>
+      <div class="inrow" style="margin-top:8px"><button type="button" class="btn primary" data-gagadd ${gks.length ? "" : "disabled"}>收录</button></div></div>`;
+  const root = paint(v, head + `<div class="faint fs" style="margin-bottom:8px">已经收录的群梗。可以手工收录。也可以从聊天记录里找出候选，你点头后才收录。</div>` + (gs.some(g => g.items?.length) ? gs.filter(g => g.items?.length).map(g => `<div class="section">${esc(funGroupName(g.group, groups))}</div><div class="list">${g.items.map(it => `<div class="row"><div class="grow"><div class="t">「${esc(it.quote)}」 ${it.retired ? `<span class="pill">已退役</span>` : ""}${it.promotedToSlang ? `<span class="pill ok">成黑话了</span>` : ""}</div><div class="d">${it.context ? esc(it.context) + " · " : ""}${(it.keywords || []).map(k => "#" + esc(k)).join(" ")}</div><div class="d faint">${it.score} 分 · 用了 ${it.uses} 次${it.lastUsedAt ? " · 上次 " + ago(it.lastUsedAt) : ""} · 收录于 ${fmtTime(it.addedAt)}</div></div><button type="button" class="btn sm" data-g="${esc(g.group)}" data-id="${esc(it.id)}">删除</button></div>`).join("")}</div>`).join("") : `<div class="card empty"><b>🪃</b>还没有收录的梗</div>`) + candHtml + addForm);
+  root.addEventListener("change", e => { if (e.target.id === "gagGroup") GAG_ADD_GROUP = e.target.value; });
+  root.addEventListener("click", async e => {
+    const add = e.target.closest("[data-gagadd]");
+    if (add) {
+      const group = root.querySelector("#gagGroup").value, quote = root.querySelector("#gagQuote").value.trim();
+      const context = root.querySelector("#gagCtx").value.trim(), keywords = funWords(root.querySelector("#gagKw").value);
+      if (!FUN_GK_RE.test(group)) return toast("先选一个群");
+      if (!quote) return toast("写一下梗的原文");
+      if ([...quote].length > 40) return toast("梗的原文最多 40 字");
+      if ([...context].length > 40) return toast("说明最多 40 字");
+      if (keywords.length > 8) return toast("关键词最多 8 个");
+      if (keywords.some(k => [...k].length > 20)) return toast("每个关键词最多 20 字");
+      if (!await confirmDialog({ title: "收录这个梗？", body: `<div class="quote">「${esc(quote)}」</div><div class="faint fs">${esc(funGroupName(group, groups))}${keywords.length ? " · " + keywords.map(k => "#" + esc(k)).join(" ") : ""}</div>`, ok: "收录" })) return;
+      add.disabled = true;
+      try { await api.funGagAdd(group, quote, context, keywords); toast("已收录"); GAG_ADD_GROUP = group; route(); }
+      catch (x) { toast(notReady(x) ? "后台还没有手工收录的接口（要等控制台后端更新）" : funErr(x)); add.disabled = false; }
+      return;
+    }
+    const scan = e.target.closest("[data-gagscan]");
+    if (scan) {
+      scan.disabled = true;
+      try { const r = await api.funGagScan(GAG_ADD_GROUP || undefined); toast(r?.added ? `找到 ${r.added} 条新候选` : "没有新的候选"); route(); }
+      catch (x) { toast(x?.message || "扫描失败"); scan.disabled = false; }
+      return;
+    }
+    const cok = e.target.closest("[data-gagcok]");
+    if (cok) {
+      if (!await confirmDialog({ title: "收录这个候选？", body: "收录后，群梗回旋镖才可能用到它。", ok: "收录" })) return;
+      try { await api.funGagConfirm(cok.dataset.gagcok, cok.dataset.cid); toast("已收录"); route(); } catch (x) { toast(funErr(x)); }
+      return;
+    }
+    const cno = e.target.closest("[data-gagcno]");
+    if (cno) {
+      try { await api.funGagCandidateReject(cno.dataset.gagcno, cno.dataset.cid); toast("已忽略"); route(); } catch (x) { toast(funErr(x)); }
+      return;
+    }
+    const b = e.target.closest("[data-id]"); if (!b) return; const it = gs.find(g => g.group === b.dataset.g).items.find(x => x.id === b.dataset.id);
     if (!await twice("删除这个梗？", `<div class="quote">「${esc(it.quote)}」</div>`, "确定删除吗？", "删掉后星野不会再用这个梗（旧文件会备份）。", "确定删除")) return;
     try { await api.funGagDel(b.dataset.g, b.dataset.id); toast("已删除"); route(); } catch (x) { toast(funErr(x)); } });
 }
+// ---------- 词典和群聊设置 小脾气 → 黑话词典（按群；告诉星野这个词在群里是什么意思） ----------
+const LEX_OPENID = /^[0-9A-F]{32}$/;
+async function funLexicon(v, head, groups, params) {
+  const gks = groups.map(g => g.k).filter(k => FUN_GK_RE.test(k));
+  const settings = params?.lexicon;
+  for (const k of Object.keys(settings?.perGroup || {})) if (FUN_GK_RE.test(k) && !gks.includes(k)) gks.push(k);
+  try { const gd = await api.funGags(); for (const g of gd.groups || []) if (FUN_GK_RE.test(g.group || "") && !gks.includes(g.group)) gks.push(g.group); } catch {}
+  if (!gks.includes(LEX_GROUP)) LEX_GROUP = gks[0] || "";
+  let d = null, err = null;
+  if (LEX_GROUP) { try { d = await api.funLexGet(LEX_GROUP); } catch (x) { if (x?.status === 401) throw x; err = x; } } // 先选群再请求：group 不合法后端会 400
+  const L = d?.lexicon && typeof d.lexicon === "object" ? d.lexicon : {};
+  const slang = Array.isArray(L.slang) ? L.slang : [], names = Array.isArray(L.names) ? L.names : [];
+  const style = L.style && typeof L.style === "object" && !Array.isArray(L.style) ? L.style : {};
+  let lexCand = [], lexCandErr = "";
+  if (LEX_GROUP) {
+    try {
+      const cd = await api.funLexCandidates(LEX_GROUP);
+      const g = (cd.groups || []).find(x => x.group === LEX_GROUP);
+      lexCand = (g?.items || []).filter(x => x.status !== "rejected" && x.status !== "confirmed");
+    } catch (x) { if (x?.status === 401) throw x; lexCandErr = x?.message || "候选列表读不到"; }
+  }
+
+  const styleGeneral = Array.isArray(style.general) ? style.general.filter(x => typeof x === "string") : [];
+  const styleTriggered = Array.isArray(style.triggered) ? style.triggered.filter(x => x && typeof x === "object") : [];
+  const pick = `<label class="field"><span>群</span><select class="input" id="lexGroup" ${gks.length ? "" : "disabled"}>${gks.map(k => `<option value="${esc(k)}" ${k === LEX_GROUP ? "selected" : ""}>${esc(funGroupName(k, groups))}</option>`).join("") || `<option value="">还没有群</option>`}</select></label>`;
+  const pg = settings?.perGroup?.[LEX_GROUP];
+  const limits = settings && LEX_GROUP ? !params.enabled ? "小脾气总开关已关闭" : !settings.enabled ? "黑话词典提示已关闭" : !(pg?.enabled ?? settings.defaultEnabled) ? "本群未开词典提示" : `本群每轮最多提示 ${pg?.maxSlang ?? settings.maxSlang} 条黑话、${pg?.maxNames ?? settings.maxNames} 条称呼` : "";
+  const intro = `<div class="faint fs" style="margin-bottom:8px">按群维护词义和称呼，不会拦截消息。${limits ? esc(limits) + "。" : ""}<a href="#/persona#fun">在小脾气里调整开关和数量</a></div>`;
+  let body;
+  if (!gks.length) body = `<div class="card form">${pick}</div><div class="card empty"><b>📖</b>还没有可选的群</div>`;
+  else if (err) body = `<div class="card form">${pick}</div><div class="card empty"><b>🛠</b>${esc(notReady(err) ? "后台还没有黑话词典的接口（要等控制台后端更新）。" : funErr(err))}<div style="margin-top:12px"><button type="button" class="btn" data-lexreload>再试一次</button></div></div>`;
+  else body = `<div class="card form">${pick}${d && d.exists === false ? `<div class="faint fs">这个群还没有词典文件，添加第一条时会新建。</div>` : ""}</div>
+    <div class="section">黑话 <span class="faint fs" style="font-weight:400">${slang.length} 条</span></div>
+    <div class="list">${slang.map((x, i) => `<div class="row"><div class="grow"><div class="t">${esc(x.term)}${x.enabled === false ? ` <span class="pill">已停用</span>` : ""}</div>${x.meaning ? `<div class="d">${esc(x.meaning)}</div>` : ""}${x.example ? `<div class="d faint">例：${esc(x.example)}</div>` : ""}</div><button type="button" class="btn sm" data-lexdel="slang" data-i="${i}">删除</button></div>`).join("") || `<div class="card empty"><b>📖</b>这个群还没有黑话</div>`}</div>
+    <div class="card form" style="margin-top:8px"><label class="field"><span>黑话 <span class="faint fs">（最多 40 字）</span></span><input class="input" id="lexTerm" maxlength="40" placeholder="比如：本本" autocomplete="off"></label>
+      <label class="field"><span>在群里的意思 <span class="faint fs">（最多 80 字）</span></span><input class="input" id="lexMeaning" maxlength="80" autocomplete="off"></label>
+      <div class="inrow" style="margin-top:8px"><button type="button" class="btn primary" data-lexadd="slang">添加黑话</button></div></div>
+    <div class="section">候选黑话 <span class="faint fs" style="font-weight:400">点「找出候选」才从聊天记录里找反复出现的说法。含义要你填，点头后才写进词典。不收称呼。</span></div>
+    <div class="inrow" style="margin-bottom:8px"><button type="button" class="btn" data-lexscan ${LEX_GROUP ? "" : "disabled"}>找出候选</button></div>
+    ${lexCandErr ? `<div class="card empty"><b>🛠</b>${esc(lexCandErr)}</div>` : ""}
+    <div class="list">${lexCand.map(it => `<div class="row"><div class="grow"><div class="t">${esc(it.term)}</div><div class="d faint">${it.count != null ? "出现 " + it.count + " 次" : ""}${it.people ? " · " + it.people + " 人" : ""}${it.example ? " · 例：" + esc(it.example) : ""}</div><input class="input" maxlength="80" data-lexmean="${esc(it.id)}" placeholder="这个词在群里是什么意思" autocomplete="off" style="margin-top:6px"></div><button type="button" class="btn sm primary" data-lexcok="${esc(it.id)}">收录</button><button type="button" class="btn sm" data-lexcno="${esc(it.id)}">不要</button></div>`).join("") || `<div class="card empty"><b>🔎</b>这个群还没有待审核的候选</div>`}</div>
+    <div class="section">称呼 <span class="faint fs" style="font-weight:400">${names.length} 条 · 按群友的 openid 对应</span></div>
+    <div class="list">${names.map((x, i) => `<div class="row"><div class="grow"><div class="t">${esc(x.name || (Array.isArray(x.names) ? x.names[0] : "") || "（没写称呼）")}</div>${Array.isArray(x.names) && x.names.length ? `<div class="d">${x.names.map(n => esc(n)).join("、")}</div>` : ""}<div class="d faint mono">${esc(shortId(String(x.id || "").toUpperCase()))}</div></div><button type="button" class="btn sm" data-lexdel="names" data-i="${i}">删除</button></div>`).join("") || `<div class="card empty"><b>🏷️</b>这个群还没有称呼</div>`}</div>
+    <div class="card form" style="margin-top:8px"><label class="field"><span>群友的 32 位 openid</span><input class="input mono" id="lexOid" maxlength="32" autocomplete="off" spellcheck="false"></label>
+      <label class="field"><span>称呼</span><input class="input" id="lexName" maxlength="40" placeholder="比如：小明" autocomplete="off"></label>
+      <label class="field"><span>其它叫法 <span class="faint fs">（可选，用逗号、顿号或空格分开）</span></span><input class="input" id="lexNames" placeholder="小明、阿明" autocomplete="off"></label>
+      <div class="inrow" style="margin-top:8px"><button type="button" class="btn primary" data-lexadd="names">添加称呼</button></div></div>
+    <div class="section">入乡随俗的语气 <span class="faint fs" style="font-weight:400">本群需要同时开启<a href="#/persona#fun">黑话词典</a>和<a href="#/persona#humanlike/lexiconStyle">拟人化里的入乡随俗</a>。</span></div>
+    <div class="section" style="margin-top:4px">常驻语气 <span class="faint fs" style="font-weight:400">${styleGeneral.length} 条 · 每轮上限在「入乡随俗」中设置</span></div>
+    <div class="list">${styleGeneral.map((x, i) => `<div class="row"><div class="grow"><div class="t">${esc(x)}</div></div><button type="button" class="btn sm" data-stylegdel="${i}">删除</button></div>`).join("") || `<div class="card empty"><b>💬</b>这个群还没有常驻语气</div>`}</div>
+    <div class="card form" style="margin-top:8px"><label class="field"><span>加一条常驻语气 <span class="faint fs">（最多 40 字）</span></span><input class="input" id="styleGen" maxlength="40" placeholder="比如：语气偏轻松短句" autocomplete="off"></label>
+      <div class="inrow" style="margin-top:8px"><button type="button" class="btn primary" data-styleadd="general">添加常驻语气</button></div></div>
+    <div class="section">提到某个词才用的语气 <span class="faint fs" style="font-weight:400">${styleTriggered.length} 条</span></div>
+    <div class="list">${styleTriggered.map((x, i) => `<div class="row"><div class="grow"><div class="t">${esc(x.term || "（没写词）")}</div>${x.hint ? `<div class="d">${esc(x.hint)}</div>` : ""}</div><button type="button" class="btn sm" data-stylegtdel="${i}">删除</button></div>`).join("") || `<div class="card empty"><b>💬</b>这个群还没有按词触发的语气</div>`}</div>
+    <div class="card form" style="margin-top:8px"><label class="field"><span>消息里出现的词 <span class="faint fs">（最多 20 字）</span></span><input class="input" id="styleTrigTerm" maxlength="20" autocomplete="off"></label>
+      <label class="field"><span>这时怎么说 <span class="faint fs">（最多 40 字）</span></span><input class="input" id="styleTrigHint" maxlength="40" autocomplete="off"></label>
+      <div class="inrow" style="margin-top:8px"><button type="button" class="btn primary" data-styleadd="triggered">添加按词语气</button></div></div>`;
+  const root = paint(v, head + intro + body);
+  const werr = x => notReady(x) ? "后台还没有黑话词典的接口（要等控制台后端更新）" : funErr(x);
+  root.addEventListener("change", e => { if (e.target.id === "lexGroup") { LEX_GROUP = e.target.value; route(); } });
+  root.addEventListener("click", async e => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.hasAttribute("data-lexreload")) return route();
+    if (b.hasAttribute("data-lexscan")) {
+      if (!LEX_GROUP) return toast("先选一个群");
+      b.disabled = true;
+      try { const r = await api.funLexScan(LEX_GROUP); toast(r?.added ? `找到 ${r.added} 条新候选` : "没有新的候选"); route(); }
+      catch (x) { toast(x?.message || "扫描失败"); b.disabled = false; }
+      return;
+    }
+    if (b.dataset.lexcok) {
+      const inp = root.querySelector(`[data-lexmean="${CSS.escape(b.dataset.lexcok)}"]`);
+      const meaning = (inp?.value || "").trim();
+      if (!meaning) return toast("先写这个词在群里是什么意思");
+      if (!await confirmDialog({ title: "收录这个黑话？", body: "收录后，消息里出现这个词时才会告诉星野它的意思。不是违禁词，不会拦消息。", ok: "收录" })) return;
+      try { await api.funLexCandidateConfirm(LEX_GROUP, b.dataset.lexcok, meaning); toast("已收录"); route(); } catch (x) { toast(werr(x)); }
+      return;
+    }
+    if (b.dataset.lexcno) {
+      try { await api.funLexCandidateReject(LEX_GROUP, b.dataset.lexcno); toast("已忽略"); route(); } catch (x) { toast(werr(x)); }
+      return;
+    }
+    if (!LEX_GROUP || err) return;
+    if (b.dataset.lexadd === "slang") {
+      const term = root.querySelector("#lexTerm").value.trim(), meaning = root.querySelector("#lexMeaning").value.trim();
+      if (!term) return toast("写一下这个黑话");
+      if ([...term].length > 40) return toast("黑话最多 40 字");
+      if ([...meaning].length > 80) return toast("意思最多 80 字");
+      if (slang.some(x => String(x.term) === term)) return toast("这个群已经有这个黑话了");
+      b.disabled = true;
+      try { await api.funLexEntry(LEX_GROUP, "slang", meaning ? { term, meaning } : { term }); toast("已添加"); route(); } catch (x) { toast(werr(x)); b.disabled = false; }
+      return;
+    }
+    if (b.dataset.lexadd === "names") {
+      const id = root.querySelector("#lexOid").value.trim().toUpperCase(), name = root.querySelector("#lexName").value.trim();
+      const list = funWords(root.querySelector("#lexNames").value);
+      if (!LEX_OPENID.test(id)) return toast("openid 要是 32 位十六进制");
+      if (!name && !list.length) return toast("写一下称呼");
+      const all = [...new Set([name, ...list].filter(Boolean))];
+      if (names.some(x => String(x.id || "").toUpperCase() === id)) return toast("这个群已经有这位群友的称呼了，想改就先删掉再加");
+      b.disabled = true;
+      try { await api.funLexEntry(LEX_GROUP, "name", { id, name: name || all[0], names: all }); toast("已添加"); route(); } catch (x) { toast(werr(x)); b.disabled = false; }
+      return;
+    }
+    if (b.dataset.lexdel) {
+      const kind = b.dataset.lexdel === "names" ? "names" : "slang", i = +b.dataset.i, list = kind === "names" ? names : slang, it = list[i];
+      if (!it) return;
+      const label = kind === "names" ? (it.name || (Array.isArray(it.names) ? it.names[0] : "") || shortId(it.id)) : it.term;
+      if (!await confirmDialog({ title: `删除这个${kind === "names" ? "称呼" : "黑话"}？`, body: `<div class="quote">${esc(label)}</div>只删这一条，这个群的其它词条和入乡随俗的语气设置都保留。`, ok: "删除", danger: true })) return;
+      // 没有单独的删除接口：重新读一遍最新词典，去掉这一条，再整份写回
+      b.disabled = true;
+      try {
+        const cur = await api.funLexGet(LEX_GROUP); const lex = cur?.lexicon && typeof cur.lexicon === "object" ? JSON.parse(JSON.stringify(cur.lexicon)) : {};
+        const arr = Array.isArray(lex[kind]) ? lex[kind] : [];
+        const j = arr.findIndex(x => it.id != null && x.id != null ? String(x.id).toUpperCase() === String(it.id).toUpperCase() : kind === "slang" ? x.term === it.term : false);
+        if (j < 0) { toast("这条已经不在了，刷新看看"); return route(); }
+        arr.splice(j, 1); lex[kind] = arr;
+        await api.funLexSet(LEX_GROUP, lex); toast("已删除"); route();
+      } catch (x) { toast(werr(x)); b.disabled = false; }
+    }
+    if (b.dataset.styleadd || b.hasAttribute("data-stylegdel") || b.hasAttribute("data-stylegtdel")) {
+      const readStyle = lex => {
+        const st = lex.style && typeof lex.style === "object" && !Array.isArray(lex.style) ? lex.style : {};
+        if (!Array.isArray(st.general)) st.general = [];
+        if (!Array.isArray(st.triggered)) st.triggered = [];
+        lex.style = st;
+        return st;
+      };
+      b.disabled = true;
+      try {
+        const cur = await api.funLexGet(LEX_GROUP);
+        const lex = cur?.lexicon && typeof cur.lexicon === "object" ? JSON.parse(JSON.stringify(cur.lexicon)) : {};
+        const st = readStyle(lex);
+        if (b.dataset.styleadd === "general") {
+          const phrase = root.querySelector("#styleGen").value.trim();
+          if (!phrase) { toast("写一下常驻语气"); b.disabled = false; return; }
+          if ([...phrase].length > 40) { toast("常驻语气最多 40 字"); b.disabled = false; return; }
+          if (st.general.some(x => String(x) === phrase)) { toast("这条常驻语气已经有了"); b.disabled = false; return; }
+          st.general.push(phrase);
+        } else if (b.dataset.styleadd === "triggered") {
+          const term = root.querySelector("#styleTrigTerm").value.trim();
+          const hint = root.querySelector("#styleTrigHint").value.trim();
+          if (!term) { toast("写一下消息里出现的词"); b.disabled = false; return; }
+          if (!hint) { toast("写一下这时怎么说"); b.disabled = false; return; }
+          if ([...term].length > 20) { toast("这个词最多 20 字"); b.disabled = false; return; }
+          if ([...hint].length > 40) { toast("这时怎么说最多 40 字"); b.disabled = false; return; }
+          if (st.triggered.some(x => String(x.term || "") === term)) { toast("这个词已经有按词语气了"); b.disabled = false; return; }
+          st.triggered.push({ term, hint });
+        } else if (b.hasAttribute("data-stylegdel")) {
+          const i = +b.dataset.stylegdel;
+          const phrase = styleGeneral[i];
+          if (phrase == null) { toast("这条已经不在了，刷新看看"); return route(); }
+          const j = st.general.findIndex(x => String(x) === String(phrase));
+          if (j < 0) { toast("这条已经不在了，刷新看看"); return route(); }
+          st.general.splice(j, 1);
+        } else if (b.hasAttribute("data-stylegtdel")) {
+          const i = +b.dataset.stylegtdel;
+          const it = styleTriggered[i];
+          if (!it) { toast("这条已经不在了，刷新看看"); return route(); }
+          const j = st.triggered.findIndex(x => String(x.term || "") === String(it.term || "") && String(x.hint || "") === String(it.hint || ""));
+          if (j < 0) { toast("这条已经不在了，刷新看看"); return route(); }
+          st.triggered.splice(j, 1);
+        }
+        await api.funLexSet(LEX_GROUP, lex);
+        toast(b.dataset.styleadd ? "已添加" : "已删除");
+        route();
+      } catch (x) { toast(werr(x)); b.disabled = false; }
+      return;
+    }
+  });
+}
 // ---------- v2.12 拟人化参数（不提供任何节奏类设置） ----------
-const HL_FEAT = { followup: "追问近况", opinion: "有主见", dontKnow: "老实说不知道", proactive: "主动搭话", quirk: "口癖", mood: "察觉情绪", protect: "护短", morning: "抢早安沙发", robotBit: "被叫人机就破防", mbti: "盲猜 MBTI" };
+// 词典和群聊设置 拟人化新增五个开关（默认全关）。不放进 HL_SEC：只有后台 GET /api/fun/humanlike 的 params 或 defaults 里已有对应键时才能改、才进保存内容；否则显示为关、禁用。
+const HLX = [
+  { key: "lifeDay", title: "生活日程与状态", blurb: "星野每天有自己的日程和状态，回答不和此刻的状态冲突。" },
+  { key: "favourTone", title: "关系语气", blurb: "按互动多少悄悄换语气，不公开好感，也不报数字。" },
+  { key: "sulk", title: "记仇后晾一晾", blurb: "记仇很多时，对闲聊先晾几条；正经问题照答。" },
+  { key: "lexiconStyle", title: "入乡随俗", blurb: "需同时开启本群的黑话词典。常驻语气设为 0 后，只按触发词提示。" },
+];
+const HLX_APPLY = ["applyToPrivate", "applyToMain"];
+const HLX_KEYS = [...HLX.map(x => x.key), ...HLX_APPLY];
+const HLX_OFF = "后台还没接上这个开关，现在保存不了。";
+const HL_FEAT = { followup: "追问近况", opinion: "有主见", dontKnow: "老实说不知道", proactive: "主动搭话", quirk: "口癖", mood: "察觉情绪", protect: "护短", morning: "抢早安沙发", robotBit: "被叫人机就破防", mbti: "盲猜 MBTI", hackerBit: "假装黑客·V我50", terseReply: "惜字如金", stubborn: "嘴硬三秒认错" }; // HOSINO-HUMANLIKE-FUN7 v1
 // [字段, 标签, 类型, 参数…]  类型：b 开关 / n 数字(min,max,单位,步长) / p 概率 / ph 口令 / tags(上限,每条字数) / seg(选项) / hr 小时
 const HL_SEC = [
-  ["techMode", "技术模式", "聊代码、日志、报错时，所有拟人效果全关（包括分条发）", [["enabled", "开启技术模式", "b"], ["stickyMin", "最后一条技术消息后保持", "n", 0, 240, "分钟"], ["keywords", "触发关键词", "tags", 50, 40], ["ownerPhraseOn", "管理员强制切到技术模式的口令", "ph"], ["ownerPhraseOff", "管理员切回聊天模式的口令", "ph"], ["allowPersonaLine", "技术回答首尾可以带一句人设话", "b"]]],
+  ["techMode", "技术模式", "技术话题优先回答问题，暂停玩梗和小脾气", [["enabled", "开启技术模式", "b"], ["stickyMin", "最后一条技术消息后保持", "n", 0, 240, "分钟"], ["keywords", "触发关键词", "tags", 50, 40], ["ownerPhraseOn", "管理员强制切到技术模式的口令", "ph"], ["ownerPhraseOff", "管理员切回聊天模式的口令", "ph"], ["allowPersonaLine", "技术回答首尾可以带一句人设话", "b"]]],
   ["followup", "追问近况", "过几天问问群友之前说的事后来怎么样了", [["enabled", "开启", "b"], ["perPersonDailyCap", "每人每天最多追问", "n", 0, 5, "次"], ["onceOnly", "每件事只追问一次", "b"], ["minWaitHours", "事件到期后至少等", "n", 0, 168, "小时再问"], ["maxAgeDays", "超过多少天就不问了", "n", 1, 90, "天"]]],
   ["opinion", "有主见", "不再什么都附和", [["enabled", "开启", "b"], ["strength", "坚持程度", "seg", [["gentle", "温和"], ["firm", "坚定"]]], ["yieldWhenCares", "对方真在意时让步", "b"], ["techDisagree", "技术方案有问题时直说", "b"]]],
   ["dontKnow", "老实说不知道", "拿不准就说拿不准", [["enabled", "开启", "b"], ["maxHedgePerReply", "每条回复最多几个「不确定」用语", "n", 1, 3, "个"], ["inTechMode", "技术模式下也保留", "b"]]],
-  ["proactive", "主动搭话", "群里冷场后有人说话时，偶尔接一句", [["mode", "模式", "seg", [["off", "关"], ["passive", "被动"], ["heartbeat", "心跳"]]], ["quietThresholdMin", "冷场多久才算「冷场后」", "n", 10, 4320, "分钟"], ["triggerProbability", "冷场后有人发言时考虑接话的概率", "p"], ["minIntervalMin", "同一个群两次主动接话至少间隔", "n", 10, 4320, "分钟"], ["perGroupDailyCap", "每群每天最多", "n", 0, 10, "次"], ["requireReason", "没有理由（记忆、时间、兴趣、纪念日）就不接", "b"], ["backoffAfterIgnored", "连续几次没人理就把频率减半", "n", 0, 10, "次（0 = 不减）"], ["quietHoursStart", "安静时段从", "hr"], ["quietHoursEnd", "安静时段到", "hr"], ["heartbeatIntervalMin", "心跳间隔（只在心跳模式下用）", "n", 10, 1440, "分钟"]]],
+  ["proactive", "群聊触发方式", "被动模式等群友开口，心跳模式按设定间隔检查", [["mode", "模式", "seg", [["off", "关"], ["passive", "被动"], ["heartbeat", "心跳"]]], ["quietThresholdMin", "冷场多久才算「冷场后」", "n", 10, 4320, "分钟"], ["triggerProbability", "冷场后有人发言时考虑接话的概率", "p"], ["minIntervalMin", "同一个群两次主动接话至少间隔", "n", 10, 4320, "分钟"], ["perGroupDailyCap", "每群每天最多", "n", 0, 10, "次"], ["requireReason", "没有理由（记忆、时间、兴趣、纪念日）就不接", "b"], ["backoffAfterIgnored", "连续几次没人理就把频率减半", "n", 0, 10, "次（0 = 不减）"], ["quietHoursStart", "安静时段从", "hr"], ["quietHoursEnd", "安静时段到", "hr"], ["heartbeatIntervalMin", "心跳间隔（只在心跳模式下用）", "n", 10, 1440, "分钟"]]],
   ["quirk", "口癖", "偶尔带点小口头禅、小瑕疵", [["enabled", "开启", "b"], ["probability", "每轮出现的概率", "p"], ["phrases", "口癖表", "tags", 10, 20], ["selfCorrect", "用 * 自我更正", "b"], ["trailOff", "说一半", "b"]]],
   ["mood", "察觉情绪", "群友情绪和平时不一样时关心一下", [["enabled", "开启", "b"], ["perPersonDailyCap", "每人每天最多关心", "n", 0, 3, "次"], ["deviation", "偏离平时多少算异常", "p"], ["minBaselineMsgs", "至少攒够多少条消息才开始判断", "n", 5, 500, "条"]]],
   ["protect", "护短", "有人被一群人损过头时，站出来帮他说句话", [["enabled", "开启", "b"], ["roastWindowMin", "统计损话的时间窗口", "n", 1, 60, "分钟"], ["roastMinHits", "窗口里针对同一个人的损话至少", "n", 1, 20, "条"], ["roastMinPeople", "至少几个人在损他", "n", 1, 10, "人"], ["probability", "达到门槛后出手的概率", "p"], ["perGroupDailyCap", "每群每天最多", "n", 0, 10, "次"], ["perTargetDailyCap", "同一个人每天最多被护", "n", 0, 5, "次"], ["mediateRealFights", "真吵起来时改为劝和，不护短", "b"], ["roastKeywords", "损话词", "tags", 50, 20], ["fightKeywords", "真吵架词", "tags", 50, 20]]],
   ["morning", "抢早安沙发", "有早安习惯的群，早上抢先道一声早", [["enabled", "开启", "b"], ["mode", "模式", "seg", [["passive", "被动"], ["heartbeat", "心跳"]]], ["greetingKeywords", "早安词", "tags", 20, 20], ["windowStartHour", "早安时段从", "hr", 0, 23], ["windowEndHour", "到", "hr", 1, 24], ["habitWindowDays", "看最近多少天", "n", 3, 60, "天"], ["habitMinDays", "其中至少几天有人说早安", "n", 0, 60, "天"], ["perGroupDailyCap", "每群每天最多", "n", 0, 1, "次"], ["heartbeatHour", "心跳模式在几点抢", "hr", 0, 23]]],
   ["robotBit", "被叫人机就破防", "被叫「人机」时小小破防一下", [["enabled", "开启", "b"], ["keywords", "触发词", "tags", 30, 20], ["sincereKeywords", "认真问的信号", "tags", 30, 30], ["segmentGapMin", "沉默多久算新的一段对话（每段最多破防一次）", "n", 5, 720, "分钟"], ["perGroupDailyCap", "每群每天最多", "n", 0, 20, "次"]]],
   ["mbti", "盲猜 MBTI", "只在有人请她猜的时候才猜", [["enabled", "开启", "b"], ["includeZodiac", "也接受「猜星座」", "b"], ["minPublicMsgs", "群消息少于这个数就说素材不够", "n", 0, 500, "条"], ["perPersonDailyCap", "每人每天最多", "n", 0, 5, "次"], ["perGroupDailyCap", "每群每天最多", "n", 0, 20, "次"], ["forbiddenTopics", "绝不涉及的话题", "tags", 30, 20]]],
+  /* HOSINO-HUMANLIKE-FUN7 v1 */
+  ["hackerBit", "假装黑客·V我50", "有人让她给管理员、发红包、查 IP 时，她假装黑客回一句梗。只是玩笑：不会真的做任何事、不给任何真实信息；对方当真就马上说清是开玩笑。只在被叫到、不聊技术时出现。默认关。", [["enabled", "开启", "b"], ["payLine", "梗的台词", "txt", 30], ["keywords", "触发话题词（要权限、红包、查 IP 这类）", "tags", 30, 20], ["ownerExempt", "管理员本人说这些话时不玩梗（当真处理）", "b"], ["alwaysClarify", "每次都在梗后面补一句“（开玩笑的喵）”", "b"], ["perPersonDailyCap", "每人每天最多", "n", 0, 10, "次（0 = 不触发）"], ["perGroupDailyCap", "每群每天最多", "n", 0, 20, "次（0 = 不触发）"], ["cooldownMin", "两次之间至少间隔", "n", 0, 240, "分钟（0 = 不限）"]]],
+  ["terseReply", "惜字如金", "群里有人只发「哈哈哈」这种没信息量的笑声时，她偶尔只回一两个字。对方提问、说坏消息、聊技术时不触发。默认关。", [["enabled", "开启", "b"], ["probability", "命中后真的缩短的概率（建议不超过 30%）", "p"], ["triggerWords", "算「没信息量」的词（整条消息只有这个词才算）", "tags", 30, 12], ["maxLen", "对方消息超过多少字就不算", "n", 1, 12, "字"], ["maxChars", "她最多回几个字", "n", 1, 4, "字"], ["includeAddressed", "被@或被叫到时也缩短", "b"], ["allowSticker", "允许只回一张表情包", "b"], ["perGroupDailyCap", "每群每天最多", "n", 0, 20, "次（0 = 不触发）"], ["cooldownMin", "两次之间至少间隔", "n", 0, 240, "分钟（0 = 不限）"]]],
+  ["stubborn", "嘴硬三秒认错", "被纠正小错时，她先嘴硬找一句借口，同一条消息里马上认错并改对。技术、钱、安全、对方认真或生气时不找借口，直接认错。默认关。", [["enabled", "开启", "b"], ["probability", "被纠正时先嘴硬的概率", "p"], ["correctionKeywords", "算「在纠正她」的词", "tags", 30, 12], ["applyToOwner", "管理员纠正她时也嘴硬（默认直接认错）", "b"], ["perPersonDailyCap", "每人每天最多", "n", 0, 5, "次（0 = 不触发）"], ["perGroupDailyCap", "每群每天最多", "n", 0, 20, "次（0 = 不触发）"], ["cooldownMin", "两次之间至少间隔", "n", 0, 240, "分钟（0 = 不限）"]]],
+  ["playGuard", "玩梗安全锁", "上面三项（假装黑客、惜字如金、嘴硬认错）共用：聊代码、日志、报错时它们都不触发。建议一直开着。", [["enabled", "聊技术时三项都不触发", "b"], ["windowMin", "最近一条技术消息后保持", "n", 1, 240, "分钟"]]],
   ["sensitive", "敏感话题", "这些话题的追问和关心要不要做", [["mode", "什么时候可以", "seg", [["never", "从不"], ["dmOnly", "只在私聊"], ["always", "都可以"]]], ["topics", "敏感话题", "tags", 50, 20]]],
 ];
 const HL_TOP = ["enabled", "optOutPhrase"];
@@ -2756,17 +3402,99 @@ const C2C_DEF = {
 };
 const C2C_RANGE = {
   c2cMerge: { minMs: [300, 10000], maxMs: [500, 15000], totalMs: [1000, 30000] },
-  c2cClosing: { windowMin: [5, 180] },
-  c2cContinuity: { lookbackMin: [5, 180], maxLines: [1, 8] },
-  c2cProactive: { quietThresholdMin: [30, 1440], minIntervalMin: [60, 1440], dailyCap: [1, 5], quietHoursStart: [0, 23], quietHoursEnd: [0, 23], checkEveryMin: [10, 240], pauseAfterUnanswered: [1, 10] },
+  c2cClosing: { windowMin: [1, 120] },
+  c2cContinuity: { lookbackMin: [5, 180], maxLines: [1, 6] },
+  c2cProactive: { quietThresholdMin: [60, 4320], minIntervalMin: [60, 4320], dailyCap: [0, 4], quietHoursStart: [0, 23], quietHoursEnd: [0, 23], checkEveryMin: [10, 240], pauseAfterUnanswered: [1, 10] },
 };
 const C2C_MS = new Set(["minMs", "maxMs", "totalMs"]);
-const C2C_TITLE = { c2c: "只对管理员的私聊拟人", c2cMerge: "连发合并", c2cClosing: "收尾不复读", c2cTyping: "打字节奏", c2cContinuity: "群里的话私聊接得上", c2cFollowup: "私聊里也追问近况", c2cProactive: "私聊主动找我" };
+const C2C_TITLE = { c2c: "私聊陪伴总开关", c2cMerge: "连发合并", c2cClosing: "收尾不复读", c2cTyping: "打字节奏", c2cContinuity: "群里的话私聊接得上", c2cFollowup: "私聊里也追问近况", c2cProactive: "私聊主动找我" };
 const c2cMsView = ms => Math.round(Number(ms) / 1000 * 10) / 10;
 const c2cMsToApi = s => Math.round(Number(s) * 1000);
 const c2cEnsure = H => { for (const k of C2C_KEYS) H[k] = { ...C2C_DEF[k], ...(H[k] && typeof H[k] === "object" ? H[k] : {}) }; return H; };
-const c2cStatusClass = s => ({ active: "ok", idle: "", blocked: "bad", off: "", pending: "" }[s] || "");
+// A selected switch, its prerequisites and a recent observation are different facts.
+function privateChoice(sec,H,saved,RT,installed) {
+  const selected=H[sec]?.enabled===true;
+  const changed=k=>JSON.stringify(H[k])!==JSON.stringify(saved[k]);
+  const pending=[sec,"enabled","c2c","optOut",...(sec==="c2cFollowup"?["followup"]:[])].some(changed);
+  const config=selected?"已选":"未选";
+  const status=(detail="",jump="",tone="")=>({
+    text:[pending?"草稿未保存":"",config,pending?detail.replace("已暂停","保存后暂停"):detail].filter(Boolean).join(" · "),jump,tone:pending?"draft":tone
+  });
+  if(!selected)return status();
+  if(!H.enabled)return status("拟人化关闭，已暂停","master","paused");
+  if(sec!=="c2c"&&!H.c2c?.enabled)return status("私聊陪伴关闭，已暂停","c2c","paused");
+  if(sec==="c2cFollowup"){
+    if(!H.followup?.enabled)return status("追问近况关闭，已暂停","followup","paused");
+    if(H.followup.perPersonDailyCap===0)return status("每天追问上限为 0","followup","paused");
+  }
+  if(sec==="c2cProactive"&&H[sec].dailyCap===0)return status("每天主动消息上限为 0","","paused");
+  if(pending)return status("保存后再核对状态");
+  if(RT?.optedOut)return status("主人已退出拟人效果","optout","paused");
+  const f=RT?.features?.[sec];
+  if(installed===false||RT?.installed===false||f?.status==="pending")return status("私聊模块未就绪","","paused");
+  if(RT?.loadFailed)return status("私聊模块加载失败","","paused");
+  if(!RT||RT.unavailable)return status("运行记录暂不可用");
+  if(sec==="c2c")return status();
+  if(!f||f.status==="unknown"||f.status==="off")return status("运行状态待核对");
+  if(f.status==="blocked"){
+    const text=f.detail||"暂不可用";
+    return status(text.includes("单独退出")?"已单独退出，暂停":text,text.includes("退出")?"optout":"","paused");
+  }
+  if(sec==="c2cTyping")return status("没有独立触发记录");
+  if(f.status==="active"){
+    const recent=Number.isInteger(f.n7d)&&f.n7d>0?`近 7 天记录 ${f.n7d} 次`:"有近期触发记录";
+    return status(recent,"","recent");
+  }
+  return status(f.status==="idle"?"暂无近期触发记录":"运行状态待核对");
+}
+function hlModeSummary(sec,H,saved,runtime,consumers) {
+  const mode=H[sec]?.mode,prior=saved[sec]?.mode;
+  const name=k=>({off:"关",passive:"被动",heartbeat:"心跳"})[k]||"暂未读到";
+  const pending=JSON.stringify(H[sec])!==JSON.stringify(saved[sec]);
+  const isGroup=sec==="proactive",f=runtime?.features?.[sec],r=runtime?.live;
+  const modeLine=`已保存模式 · ${name(prior)}`+(pending?`　草稿 · ${name(mode)}（未保存）`:"");
+  const reason=mode==="off"?"关闭时不主动加入群聊。":mode==="heartbeat"
+    ?isGroup?"按心跳间隔检查。通过冷场、时段、频率和概率检查后，会调用一次模型，仍可能不发消息。":"早安时段按群检查，符合条件时直接发送固定问候，不调用模型。"
+    :isGroup?"群友在冷场后发言时，才考虑接话。":"早安时段有人先发言时，才考虑回应。";
+  let record="";
+  if(consumers===false || r?.gateInstalled===false||f?.status==="notInstalled")record="执行模块未就绪";
+  else if(r?.loadFailed)record="最近一次加载失败";
+  else if(!r||!f||r.stateUnknown||runtime?.probes?.gateState==="unknown")record="运行状态暂无法确认";
+  else if(saved.enabled===false)record="拟人化总开关已关";
+  else if(f.status==="off"||f.enabled===false)record="当前未启用";
+  else if(isGroup&&saved.proactive?.perGroupDailyCap===0)record="已选，因每天上限为 0 而暂停";
+  else if(isGroup&&saved.proactive?.triggerProbability===0)record="已选，因触发概率为 0 而暂停";
+  else if(f.status==="active"||f.status==="partial")record=isGroup?"有近期搭话提示记录":"有近期触发记录";
+  else if(f.status==="blocked")record="运行受限，请查看下方说明";
+  else record="暂无可确认的近期触发记录";
+  const note=mode!=="off"&&isGroup&&(pending||!record.includes("而暂停"))?(H.proactive?.perGroupDailyCap===0?"每天上限为 0，暂停触发。":H.proactive?.triggerProbability===0?"触发概率为 0，暂停触发。":""):"";
+  return `<div class="hl-mode-note" data-hl-mode-summary="${sec}" role="status">
+    <b>${esc(modeLine)}</b><p>${reason}${note?" "+note:""}</p>
+    ${mode==="heartbeat"||prior==="heartbeat"?'<p>此页不提供审批状态。</p>':""}
+    <p>已保存设置 · ${esc(record)}。${isGroup?"提示记录不代表已发到 QQ。":""}</p>
+  </div>`;
+}
 const hlSaveErr = e => (notReady(e) && (!e?.code || e.code === "not_found" || e.code === "not_implemented")) ? "功能还没开放" : hlScrub(e?.message || funErr(e));
+function hlTechSummary(tm, saved, rt) {
+  const pending = JSON.stringify(tm) !== JSON.stringify(saved);
+  const feature = rt?.features?.techMode, state = rt?.probes?.gateState;
+  const label = tm?.enabled === true ? "已开" : tm?.enabled === false ? "已关" : "状态未知";
+  const configured = tm?.enabled === true;
+  const unknown = typeof tm?.enabled !== "boolean" || !rt?.live || !feature || rt.live.stateUnknown || state === "unknown" ||
+    (typeof feature.configured === "boolean" && feature.configured !== tm.enabled);
+  let note;
+  if (pending) note = "尚未保存。下方运行记录仍对应已保存的设置。";
+  else if (unknown) note = "暂时无法确认当前运行状态，请稍后刷新。";
+  else if (state === "disabled") note = "QQ 跟进插件已禁用。";
+  else if (rt.live.gateInstalled !== true || feature.status === "notInstalled") note = "未检测到可用的执行模块。";
+  else if (!configured) note = "下一轮消息不再沿用之前的技术模式。";
+  else if (rt.live.loadFailed) note = "最近一次加载失败，尚未看到恢复记录。";
+  else if (feature.enabled === false) note = "拟人化和小脾气总开关都关着，当前不会触发。";
+  else note = "遇到技术话题时暂停玩梗和小脾气。" +
+    (tm.stickyMin === 0 ? "只对当前消息生效。" : Number.isFinite(tm.stickyMin) ? "保持 " + tm.stickyMin + " 分钟。" : "");
+  const ready = configured && !pending && !unknown && rt.live.gateInstalled === true && !rt.live.loadFailed && feature.enabled === true && feature.status !== "notInstalled" && state !== "disabled";
+  return `<div class="v4stat${ready ? " on" : ""}" role="status" data-hl-tech-summary><b>技术模式开关${label}${pending ? "（未保存）" : ""}</b><span class="faint fs">${esc(note)}</span></div>`;
+}
 VIEWS.humanlike = async (v, sub) => {
   const only = String(sub || "").startsWith("only:") ? sub.slice(5) : ""; // v4：技术模式 / 主动搭话 单独成分区
   const tab = sub === "followups" ? "followups" : "";
@@ -2785,13 +3513,13 @@ VIEWS.humanlike = async (v, sub) => {
     return;
   }
   let rtAll = (!rtWrap?.__err) ? rtWrap : null; /* HOSINO-PERSONA-RUNTIME v1 */
-  let RT = rtAll?.c2c || null;
+  let RT = rtAll?.c2c || (d.params?.c2c ? { unavailable:true } : null);
   const req = d.requires || {}; const HLS = new Set(HL_SEC.map(x => x[0]));
   const reqTop = Object.entries(req).filter(([k]) => !k.includes("=") && !HLS.has(k.split(".")[0]));
   const reqCard = sec => Object.entries(req).filter(([k]) => !k.includes("=") && k.split(".")[0] === sec);
-  const banner = d.consumers === false || reqTop.length ? `<div class="fun-warn" role="status">🚧 <b>${d.consumers === false ? "暂未生效：功能还没上线，这里只保存设置" : "部分取值有前置条件"}</b>${d.note ? `<span>${esc(scrub(d.note))}</span>` : ""}${reqTop.length ? `<ul class="hl-req">${reqTop.map(([k, t]) => `<li><code>${esc(k)}</code>：${esc(scrub(t))}</li>`).join("")}</ul>` : ""}</div>` : "";
-  const RTL = rtAll?.live; const liveBar = RTL ? `<div class="${RTL.running ? "hl-need soft" : "hl-need"}" role="status">${RTL.running ? "🟢 网关里在跑" : "🔴 最近 3 天没看到网关用这些设置"}：最近一次 ${esc(hlScrub(RTL.lastHintText || "—"))} · 近 7 天 ${esc(RTL.hints7d)} 轮带了拟人提示 · ${esc(hlScrub(RTL.scope))}</div>` : ""; /* HOSINO-PERSONA-RUNTIME v1 */
-  const RTS = { active: "🟢 在生效", idle: "⚪ 开着，最近没触发", partial: "🟡 部分生效", blocked: "🔴 开着但卡住了", off: "⚫ 没开", notInstalled: "🔴 网关没装" };
+  const banner = d.consumers === false || reqTop.length ? `<div class="fun-warn" role="status">🚧 <b>${d.consumers === false ? "执行端未就绪" : "部分取值有前置条件"}</b>${d.note ? `<span>${esc(scrub(d.note))}</span>` : ""}${reqTop.length ? `<ul class="hl-req">${reqTop.map(([k, t]) => `<li><code>${esc(k)}</code>：${esc(scrub(t))}</li>`).join("")}</ul>` : ""}</div>` : "";
+  const RTL = rtAll?.live; const liveBar = RTL ? `<div class="${RTL.running ? "hl-need soft" : "hl-need"}" role="status">${RTL.running ? "🟢 最近 3 天有提示记录" : RTL.gateInstalled===false ? "执行端未就绪" : RTL.loadFailed ? "最近一次加载失败，尚未看到恢复记录" : RTL.stateUnknown ? "设置或退出记录读取异常，暂时无法验证" : "近期没有可确认的运行记录"}：最近一次 ${esc(hlScrub(RTL.lastHintText || "—"))} · 近 7 天 ${esc(RTL.hints7d)} 轮带了拟人提示 · ${esc(hlScrub(RTL.scope))}</div>` : `<div class="hl-need" role="status">运行记录暂时不可用，无法确认设置是否已经触发。</div>`; /* HOSINO-PERSONA-RUNTIME v1 */
+  const RTS = { active: "🟢 在生效", idle: "⚪ 开着，最近没触发", partial: "🟡 部分生效", blocked: "🔴 开着但卡住了", off: "⚫ 没开", notInstalled: "🔴 执行端未就绪" };
   /* HOSINO-MORNING-STATUS v1：优先读 code/statusText。code 来自 staging/morning-20261111（notWorking / collecting）。 */
   const HL_CODE_TONE = { notWorking: "bad", collecting: "warn", active: "ok" };
   const hlFeatLabel = f => String(f.statusText || RTS[f.status] || f.status || "");
@@ -2805,37 +3533,134 @@ VIEWS.humanlike = async (v, sub) => {
     if (f.status === "active") return "ok";
     return "soft";
   };
-  const liveLine = sec => { const f = rtAll?.features?.[sec]; if (!f) return ""; const fr = f.fired, tone = hlFeatTone(f), label = hlFeatLabel(f);
+  const liveLine = sec => { const f = rtAll?.features?.[sec]; if (!f) return ""; const fr = f.fired, tone = sec==="proactive"?"soft":hlFeatTone(f), label = sec==="proactive"?"搭话提示记录":hlFeatLabel(f);
     return `<div class="${tone === "soft" ? "hl-need soft" : "hl-need " + tone}" role="status" data-hl-live="${esc(sec)}" data-hl-tone="${esc(tone)}"${f.code ? ` data-hl-code="${esc(f.code)}"` : ""}">${esc(hlScrub(label))}${fr ? ` · 近 7 天 ${esc(fr.n7)} 次${fr.lastText ? " · 最近 " + esc(hlScrub(fr.lastText)) : ""}` : ""}${(f.notes || []).length ? "<br>" + f.notes.map(x => esc(hlScrub(x))).join("<br>") : ""}${(f.blockers || []).length ? "<br>⚠️ " + f.blockers.map(x => esc(hlScrub(x))).join("<br>⚠️ ") : ""}</div>`; };
-  const head = only ? banner + liveBar : top("拟人化", "让星野更像人") + banner + liveBar + tabs;
-  const groups0 = (ss.sessions || []).map(x => ({ x, t: qqTarget(x.key) })).filter(o => o.t?.kind === "group").map(o => ({ k: "group:" + o.t.id.toLowerCase(), name: sessName(o.x) }));
-  if (tab === "followups") { const f = await api.hlFollowups().catch(() => ({ items: [] })); const it = f.items || [];
-    return paint(v, head + `<div class="faint fs" style="margin-bottom:8px">以后由技能写进来的「改天问问」事件，这里只读。${f.updatedAt ? "更新于 " + fmtTime(f.updatedAt) : ""}</div>` + (it.length ? `<div class="list">${it.map(x => `<div class="row"><div class="grow"><div class="t">${esc(x.topic || "（没写事件）")}</div><div class="d">${esc([x.name || (x.person ? funName(x.person) : ""), x.group ? funGroupName(String(x.group).startsWith("group:") ? String(x.group).toLowerCase() : "group:" + String(x.group).toLowerCase(), groups0) : "私聊"].filter(Boolean).join(" · "))}</div><div class="d">${esc(["记下 " + (x.createdAt ? fmtTime(x.createdAt) : "—"), "该问 " + (x.dueAt ? fmtTime(x.dueAt) : "—")].join(" · "))}</div></div>${x.askedAt ? `<span class="pill ok" title="${esc(fmtTime(x.askedAt))}">已问 ${esc(fmtTime(x.askedAt))}</span>` : `<span class="pill">还没问</span>`}</div>`).join("")}</div>` : `<div class="card empty"><b>🗓️</b>还没有待追问的事件</div>`)); }
-  const groups = (ss.sessions || []).map(x => ({ x, t: qqTarget(x.key) })).filter(o => o.t?.kind === "group").map(o => ({ k: "group:" + o.t.id.toLowerCase(), name: sessName(o.x) }));
-  const H0 = c2cEnsure(JSON.parse(JSON.stringify(d.params || {}))); let H = JSON.parse(JSON.stringify(H0)); const sug = d.suggestions?.quirkPhrases || [];
+  const head = only ? banner : top("拟人化", "让星野更像人") + banner + liveBar + tabs;
+  // Only keys accepted by the group settings API. A QQ file-delivery DM is also named group:c2c.
+  const groups0 = [];
+  for (const row of ss.sessions || []) {
+    const id = /(?:^|:)qqbot:(?:[^:]+:)?group:([a-f0-9]{32})$/i.exec(row.key || "")?.[1];
+    if (id) groups0.push({ k:"group:" + id.toLowerCase(), name:sessName(row) });
+  }
+  if (tab === "followups") {
+    const root = paint(v, head + '<div data-followup-list aria-live="polite"></div>');
+    const host = root.querySelector("[data-followup-list]");
+    async function loadFollowups() {
+      host.innerHTML = '<div class="skel" style="height:90px"></div>';
+      try {
+        const f = await api.hlFollowups();
+        if (!Array.isArray(f?.items)) throw new Error("invalid followup response");
+        const row = x => {
+          const source = x.group ? funGroupName(String(x.group).startsWith("group:") ? String(x.group).toLowerCase() : "group:" + String(x.group).toLowerCase(),groups0) : "私聊";
+          const times = [x.groupAt && "群聊提示 " + fmtTime(x.groupAt), x.privateAt && "私聊提示 " + fmtTime(x.privateAt)].filter(Boolean);
+          const state = times.length ? times.join(" · ") : x.askedAt ? "历史追问标记 " + fmtTime(x.askedAt) : "暂无提示记录";
+          return `<div class="row"><div class="grow"><div class="t">${esc(x.event || x.topic || "（未记录事件）")}</div>
+            <div class="d">${esc([x.name || (x.person ? funName(x.person) : ""),source].filter(Boolean).join(" · "))}</div>
+            <div class="d">${esc(["记下 " + (x.createdAt ? fmtTime(x.createdAt) : "—"),"到期 " + (x.dueAt ? fmtTime(x.dueAt) : "—")].join(" · "))}</div>
+            <div class="d" data-followup-status>${esc(state)}</div></div></div>`;
+        };
+        host.innerHTML = `<div class="toolbar"><button type="button" class="btn sm" data-followup-refresh>刷新记录</button></div><div class="faint fs" style="margin:0 0 10px">只读。提示记录仅表示网关曾提醒模型追问，无法确认是否已发到 QQ。${f.updatedAt ? " 更新于 " + esc(fmtTime(f.updatedAt)) : ""}</div>`
+          + (f.items.length ? `<div class="list">${f.items.map(row).join("")}</div>` : '<div class="card empty"><b>🗓️</b>还没有待追问的事件</div>');
+        host.querySelector("[data-followup-refresh]").onclick = loadFollowups;
+      } catch (e) {
+        if (e.status === 401) return;
+        host.innerHTML = '<div class="card empty" role="alert">暂时无法读取待追问记录。<br><button type="button" class="btn" data-followup-retry>重新读取</button></div>';
+        host.querySelector("[data-followup-retry]").onclick = loadFollowups;
+      }
+    }
+    return loadFollowups();
+  }
+
+  const groups = groups0;
+  const H0 = c2cEnsure(JSON.parse(JSON.stringify(d.params || {}))); let H = JSON.parse(JSON.stringify(H0));
+  const hlxHas = k => [d.params, d.defaults].some(o => !!o && typeof o === "object" && Object.prototype.hasOwnProperty.call(o, k));
+  const hlxOk = new Set(HLX_KEYS.filter(hlxHas)); // 后台已经认识的新键
+  const hlxRow = (k, label) => { const ok = hlxOk.has(k), on = ok && H[k]?.enabled === true;
+    return `<label class="switchrow ${ok ? "" : "dim"}"><div class="grow"><b>${esc(label)}</b>${ok ? "" : `<div class="faint fs">${HLX_OFF}</div>`}</div><span class="switch"><input type="checkbox" data-hlx="${k}" ${on ? "checked" : ""} ${ok ? "" : "disabled"} aria-label="${esc(label)}"><i></i></span></label>`; };
+  const hlxGeneral = hlxOk.has("lexiconStyle") && [d.params, d.defaults].some(o => Number.isInteger(o?.lexiconStyle?.maxGeneral));
+  const sharedOn = value => HLX_APPLY.some(k => hlxOk.has(k) && value[k]?.enabled === true);
+  const setSharedKey = (k,on) => {
+    if (hlxOk.has(k)) H[k] = { ...H[k], enabled:on };
+  };
+  function setShared(on) {
+    // A round trip before saving must preserve even asymmetric legacy values.
+    if (!on || sharedOn(H0)) {
+      for (const k of HLX_APPLY) setSharedKey(k,on && H0[k]?.enabled===true);
+    } else {
+      // Choose the legacy alias that grants no additional lab scope by default.
+      setSharedKey(hlxOk.has("applyToMain") ? "applyToMain" : "applyToPrivate",true);
+    }
+  }
+  function sharedRules() {
+    const main=hlxOk.has("applyToMain"), priv=hlxOk.has("applyToPrivate");
+    const enabled=sharedOn(H), sharedLab=priv && H.applyToPrivate?.enabled===true;
+    const companion=H.enabled===true&&H.c2c?.enabled===true;
+    const switchBox = (key,label,on,locked) =>
+      `<span class="switch"><input type="checkbox" aria-label="${label}" data-hl-shared="${key}" ${on?"checked":""} ${locked?"disabled":""}><i></i></span>`;
+    const linkNote = companion
+      ? "私聊陪伴已选。关闭此项后，实验室仍可通过陪伴使用主人私聊。还需在实验室启用主人私聊。"
+      : "还需在实验室启用主人私聊。关闭这项不会关闭常驻规则。";
+    return `<div class="card form fun-sec ${enabled?"":"off"}">
+      <label class="switchrow"><div class="grow"><b>主会话和 QQ 私聊的常驻规则</b>
+      <div class="faint fs">主会话与私聊共用口癖等常驻规则，需开启拟人化。陪伴行为另行设置。${!main&&!priv?HLX_OFF:!main?"当前版本开启常驻也会允许实验室使用主人私聊。":""}</div></div>
+      ${switchBox("rules","主会话和 QQ 私聊的常驻规则",enabled,!main&&!priv)}</label>
+      ${main&&priv?`<label class="switchrow ${enabled?"":"dim"}"><div class="grow"><b>同时允许实验室使用主人私聊</b>
+      <div class="faint fs">${linkNote}</div></div>${switchBox("lab","常驻规则允许实验室使用主人私聊",sharedLab,!enabled)}</label>`:""}
+      <div class="hl-jump-line hl-scope-links">${hlLink("c2c","私聊陪伴设置")}<a href="#/persona#conversation-lab">实验室使用范围</a></div>
+    </div>`;
+  }
+
+  const hlxHtml = () => `<div class="section" id="hlsec-daily">日常状态</div>`
+    + HLX.map(x => `<div id="hlsec-${esc(x.key)}" class="card form fun-sec ${hlxOk.has(x.key) && H[x.key]?.enabled === true ? "" : "off"}"><div class="switchrow" style="padding-bottom:0"><div class="grow"><b>${esc(x.title)}</b><div class="faint fs">${esc(x.blurb)}</div></div></div>${hlxRow(x.key, "开启")}${x.key === "lexiconStyle" && hlxGeneral ? ctl(x.key, ["maxGeneral", "每轮最多提示常驻语气", "n", 0, 10, "条"]) : ""}</div>`).join("")
+    ;
+  const sug = d.suggestions?.quirkPhrases || [];
   const sw = (attr, on, lab = "") => `<span class="switch"><input type="checkbox" ${attr} ${on ? "checked" : ""} ${lab ? `aria-label="${esc(lab)}"` : ""}><i></i></span>`;
   const ctl = (sec, [k, l, t, a, b2, unit]) => { const val = H[sec]?.[k], at = `data-hs="${sec}" data-k="${k}"`;
-    const dim = (sec === "morning" && k === "heartbeatHour" && H.morning?.mode !== "heartbeat") || sec === "proactive" && ((k === "heartbeatIntervalMin" && H.proactive.mode !== "heartbeat") || (k !== "mode" && k !== "heartbeatIntervalMin" && H.proactive.mode === "off"));
+    const techOff = !H.techMode?.enabled;
+    const dim = (sec === "morning" && k === "heartbeatHour" && H.morning?.mode !== "heartbeat") || sec === "proactive" && ((k === "heartbeatIntervalMin" && H.proactive.mode !== "heartbeat") || (k !== "mode" && k !== "heartbeatIntervalMin" && H.proactive.mode === "off"))
+      || (sec === "techMode" && k !== "enabled" && techOff) || (sec === "dontKnow" && k === "inTechMode" && techOff) || (sec === "opinion" && k === "techDisagree" && techOff)
+      || (sec === "playGuard" && k === "windowMin" && !H.playGuard?.enabled); /* HOSINO-HUMANLIKE-FUN7 v1 */
     const wrap = (inner, cls = "field") => `<div class="${cls} ${dim ? "dim" : ""}">${inner}</div>`;
     if (t === "b") return `<label class="switchrow ${dim ? "dim" : ""}"><div class="grow"><b>${esc(l)}</b></div>${sw(at, val)}</label>`;
     if (t === "n") return wrap(`<label><span>${esc(l)}</span><div class="inrow"><input class="input" type="number" min="${a}" max="${b2}" step="1" inputmode="numeric" value="${esc(val ?? "")}" ${at} data-min="${a}" data-max="${b2}" data-int="1"><span class="faint">${esc(unit)}（${a}–${b2}）</span></div></label>`);
     if (t === "p") return wrap(`<label><span>${esc(l)} <b class="tnum">${Math.round((val ?? 0) * 1000) / 10}%</b></span><div class="inrow"><input class="input" type="number" min="0" max="1" step="0.001" inputmode="decimal" value="${esc(val ?? "")}" ${at} data-min="0" data-max="1"><span class="faint">0–1</span></div></label>`);
     if (t === "hr") return wrap(`<label><span>${esc(l)}</span><select class="input" ${at}>${Array.from({ length: (b2 ?? 23) - (a ?? 0) + 1 }, (_, h0) => h0 + (a ?? 0)).map(h => `<option value="${h}" ${h === val ? "selected" : ""}>${String(h).padStart(2, "0")}:00</option>`).join("")}</select></label>`);
     if (t === "ph") return wrap(`<label><span>${esc(l)}</span><input class="input" maxlength="20" value="${esc(val ?? "")}" ${at} data-ph="1" autocomplete="off"></label>`);
-    if (t === "seg") { const rk = o => `${sec}.${k}=${o}`, hb = o => o === "heartbeat" && !!req[rk(o)], cur = req[rk(val)] || "";
-      return wrap(`<span>${esc(l)}</span><div class="seg hl-seg" role="radiogroup">${a.map(([o, ol]) => `<button type="button" role="radio" aria-pressed="${val === o}" data-seg="${sec}" data-k="${k}" data-o="${o}">${esc(ol)}${hb(o) ? " · 需另行批准" : ""}</button>`).join("")}</div>${cur ? (val === "heartbeat" ? `<div class="hl-need">⚠️ 需另行批准：${esc(scrub(cur))}</div>` : `<div class="hl-need soft">ℹ️ ${esc(scrub(cur))}</div>`) : ""}`); }
+    if (t === "txt") return wrap(`<label><span>${esc(l)}</span><input class="input" maxlength="${a}" value="${esc(val ?? "")}" ${at} data-txt="${a}" autocomplete="off"><span class="faint fs">1–${a} 字，一行</span></label>`); /* HOSINO-HUMANLIKE-FUN7 v1 */
+    if (t === "seg") {
+      const modeControl=(sec==="proactive"||sec==="morning")&&k==="mode";
+      const info=modeControl?hlModeSummary(sec,H,H0,rtAll,d.consumers):req[`${sec}.${k}=${val}`];
+      const active=a.findIndex(([option])=>option===val);
+      const sectionTitle=SECS.find(row=>row[0]===sec)?.[1]||"";
+      const radios=a.map(([option,label],idx)=>`<button type="button" role="radio" aria-checked="${val===option}" tabindex="${idx===Math.max(active,0)?0:-1}" data-seg="${sec}" data-k="${k}" data-o="${option}">${esc(label)}</button>`).join("");
+      return wrap(`<span>${esc(l)}</span><div class="seg hl-seg" role="radiogroup" aria-label="${esc([sectionTitle,l].join(" · "))}">${radios}</div>${modeControl?info:info?`<div class="hl-need soft">${esc(scrub(info))}</div>`:""}`);
+    }
     if (t === "tags") { const list = val || [], used = new Set(list.map(hlKey));
       return wrap(`<span>${esc(l)} <span class="faint fs">（${list.length} / ${a}，每条最多 ${b2} 字）</span></span><div class="tags">${list.map((x, i) => `<span class="tag">${esc(x)}<button type="button" data-tagdel="${sec}" data-k="${k}" data-i="${i}" aria-label="删除 ${esc(x)}">✕</button></span>`).join("") || `<span class="faint fs">还没有</span>`}</div>
         ${list.length < a ? `<div class="inrow"><input class="input" maxlength="${b2}" placeholder="输入后按回车添加" data-tagin="${sec}" data-k="${k}" data-max="${a}" autocomplete="off" style="flex:1;min-width:0"><button type="button" class="btn sm" data-tagadd="${sec}" data-k="${k}">添加</button></div>` : ""}
         ${sec === "quirk" && k === "phrases" && sug.length ? `<div class="hl-sug">建议：${sug.map(x => `<button type="button" class="chip" data-sug="${esc(x)}" ${used.has(hlKey(x)) || list.length >= a ? "disabled" : ""}>＋ ${esc(x)}</button>`).join("")}</div>` : ""}`); }
     return ""; };
   const secCard = ([sec, t, desc, fs]) => { const on = sec === "proactive" ? H.proactive.mode !== "off" : sec === "sensitive" ? true : H[sec]?.enabled;
-    return `<div class="section">${esc(t)} <span class="faint fs" style="font-weight:400">${esc(desc)}</span></div><div class="card form fun-sec ${on ? "" : "off"}">${fs.map(f => ctl(sec, f)).join("")}${sec === "robotBit" ? `<div class="hl-fixed">🔒 有人认真问是不是真人时一律如实回答，不受开关影响</div>` : ""}${reqCard(sec).map(([, t]) => `<div class="hl-need soft">ℹ️ ${esc(scrub(t))}</div>`).join("")}${liveLine(sec)}<div class="fun-reset"><button type="button" class="btn sm" data-hreset="${sec}">↺ 恢复默认…</button></div></div>`; };
+    return `<div class="section" id="hlsec-${esc(sec)}">${esc(t)} <span class="faint fs" style="font-weight:400">${esc(desc)}</span></div><div class="card form fun-sec ${on ? "" : "off"}">${fs.map(f => ctl(sec, f)).join("")}${sec === "robotBit" ? `<div class="hl-fixed">🔒 有人认真问是不是真人时一律如实回答，不受开关影响</div>` : ""}${reqCard(sec).map(([, t]) => `<div class="hl-need soft">ℹ️ ${esc(scrub(t))}</div>`).join("")}${liveLine(sec)}<div class="fun-reset"><button type="button" class="btn sm" data-hreset="${sec}">↺ 恢复默认…</button></div></div>`; };
   const KINDS = { all: "全部", ...HL_FEAT };
-  let c2cOpen = new Set();
-  const c2cRemember = () => { const box = root.querySelector("#c2c"); if (!box) return; c2cOpen = new Set([...box.querySelectorAll("details.c2c-more[open]")].map(el => el.dataset.c2cMore)); };
-  const c2cSw = (sec, k, on, lab) => `<span class="switch"><input type="checkbox" data-c2c-sec="${sec}" data-c2c-k="${k}" ${on ? "checked" : ""} aria-label="${esc(lab)}"><i></i></span>`;
-  const c2cPill = sec => { const f = RT?.features?.[sec]; if (!f) return ""; const tip = [f.text, f.detail, f.last ? "上次 " + f.last : "", f.n7d != null && f.n7d > 0 ? "近 7 天 " + f.n7d + " 次" : ""].filter(Boolean).join(" · "); return ` <span class="pill ${c2cStatusClass(f.status)}" title="${esc(hlScrub(tip))}">${esc(hlScrub(f.text || ""))}</span>`; };
+  let c2cOpen = new Set(v?.__hlOpen || ["c2cProactive"]);
+  const c2cRemember = () => {
+    const box = root.querySelector("#c2c"); if (!box) return;
+    c2cOpen = new Set([...box.querySelectorAll("details.c2c-more[open]")].map(el => el.dataset.c2cMore));
+    if (v?.dataset) v.__hlOpen = [...c2cOpen];
+  };
+  const c2cSw = (sec, k, on, lab) => `<span class="switch"><input type="checkbox" data-c2c-sec="${sec}" data-c2c-k="${k}" ${on ? "checked" : ""} aria-label="${esc(lab)}"${k==="enabled"?' aria-describedby="hl-status-'+sec+'"':""}><i></i></span>`;
+  const c2cPill = sec => {
+    const f=RT?.features?.[sec];
+    const state=privateChoice(sec,H,H0,RT,d.c2cConsumers);
+    const tooltip=[f?.detail,f?.last?"上次 "+f.last:""].filter(Boolean).join(" · ");
+    return `<span class="hl-choice-state" data-c2c-status="${sec}" data-tone="${state.tone}" role="status" id="hl-status-${sec}"${tooltip&&!state.tone?' title="'+esc(hlScrub(tooltip))+'"':""}>${esc(hlScrub(state.text))}</span>`;
+  };
+  const c2cJump=sec=>{
+    const {jump}=privateChoice(sec,H,H0,RT,d.c2cConsumers);
+    const label={c2c:"前往私聊陪伴总开关",master:"前往拟人化总开关",followup:"前往追问近况",optout:"查看退出名单"}[jump];
+    return `<div class="hl-jump-line" data-c2c-jump="${sec}">${label?hlLink(jump,label):""}</div>`;
+  };
   const c2cNum = (sec, k, lab, unit) => { const r = C2C_RANGE[sec][k], isMs = C2C_MS.has(k), val = H[sec][k], view = isMs ? c2cMsView(val) : val, mn = isMs ? c2cMsView(r[0]) : r[0], mx = isMs ? c2cMsView(r[1]) : r[1];
     return `<div class="field"><label><span>${esc(lab)}</span><div class="inrow"><input class="input" type="number" min="${mn}" max="${mx}" step="${isMs ? "0.1" : "1"}" inputmode="${isMs ? "decimal" : "numeric"}" value="${esc(view ?? "")}" data-c2c-sec="${sec}" data-c2c-k="${k}" data-c2c-unit="${isMs ? "ms" : "n"}" data-min="${r[0]}" data-max="${r[1]}" aria-label="${esc(lab)}"><span class="faint">${esc(unit)}（${mn}–${mx}）</span></div></label></div>`; };
   const c2cHr = (sec, k, lab) => `<div class="field"><label><span>${esc(lab)}</span><select class="input" data-c2c-sec="${sec}" data-c2c-k="${k}" data-c2c-unit="hr" aria-label="${esc(lab)}">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === H[sec][k] ? "selected" : ""}>${String(h).padStart(2, "0")}:00</option>`).join("")}</select></label></div>`;
@@ -2843,51 +3668,205 @@ VIEWS.humanlike = async (v, sub) => {
   const c2cReset = sec => `<div class="fun-reset"><button type="button" class="btn sm" data-c2c-reset="${sec}">↺ 恢复默认…</button></div>`;
   const c2cHtml = () => {
     if (only || tab === "followups") return "";
-    if (!RT) return `<div class="section" id="c2c-sec">私聊（只对管理员）</div><div class="card empty" id="c2c" data-c2c="unavailable"><b>🛠</b>功能还没开放<div class="faint fs" style="margin-top:8px">过一会儿再试一次，或者看看后台是不是还没上这个功能。</div><div style="margin-top:12px"><button type="button" class="btn" data-c2cretry>再试一次</button></div></div>`;
-    const localOpt = Object.entries(H.optOut || {}).some(([id, a]) => (a || []).includes("all") && funName(id) === "管理员");
-    const optedOut = !!(RT.optedOut || localOpt);
+    if (!RT) return `<div class="section" id="hlsec-c2c">私聊陪伴</div><span id="hlsec-c2cProactive"></span><div class="card empty" id="c2c" data-c2c="unavailable"><b>🛠</b>功能还没开放<div class="faint fs" style="margin-top:8px">过一会儿再试一次，或者看看后台是不是还没上这个功能。</div><div style="margin-top:12px"><button type="button" class="btn" data-c2cretry>再试一次</button></div></div>`;
+    const optedOut = !!RT.optedOut;
     const banners = [];
-    if (optedOut) banners.push(`<div class="c2c-banner c2c-optout" role="status">管理员在退出名单里（退出了全部拟人效果），私聊这些都先不生效。下面的开关还能改，会记住你保存的状态，但要先把她移出退出名单，才会真正跑起来。</div>`);
-    if (d.c2cConsumers === false || RT.installed === false) banners.push(`<div class="c2c-banner" role="status">网关补丁还没上线，这里的设置暂时只保存。</div>`);
+    if (RT.unavailable) banners.push(`<div class="c2c-banner" role="status">暂时读不到私聊运行记录。可编辑已保存的设置，当前是否触发还无法确认。</div>`);
+    if (!H.enabled) banners.push(`<div class="c2c-banner" role="status">拟人化总开关已关，私聊陪伴已暂停。${hlLink("master","前往拟人化总开关")}</div>`);
+    if (optedOut) banners.push(`<div class="c2c-banner c2c-optout" role="status">主人已退出全部拟人效果。保留的私聊选择目前暂停。${hlLink("optout","查看退出名单")}</div>`);
+    if (d.c2cConsumers === false || RT.installed === false) banners.push(`<div class="c2c-banner" role="status">未检测到已启用的私聊陪伴模块。设置仍可保存。</div>`);
     if (RT.techUntil) banners.push(`<div class="c2c-banner c2c-tech" role="status">技术模式中，到 ${esc(hlScrub(RT.techUntil))}结束</div>`);
-    if (RT.errors7d > 0) banners.push(`<div class="c2c-banner" role="status">近 7 天有 ${esc(String(RT.errors7d))} 条报错，<a href="#/system#audit">看日志</a></div>`);
+    if (RT.errors7d > 0) banners.push(`<div class="c2c-banner" role="status">近 7 天有 ${esc(String(RT.errors7d))} 条报错，<a href="#/logs/audit">看审计与诊断</a></div>`);
     if (RT.proactive?.resumePending) banners.push(`<div class="c2c-banner c2c-info" role="status">已请求恢复，1 分钟内生效</div>`);
-    const dim = !H.c2c?.enabled;
-    const card = (sec, desc, extra = "", more = "") => `<div class="card form c2c-card ${dim && sec !== "c2c" ? "c2c-dim" : ""}"><label class="switchrow"><div class="grow"><b>${esc(C2C_TITLE[sec])}</b>${c2cPill(sec)}<div class="faint fs">${desc}</div></div>${c2cSw(sec, "enabled", !!H[sec].enabled, C2C_TITLE[sec])}</label>${extra}${more ? c2cMore(sec, more) : ""}${c2cReset(sec)}</div>`;
-    const pr = RT.proactive || {};
-    let proExtra = `<p class="c2c-note">QQ 官方对主动消息有额度，具体额度没实测过；如果 QQ 连续两次拒发，会自动停 2 小时（页面会显示）。</p>`;
-    if (pr.circuit?.open) proExtra += `<div class="c2c-blocked" role="status"><span>QQ 连续拒发，${esc(hlScrub(pr.circuit.until || "过一会儿"))}前暂停</span></div>`;
-    if (pr.paused && !pr.resumePending) proExtra += `<div class="c2c-blocked" role="status"><span>${esc(hlScrub(RT.features?.c2cProactive?.detail || "连着几次没回，已暂停"))}</span><button type="button" class="btn" data-c2c-resume>恢复</button></div>`;
-    const followNote = `<p class="c2c-note">私聊里问过的事，群里那边可能还不知道，可能会在群里再问一次。${H.followup?.enabled === false ? "上面的「追问近况」没开时，私聊里也没有可问的事。" : ""}</p>`;
-    return `<div class="section" id="c2c-sec">私聊（只对管理员） <span class="faint fs" style="font-weight:400">只在和管理员的私聊里生效，不进各个群的覆盖</span></div><div id="c2c" data-c2c="ok">${banners.join("")}
-      <div class="card form c2c-card"><label class="switchrow"><div class="grow"><b>只对管理员的私聊拟人</b><div class="faint fs">关掉之后，下面各项都不跑，但还可以改。</div></div>${c2cSw("c2c", "enabled", !!H.c2c.enabled, "只对管理员的私聊拟人")}</label>${c2cMore("c2c", `<label class="switchrow"><div class="grow"><b>技术模式时也一起关掉</b><div class="faint fs">管理员切到技术模式时，私聊这些也先停。</div></div>${c2cSw("c2c", "respectTechMode", !!H.c2c.respectTechMode, "技术模式时也一起关掉")}</label>`)}${c2cReset("c2c")}</div>
-      ${card("c2cMerge", "管理员连着发好几条时，先等一等再一次性回。时间在这里用「秒」，保存时按毫秒交给后台。", "", c2cNum("c2cMerge", "minMs", "最短等待", "秒") + c2cNum("c2cMerge", "maxMs", "最长等待", "秒") + c2cNum("c2cMerge", "totalMs", "合计最多等", "秒"))}
+    const card = (sec,desc,extra="",more="") => `<div id="hlsec-${esc(sec)}" class="card form c2c-card">
+      <label class="switchrow"><div class="grow"><b>${esc(C2C_TITLE[sec])}</b>${c2cPill(sec)}<div class="faint fs">${desc}</div></div>${c2cSw(sec,"enabled",!!H[sec].enabled,C2C_TITLE[sec])}</label>
+      ${c2cJump(sec)}${extra}<div class="hl-card-actions">${more?c2cMore(sec,more):""}${c2cReset(sec)}</div></div>`;
+    const pr=RT.proactive||{};
+    let proExtra='<p class="c2c-note">QQ 可能限制主动消息。连续两次拒发会暂停 2 小时。</p>';
+    if(pr.circuit?.open)proExtra+=`<div class="c2c-blocked" role="status"><span>QQ 连续拒发，${esc(hlScrub(pr.circuit.until || "过一会儿"))}前暂停</span></div>`;
+    if(pr.paused&&!pr.resumePending)proExtra+=`<div class="c2c-blocked" role="status"><span>连续未获回复，已暂停主动消息。</span><button type="button" class="btn" data-c2c-resume>恢复</button></div>`;
+    const followNote=`<p class="c2c-note" data-hl-follow-note>${followContext()}</p>`;
+    return `<div class="section" id="c2c-sec">私聊陪伴</div>
+      <div class="hl-scope-context"><span>只影响主人私聊的六项陪伴行为。常驻规则和实验室有各自的使用范围。</span>
+      <nav aria-label="其他私聊设置">${hlLink("private","常驻规则")}<a href="#/persona#conversation-lab">拟人化实验室</a></nav></div>
+      <div id="c2c" data-c2c="${RT.unavailable?"unverified":"ok"}">${banners.join("")}
+      ${card("c2c","关闭时保留子项选择。开启后，还需满足每一项的运行条件。","","<label class=\"switchrow\"><div class=\"grow\"><b>技术模式下暂停部分陪伴行为</b><div class=\"faint fs\">暂停接续群聊、追问和主动搭话。</div></div>"+c2cSw("c2c","respectTechMode",!!H.c2c.respectTechMode,"技术模式下暂停部分陪伴行为")+"</label>")}
+      ${card("c2cMerge", "连续收到几条消息时，稍等片刻再一起回复。", "", c2cNum("c2cMerge", "minMs", "最短等待", "秒") + c2cNum("c2cMerge", "maxMs", "最长等待", "秒") + c2cNum("c2cMerge", "totalMs", "合计最多等", "秒"))}
       ${card("c2cClosing", "对话收尾时，不再把同一句结束语用一遍。", "", c2cNum("c2cClosing", "windowMin", "算同一轮的时间窗口", "分钟") + `<label class="switchrow"><div class="grow"><b>给模型一个收尾提示</b></div>${c2cSw("c2cClosing", "hint", !!H.c2cClosing.hint, "给模型一个收尾提示")}</label>`)}
-      ${card("c2cTyping", "开：管理员一发消息就显示「对方正在输入…」，等她连发完的这段时间也显示。关：和现在一样，星野开始回复时才显示（那是 QQ 插件自带的，这个开关关不掉它）。")}
+      ${card("c2cTyping", "收到消息就显示「对方正在输入…」。关闭后仍保留 QQ 自带的回复提示。")}
       ${card("c2cContinuity", "私聊里能接上刚才在群里说过的话。", "", c2cNum("c2cContinuity", "lookbackMin", "往回看多久", "分钟") + c2cNum("c2cContinuity", "maxLines", "最多带几句群里的话", "句"))}
       ${card("c2cFollowup", "私聊里也会追问近况。", followNote)}
-      ${card("c2cProactive", "凉了很久之后，偶尔主动找管理员说一句。免打扰按新加坡时间。", proExtra, c2cNum("c2cProactive", "quietThresholdMin", "安静多久才考虑找她", "分钟") + c2cNum("c2cProactive", "minIntervalMin", "两次至少间隔", "分钟") + c2cNum("c2cProactive", "dailyCap", "每天最多", "次") + c2cHr("c2cProactive", "quietHoursStart", "免打扰开始（新加坡时间）") + c2cHr("c2cProactive", "quietHoursEnd", "免打扰结束（新加坡时间）") + c2cNum("c2cProactive", "checkEveryMin", "多久检查一次", "分钟") + c2cNum("c2cProactive", "pauseAfterUnanswered", "连着几次没回就停", "次") + `<label class="switchrow"><div class="grow"><b>必须有理由</b></div>${c2cSw("c2cProactive", "requireReason", !!H.c2cProactive.requireReason, "必须有理由")}</label>`)}
+      ${card("c2cProactive", "安静一段时间后，偶尔主动找管理员说句话。免打扰按新加坡时间。", proExtra, c2cNum("c2cProactive", "quietThresholdMin", "安静多久才考虑找她", "分钟") + c2cNum("c2cProactive", "minIntervalMin", "两次至少间隔", "分钟") + c2cNum("c2cProactive", "dailyCap", "每天最多", "次") + c2cHr("c2cProactive", "quietHoursStart", "免打扰开始（新加坡时间）") + c2cHr("c2cProactive", "quietHoursEnd", "免打扰结束（新加坡时间）") + c2cNum("c2cProactive", "checkEveryMin", "多久检查一次", "分钟") + c2cNum("c2cProactive", "pauseAfterUnanswered", "连着几次没回就停", "次") + `<label class="switchrow"><div class="grow"><b>必须有理由</b></div>${c2cSw("c2cProactive", "requireReason", !!H.c2cProactive.requireReason, "必须有理由")}</label>`)}
     </div>`;
   };
-  const draw = () => { const y = scrollY; c2cRemember();
-    root.querySelector("#hf").innerHTML = only ? SECS.map(secCard).join("") : `<div class="card form"><label class="switchrow"><div class="grow"><b>拟人化总开关</b><div class="faint fs">关掉后下面所有效果都不生效（技术模式除外，它只负责关效果）</div></div>${sw(`data-ht="enabled"`, H.enabled)}</label>
-        <label class="field"><span>群友一句话退出全部拟人效果的口令</span><input class="input" maxlength="20" value="${esc(H.optOutPhrase ?? "")}" data-ht="optOutPhrase" autocomplete="off"></label><div class="faint fs">所有口令 1–20 字，不能重复，也不能和小脾气的口令重复。</div></div>
-      ${SECS.map(secCard).join("")}
-      <div class="section">各个群</div><div class="card form"><div class="list flat">${groups.map(g => g.k).concat(Object.keys(H.perGroup || {}).filter(k => !groups.some(g => g.k === k))).map(gk => { const c = H.perGroup?.[gk], nm = funGroupName(gk, groups);
-        return `<div class="fun-g"><div class="row"><div class="grow"><div class="t">${esc(nm)}</div><div class="d">${c ? "单独设置" + (Object.keys(c).filter(k => k !== "enabled" && c[k] === false).length ? ` · 关了 ${Object.keys(c).filter(k => k !== "enabled" && c[k] === false).map(k => HL_FEAT[k]).join("、")}` : "") : "跟随总开关"}</div></div>${c ? `<button type="button" class="btn sm" data-hgunset="${esc(gk)}">恢复默认</button>` : ""}${sw(`data-hg="${esc(gk)}"`, c ? c.enabled !== false : true, nm)}</div>
-          ${c ? `<details class="fun-ov"><summary>这个群单独关掉某些功能</summary><div class="fun-ovs">${Object.entries(HL_FEAT).map(([f, t]) => `<label class="tg">${sw(`data-hgf="${esc(gk)}" data-f="${f}"`, c[f] !== false, t)}${esc(t)}</label>`).join("")}</div></details>` : ""}</div>`; }).join("") || `<div class="faint">还没有群会话</div>`}</div></div>
-      <div class="section">退出名单 <span class="faint fs" style="font-weight:400">这些人不会收到拟人效果</span></div>
-      <div class="card form"><div class="list flat">${Object.entries(H.optOut || {}).filter(([, a]) => a).map(([id, a]) => `<div class="row fun-opt"><div class="grow"><div class="t">${esc(funName(id))}</div><div class="d mono">${esc(shortId(id))}</div><div class="chips">${Object.entries(KINDS).map(([k, t]) => `<button type="button" class="chip" aria-pressed="${a.includes(k)}" data-hopt="${esc(id)}" data-kind="${k}" ${k !== "all" && a.includes("all") ? "disabled" : ""}>${t}</button>`).join("")}</div></div><button type="button" class="btn sm" data-hoptdel="${esc(id)}">移出</button></div>`).join("") || `<div class="faint fs">还没有人退出</div>`}</div>
-        <div class="inrow wrap" style="margin-top:8px"><input class="input" id="hnoid" placeholder="群友的 32 位 openid" autocomplete="off" style="flex:1;min-width:200px"><button type="button" class="btn sm" data-hoptadd>加入（退出全部）</button></div></div>${c2cHtml()}`;
-    root.querySelector("#hsb").hidden = !Object.keys(changes()).length; scrollTo(0, y); };
+  const hlPanes = [
+    ["scope", "适用范围", [["private","主会话与私聊"],["groups","按群设置"],["optout","退出名单"]]],
+    ["private", "私聊陪伴", [["c2c","总开关"],["c2cMerge","连发合并"],["c2cClosing","收尾"],["c2cTyping","打字节奏"],["c2cContinuity","接续群聊"],["c2cFollowup","私聊追问"],["c2cProactive","主动找我"]]],
+    ["chat", "说话方式", [["opinion","有主见"],["dontKnow","坦诚回答"],["quirk","口癖"],["sensitive","敏感话题"]]],
+    ["group", "群聊互动", [["followup","追问近况"],["mood","察觉情绪"],["protect","护短"],["morning","早安"],["robotBit","人机梗"],["mbti","猜 MBTI"]]],
+    ["daily", "日常状态", HLX.map(x=>[x.key,x.title])],
+    ["play", "玩梗设置", [["hackerBit","假装黑客"],["terseReply","惜字如金"],["stubborn","嘴硬"],["playGuard","安全锁"]]],
+  ];
+  const hlLink = (key, title) => `<a href="#/persona#humanlike/${esc(key)}" data-hljump="${esc(key)}">${esc(title)}</a>`;
+  let activePane = hlPanes.some(([key])=>key===v?.dataset?.hlCurrent) ? v.dataset.hlCurrent : "scope";
+  const showPane = key => {
+    if (only || !hlPanes.some(([id])=>id===key)) return;
+    activePane = key;
+    if (v?.dataset) v.dataset.hlCurrent = key;
+    root.querySelectorAll("[data-hl-show]").forEach(el=>el.setAttribute("aria-pressed",String(el.dataset.hlShow===key)));
+    root.querySelectorAll("[data-hl-pane]").forEach(el=>{el.hidden=el.dataset.hlPane!==key;});
+  };
+  const groupDetails = new Set();
+  const exitPhrase=()=>`<label class="field"><span>群友一句话退出全部拟人效果的口令</span><input class="input" maxlength="20" value="${esc(H.optOutPhrase ?? "")}" data-ht="optOutPhrase" autocomplete="off"></label><div class="faint fs">所有口令 1–20 字，不能重复，也不能和小脾气的口令重复。</div>`;
+  const scopes = () => {
+    const groupKeys=[...new Set([...groups.map(g=>g.k),...Object.keys(H.perGroup || {}).filter(k=>/^group:[a-f0-9]{32}$/.test(k))])];
+    return `<div class="section" id="hlsec-private">主会话与 QQ 私聊</div>${sharedRules()}
+      <div class="section" id="hlsec-groups">按群设置</div>
+      <div class="hl-scope-context"><span>这里控制常规拟人化。实验室要另选群，两项都允许时才能在该群使用实验行为。</span><a href="#/persona#conversation-lab/groups">实验室选群</a></div>
+      <div class="card form"><div class="list flat">${groupKeys.map(gk => { const c = H.perGroup?.[gk], nm = funGroupName(gk, groups);
+        return `<div class="fun-g" data-setting-group="${esc(gk.toLowerCase())}"><div class="row"><div class="grow"><div class="t">${esc(nm)}</div><div class="d">${c ? "单独设置" + (Object.keys(c).filter(k => k !== "enabled" && c[k] === false).length ? ` · 关了 ${Object.keys(c).filter(k => k !== "enabled" && c[k] === false).map(k => HL_FEAT[k]).join("、")}` : "") : "跟随总开关"}</div></div>${c ? `<button type="button" class="btn sm" data-hgunset="${esc(gk)}">恢复默认</button>` : ""}${sw(`data-hg="${esc(gk)}"`, c ? c.enabled !== false : true, nm)}</div>
+          ${c ? `<details class="fun-ov" ${groupDetails.has(gk.toLowerCase())?"open":""}><summary>这个群单独关掉某些功能</summary><div class="fun-ovs">${Object.entries(HL_FEAT).map(([f, t]) => `<label class="tg">${sw(`data-hgf="${esc(gk)}" data-f="${f}"`, c[f] !== false, t)}${esc(t)}</label>`).join("")}</div></details>` : ""}</div>`; }).join("") || `<div class="faint">还没有群会话</div>`}</div></div>
+      <div class="section" id="hlsec-optout">退出名单 <span class="faint fs" style="font-weight:400">选中的效果将停用。点单项可从全部切换为只停该项。</span></div>
+      <div class="card form">${exitPhrase()}<div class="list flat">${Object.entries(H.optOut || {}).filter(([, a]) => a).map(([id, a]) => `<div class="row fun-opt"><div class="grow"><div class="t">${esc(funName(id))}</div><div class="d mono">${esc(shortId(id))}</div><div class="chips">${Object.entries(KINDS).map(([k, t]) => `<button type="button" class="chip" aria-pressed="${a.includes(k)}" data-hopt="${esc(id)}" data-kind="${k}">${t}</button>`).join("")}</div></div><button type="button" class="btn sm" data-hoptdel="${esc(id)}">移出</button></div>`).join("") || `<div class="faint fs">还没有人退出</div>`}</div>
+        <div class="inrow wrap" style="margin-top:8px"><input class="input" id="hnoid" placeholder="群友的 32 位 openid" autocomplete="off" style="flex:1;min-width:min(200px,100%)"><button type="button" class="btn sm" data-hoptadd>加入（退出全部）</button></div></div>`;
+  };
+  const paneIndex = () => {
+    const edits = changes();
+    const keys = new Map(SECS.map(x=>[x[0],x]));
+    const nav = hlPanes.map(([id,label,links])=>{
+      const fields = id==="scope" ? [...HLX_APPLY,"perGroup","optOut","optOutPhrase"] : links.map(([k])=>k);
+      const pending=fields.some(k=>Object.hasOwn(edits,k));
+      return `<button type="button" data-hl-show="${id}" aria-controls="hlpane-${id}" aria-pressed="${activePane===id}"${pending?' data-hl-edited aria-label="'+label+'，未保存"':""}>${label}</button>`;
+    }).join("");
+    const panes = hlPanes.map(([id,label,links])=>{
+      const items = id==="private" && !RT ? [["c2c","私聊陪伴"]] : links;
+      const cards = id==="scope" ? scopes() : id==="private" ? c2cHtml() : id==="daily" ? hlxHtml()
+        : links.map(([k])=>keys.has(k)?secCard(keys.get(k)):"").join("");
+      return `<section id="hlpane-${id}" data-hl-pane="${id}" aria-label="${label}" ${id===activePane?"":"hidden"}>
+        <nav class="hl-local" aria-label="${label}快捷入口">${items.map(([k,t])=>hlLink(k,t)).join("")}</nav>
+        ${cards}<div class="hl-return">${hlLink("index","返回设置分类 ↑")}</div>
+      </section>`;
+    }).join("");
+    return `<nav class="hl-index" aria-label="拟人化设置分类" id="hlsec-index">${nav}</nav>${panes}`;
+  };
+  const formId=only?"hf-"+only:"hf", barId=only?"hsb-"+only:"hsb";
+  const draw = () => {
+    const y = scrollY; c2cRemember();
+    groupDetails.clear();
+    root.querySelectorAll("[data-setting-group] details.fun-ov[open]").forEach(el=>groupDetails.add(el.closest("[data-setting-group]").dataset.settingGroup));
+    root.querySelector("#"+formId).innerHTML = only
+      ? (only === "techMode" ? hlTechSummary(H.techMode, H0.techMode, rtAll) : "") + SECS.map(secCard).join("")
+      : `<div class="card form hl-master" id="hlsec-master"><label class="switchrow"><div class="grow"><b>拟人化总开关</b><div class="faint fs">关闭后停止拟人效果。小脾气开启时，技术模式仍可触发。</div></div>${sw(`data-ht="enabled"`, H.enabled)}</label></div>${paneIndex()}`;
+    root.querySelector("#"+barId).hidden = !root.dataset.personaConflict && !Object.keys(changes()).length;
+    scrollTo(0,y);
+  };
   const eq = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
   const changes = () => { const o = {};
     for (const k of HL_TOP) if (!eq(H[k], H0[k])) o[k] = H[k];
     for (const m of ["optOut", "perGroup"]) { const x = {}; for (const id of new Set([...Object.keys(H0[m] || {}), ...Object.keys(H[m] || {})])) if (!eq(H[m]?.[id], H0[m]?.[id])) x[id] = H[m]?.[id] ?? null; if (Object.keys(x).length) o[m] = x; }
     for (const [sec] of HL_SEC) { const a = H0[sec] || {}, b = H[sec] || {}, so = {}; for (const k of Object.keys(b)) if (!eq(a[k], b[k])) so[k] = b[k]; if (Object.keys(so).length) o[sec] = so; }
     for (const sec of C2C_KEYS) { const a = H0[sec] || {}, b = H[sec] || {}, so = {}; for (const k of Object.keys({ ...a, ...b })) if (!eq(a[k], b[k])) so[k] = b[k]; if (Object.keys(so).length) o[sec] = so; }
+    for (const sec of HLX_KEYS) { if (!hlxOk.has(sec)) continue; const a = !!H0[sec]?.enabled, b = !!H[sec]?.enabled; if (a !== b) o[sec] = { enabled: b }; } // 兼容只支持开关的旧版后端。
+    if (hlxGeneral && H.lexiconStyle?.maxGeneral !== H0.lexiconStyle?.maxGeneral) o.lexiconStyle = { ...o.lexiconStyle, maxGeneral: H.lexiconStyle.maxGeneral };
     return o; };
-  const root = paint(v, head + `<div id="hf"></div>` + dirtyBar("hsb", "保存设置"));
+  const c2cClampChanges = c => {
+    for (const sec of C2C_KEYS) {
+      const so = c[sec];
+      if (!so || typeof so !== "object" || Array.isArray(so)) continue;
+      const ranges = C2C_RANGE[sec];
+      if (!ranges) continue;
+      for (const k of Object.keys(so)) {
+        if (!ranges[k] || so[k] == null) continue;
+        let n = so[k];
+        if (typeof n === "string" && n.trim() !== "" && Number.isFinite(Number(n))) n = Number(n);
+        if (typeof n !== "number" || !Number.isFinite(n)) continue;
+        n = Math.round(n);
+        const [mn, mx] = ranges[k];
+        so[k] = Math.min(mx, Math.max(mn, n));
+      }
+    }
+    return c;
+  };
+  const root = paint(v, head + `<div id="${formId}"></div>` + dirtyBar(barId, "保存设置"));
+  root.addEventListener("hl-reveal", e => {
+    const pane=e.target.closest("[data-hl-pane]");
+    if (pane) showPane(pane.dataset.hlPane);
+  },true);
+  root.addEventListener("click", e=>{
+    const button = e.target.closest("button[data-hl-show]");
+    if (button) showPane(button.dataset.hlShow);
+  });
+  root.addEventListener("toggle",e=>{ if (e.target.matches("details.c2c-more")) c2cRemember(); },true);
+  function followContext() {
+    if(!H.followup?.enabled||H.followup.perPersonDailyCap===0)
+      return H.c2cFollowup?.enabled&&H.enabled&&H.c2c?.enabled?"请检查追问近况的开关和每日上限。":"需要开启追问近况，且每天的上限大于 0。";
+    return H.followup.onceOnly!==false?"群聊和私聊共用追问记录，每件事只提示一次。":"当前允许重复提示同一件事。";
+  }
+  // Never let a numeric field's blur replace the destination of a click.
+  function refreshFieldStatus(t) {
+    const pending=changes();
+    const bar=root.querySelector("#"+barId);
+    bar.hidden=!root.dataset.personaConflict&&!Object.keys(pending).length;
+    const k=t.dataset.hs;
+    if(t.type==="number"&&k){
+      const badge=t.closest("label")?.querySelector("b.tnum");
+      if(badge)badge.textContent=`${Math.round(H[k][t.dataset.k]*1000)/10}%`;
+    }
+    if(only==="techMode"){
+      const tech=root.querySelector("[data-hl-tech-summary]");
+      if(tech)tech.outerHTML=hlTechSummary(H.techMode,H0.techMode,rtAll);
+    }
+    if(k==="proactive"||k==="morning"){
+      const node=root.querySelector(`[data-hl-mode-summary="${k}"]`);
+      if(node)node.outerHTML=hlModeSummary(k,H,H0,rtAll,d.consumers);
+    }
+    if(only)return;
+    for(const [id,label,links] of hlPanes){
+      const group=root.querySelector(`[data-hl-show="${id}"]`); if(!group)continue;
+      const fields=id==="scope"?[...HLX_APPLY,"perGroup","optOut","optOutPhrase"]:links.map(([x])=>x);
+      if(fields.some(x=>Object.hasOwn(pending,x))){
+        group.setAttribute("data-hl-edited","");group.setAttribute("aria-label",label+"，未保存");
+      }else{group.removeAttribute("data-hl-edited");group.removeAttribute("aria-label");}
+    }
+    for(const sec of C2C_KEYS){
+      const badge=root.querySelector(`[data-c2c-status="${sec}"]`);
+      if(badge)badge.outerHTML=c2cPill(sec);
+      const jump=root.querySelector(`[data-c2c-jump="${sec}"]`);
+      if(jump)jump.outerHTML=c2cJump(sec);
+    }
+    const note=root.querySelector("[data-hl-follow-note]");
+    if(note)note.textContent=followContext();
+  }
+  function resetReady(sec) {
+    if(root.dataset.personaConflict){toast("这份设置已在别处更新，请先核对草稿。");return false;}
+    if(Object.keys(changes()).some(k=>k!==sec)){
+      toast("其他设置还有未保存的改动，请先保存或放弃，再恢复这一项。");
+      return false;
+    }
+    return true;
+  }
+  function chooseRadio(button) {
+    const {seg,k,o}=button.dataset;
+    if(button.disabled||!seg||!k)return;
+    if(H[seg]?.[k]===o){button.focus({preventScroll:true});return;}
+    H[seg]={...H[seg],[k]:o};
+    draw();
+    // Redrawing dependent fields also recreates the radio itself.
+    const next=[...root.querySelectorAll("button[data-seg]")].find(x=>x.dataset.seg===seg&&x.dataset.k===k&&x.dataset.o===o);
+    next?.focus({preventScroll:true});
+  }
+  root.addEventListener("keydown",e=>{
+    if(e.isComposing||e.shiftKey||e.ctrlKey||e.altKey||e.metaKey)return;
+    const button=e.target.closest("button[data-seg]");
+    if(!button||button.disabled)return;
+    const radios=[...button.closest('[role="radiogroup"]').querySelectorAll('button[data-seg]:not([disabled])')];
+    const i=radios.indexOf(button),n=radios.length;
+    if(i<0||!n)return;
+    const choices={ArrowLeft:(i+n-1)%n,ArrowUp:(i+n-1)%n,ArrowRight:(i+1)%n,ArrowDown:(i+1)%n,Home:0,End:n-1};
+    if(!Object.hasOwn(choices,e.key))return;
+    e.preventDefault();
+    chooseRadio(radios[choices[e.key]]);
+  });
   const addTag = (sec, k, raw) => { const s = String(raw || "").trim(); const spec = HL_SEC.find(x => x[0] === sec)[3].find(f => f[0] === k); if (!s) return; if ([...s].length > spec[4] || /\n/.test(s)) return toast(`每条最多 ${spec[4]} 字，一行`); const list = H[sec][k] || []; if (list.length >= spec[3]) return toast(`最多 ${spec[3]} 条`); if (list.some(x => hlKey(x) === hlKey(s))) return toast("已经有了"); H[sec] = { ...H[sec], [k]: [...list, s] }; draw(); };
   root.addEventListener("keydown", e => { const t = e.target; if (t.dataset?.tagin && e.key === "Enter" && !e.isComposing) { e.preventDefault(); addTag(t.dataset.tagin, t.dataset.k, t.value); } });
   root.addEventListener("change", e => { const t = e.target, sec = t.dataset.hs, k = t.dataset.k;
@@ -2917,17 +3896,33 @@ VIEWS.humanlike = async (v, sub) => {
           if (maxMs > totalMs) { toast("最长等待不能长过合计上限"); return draw(); }
         }
         H[s] = next;
+        t.value=String(isMs?c2cMsView(n):n);
+        return refreshFieldStatus(t);
       } else return;
       return draw();
     }
-    if (t.dataset.ht) { if (t.type === "checkbox") H.enabled = t.checked; else { const s = t.value.trim(); if (!s || [...s].length > 20) { toast("口令要是 1–20 字的一行"); return draw(); } H.optOutPhrase = s; } }
+    if (t.dataset.hlShared==="rules") {
+      setShared(t.checked);
+      return draw();
+    }
+    if (t.dataset.hlShared==="lab") {
+      if (!sharedOn(H) || !hlxOk.has("applyToMain") || !hlxOk.has("applyToPrivate")) return draw();
+      // This switch only changes the lab prerequisite. Preserve the effective shared rules.
+      setSharedKey("applyToPrivate",t.checked);
+      setSharedKey("applyToMain",!t.checked || H0.applyToMain?.enabled===true);
+      return draw();
+    }
+    if (t.dataset.hlx) { const k = t.dataset.hlx; if (!hlxOk.has(k)) { t.checked = false; return; } H[k] = { ...(H[k] && typeof H[k] === "object" ? H[k] : {}), enabled: t.checked }; }
+    else if (t.dataset.ht) { if (t.type === "checkbox") H.enabled = t.checked; else { const s = t.value.trim(); if (!s || [...s].length > 20) { toast("口令要是 1–20 字的一行"); return draw(); } H.optOutPhrase = s; } }
     else if (t.dataset.hg) { H.perGroup = { ...(H.perGroup || {}), [t.dataset.hg]: { ...(H.perGroup?.[t.dataset.hg] || {}), enabled: t.checked } }; }
     else if (t.dataset.hgf) { const g = t.dataset.hgf, c = { ...H.perGroup[g] }; if (t.checked) delete c[t.dataset.f]; else c[t.dataset.f] = false; H.perGroup = { ...H.perGroup, [g]: c }; }
     else if (sec && t.type === "checkbox") H[sec] = { ...H[sec], [k]: t.checked };
     else if (sec && t.tagName === "SELECT") H[sec] = { ...H[sec], [k]: +t.value };
     else if (sec && t.dataset.ph) { const s = t.value.trim(); if (!s || [...s].length > 20) { toast("口令要是 1–20 字的一行"); return draw(); } H[sec] = { ...H[sec], [k]: s }; }
+    else if (sec && t.dataset.txt) { const s = t.value.trim(), mx = +t.dataset.txt; if (!s || [...s].length > mx || /\n/.test(s)) { toast(`要是 1–${mx} 字的一行`); return draw(); } H[sec] = { ...H[sec], [k]: s }; } /* HOSINO-HUMANLIKE-FUN7 v1 */
     else if (sec && t.type === "number") { const s = t.value.trim(), n = Number(s), mn = +t.dataset.min, mx = +t.dataset.max; if (s === "" || !(n >= mn && n <= mx) || (t.dataset.int && !Number.isInteger(n))) { toast(`要在 ${mn}–${mx} 之间${t.dataset.int ? "的整数" : ""}`); return draw(); } H[sec] = { ...H[sec], [k]: n }; }
     else return;
+    if(t.type==="number"||t.type==="text")return refreshFieldStatus(t);
     draw(); });
   root.addEventListener("click", async e => { const b = e.target.closest("button"); if (!b) return;
     if (b.hasAttribute("data-c2cretry")) { route(); return; }
@@ -2945,24 +3940,31 @@ VIEWS.humanlike = async (v, sub) => {
       return;
     }
     if (b.hasAttribute("data-c2c-reset")) { const sec = b.dataset.c2cReset, nm = C2C_TITLE[sec];
+      if(!resetReady(sec))return;
       if (!await confirmDialog({ title: `「${nm}」恢复默认？`, body: "这一整段设置都会回到默认值。", ok: "继续", danger: true })) return;
-      if (!await confirmDialog({ title: "确定恢复默认吗？", body: "旧设置会备份。其他还没保存的改动不会一起提交。", ok: "恢复默认", danger: true })) return;
-      try { const r = await api.hlSet({ [sec]: null }); toast(`「${nm}」已恢复默认${r && "backup" in r ? (r.backup ? "，备份：" + r.backup : "（第一次写入，没有旧备份）") : ""}`); route(); } catch (x) { toast(hlSaveErr(x)); } return; }
-    if (b.dataset.seg) { H[b.dataset.seg] = { ...H[b.dataset.seg], [b.dataset.k]: b.dataset.o }; return draw(); }
+      if (!await confirmDialog({ title: "确定恢复默认吗？", body: "只恢复当前项目的默认值。确认后将备份旧设置并立即保存。", ok: "恢复默认", danger: true })) return;
+      if(!resetReady(sec))return;
+      return submitPersonaEditor(root, () => api.hlSet({ [sec]: null }, d.params), r => `「${nm}」已恢复默认${r && "backup" in r ? (r.backup ? "，备份：" + r.backup : "（第一次写入，没有旧备份）") : ""}`, hlSaveErr); }
+    if (b.dataset.seg) return chooseRadio(b);
     if (b.dataset.tagdel) { const sec = b.dataset.tagdel, k = b.dataset.k; H[sec] = { ...H[sec], [k]: H[sec][k].filter((_, i) => i !== +b.dataset.i) }; return draw(); }
     if (b.dataset.tagadd) { const i = root.querySelector(`[data-tagin="${b.dataset.tagadd}"][data-k="${b.dataset.k}"]`); return addTag(b.dataset.tagadd, b.dataset.k, i.value); }
     if (b.dataset.sug) return addTag("quirk", "phrases", b.dataset.sug);
     if (b.dataset.hgunset) { H.perGroup = { ...H.perGroup }; delete H.perGroup[b.dataset.hgunset]; return draw(); }
-    if (b.dataset.hopt) { const a = new Set(H.optOut[b.dataset.hopt]); a.has(b.dataset.kind) ? a.delete(b.dataset.kind) : a.add(b.dataset.kind); if (!a.size) return toast("至少留一项，不想要了就点「移出」"); H.optOut = { ...H.optOut, [b.dataset.hopt]: a.has("all") ? ["all"] : Object.keys(KINDS).filter(k => a.has(k)) }; return draw(); }
+    if (b.dataset.hopt) { const id = b.dataset.hopt; H.optOut = { ...H.optOut, [id]: toggleOptOut(H.optOut[id],b.dataset.kind) }; return draw(); }
     if (b.dataset.hoptdel) { H.optOut = { ...H.optOut }; delete H.optOut[b.dataset.hoptdel]; return draw(); }
     if (b.hasAttribute("data-hoptadd")) { const id = root.querySelector("#hnoid").value.trim().toUpperCase(); if (!/^[0-9A-F]{32}$/.test(id)) return toast("openid 要是 32 位十六进制"); if (H.optOut?.[id]) return toast("已经在名单里了"); H.optOut = { ...(H.optOut || {}), [id]: ["all"] }; return draw(); }
     if (b.dataset.hreset) { const sec = b.dataset.hreset, nm = HL_SEC.find(x => x[0] === sec)[1];
+      if(!resetReady(sec))return;
       if (!await confirmDialog({ title: `「${nm}」恢复默认？`, body: "这一整段设置都会回到默认值。", ok: "继续", danger: true })) return;
-      if (!await confirmDialog({ title: "确定恢复默认吗？", body: "旧设置会备份。其他还没保存的改动不会一起提交。", ok: "恢复默认", danger: true })) return;
-      try { const r = await api.hlSet({ [sec]: null }); toast(`「${nm}」已恢复默认${r && "backup" in r ? (r.backup ? "，备份：" + r.backup : "（第一次写入，没有旧备份）") : ""}`); route(); } catch (x) { toast(funErr(x)); } return; }
-    if (b.hasAttribute("data-reset")) { H = JSON.parse(JSON.stringify(H0)); return draw(); }
-    if (b.hasAttribute("data-save")) { const c = changes(); if (!Object.keys(c).length) return; b.disabled = true;
-      try { const r = await api.hlSet(c); toast(`已保存${r && "backup" in r ? (r.backup ? "，备份：" + r.backup : "（第一次写入，没有旧备份）") : ""}`); route(); } catch (x) { toast(hlSaveErr(x)); b.disabled = false; } }
+      if (!await confirmDialog({ title: "确定恢复默认吗？", body: "只恢复当前项目的默认值。确认后将备份旧设置并立即保存。", ok: "恢复默认", danger: true })) return;
+      if(!resetReady(sec))return;
+      return submitPersonaEditor(root, () => api.hlSet({ [sec]: null }, d.params), r => `「${nm}」已恢复默认${r && "backup" in r ? (r.backup ? "，备份：" + r.backup : "（第一次写入，没有旧备份）") : ""}`, funErr); }
+    if (b.hasAttribute("data-reset")) {
+      if (root.dataset.personaConflict) return reloadPersonaEditor(root);
+      H = JSON.parse(JSON.stringify(H0)); return draw();
+    }
+    if (b.hasAttribute("data-save")) { const c = c2cClampChanges(changes()); if (!Object.keys(c).length) return;
+      return submitPersonaEditor(root, () => api.hlSet(c, d.params), r => `已保存${r && "backup" in r ? (r.backup ? "，备份：" + r.backup : "（第一次写入，没有旧备份）") : ""}`, hlSaveErr); }
   });
   draw();
 };
@@ -2989,36 +3991,63 @@ function vvNamesErr(alias, nick, desc) {
   return "";
 }
 const vvCover = (id, title) => VV_ID_RE.test(id || "") ? `<span class="vv-cov"><img loading="lazy" alt="" src="/api/fun/voices/cover?id=${id}"><i aria-hidden="true">${esc([...vvT(title || "?")][0] || "?")}</i></span>` : `<span class="vv-cov"><i aria-hidden="true">${esc([...vvT(title || "?")][0] || "?")}</i></span>`;
-let vvAudio = null, vvUrl = null; const vvBusy = new Set();
-function vvStop() { vvReady = null; if (vvAudio) { vvAudio.pause(); vvAudio = null; } if (vvUrl) { URL.revokeObjectURL(vvUrl); vvUrl = null; } document.querySelectorAll(".vv-play.on,.vv-play.ready").forEach(b => { b.classList.remove("on", "ready"); b.lastChild.textContent = "试听"; }); }
+let vvAudio = null, vvUrl = null, vvJob = null;
+window.addEventListener("hashchange", vvStop);
+window.addEventListener("pagehide", vvStop);
+document.addEventListener("visibilitychange", () => { if (document.hidden) vvStop(); });
+function vvStop() {
+  const old = vvJob;
+  vvJob = vvReady = null;
+  if (old) {
+    old.abort();
+    const b = old.button;
+    b.disabled = false;
+    b.classList.remove("on", "ready");
+    if (b.lastChild) b.lastChild.textContent = "试听";
+  }
+  if (vvAudio) { vvAudio.onended = vvAudio.onerror = null; vvAudio.pause(); vvAudio = null; }
+  if (vvUrl) { URL.revokeObjectURL(vvUrl); vvUrl = null; }
+}
 let vvReady = null; // autoplay 被拦时保留已下载的音频：{ key, a }，再点一次直接播放、不重新请求
 const VV_DECODE = "这段试听音频解不开，可能是生成出错了，稍后再试";
-const vvOn = (btn, a) => { btn.classList.remove("ready"); btn.classList.add("on"); btn.lastChild.textContent = "停止"; a.onended = () => vvStop(); a.onerror = () => { vvStop(); toast(VV_DECODE); }; };
+const vvOn = (btn, a) => { btn.classList.remove("ready"); btn.classList.add("on"); btn.lastChild.textContent = "停止"; a.onended = () => { if (vvAudio === a) vvStop(); }; a.onerror = () => { if (vvAudio === a) { vvStop(); toast(VV_DECODE); } }; };
 const vvHold = (btn, key, a) => { vvReady = { key, a }; vvAudio = a; btn.classList.add("ready"); btn.lastChild.textContent = "点一下播放"; toast("浏览器拦了自动播放，再点一次就能听（不会重新请求）"); };
 async function vvPlay(btn, key, text) {
   if (vvReady && vvReady.key === key && btn.classList.contains("ready")) { const a = vvReady.a; vvReady = null;
-    try { await a.play(); vvOn(btn, a); } catch (e) { if (e?.name === "NotAllowedError") vvHold(btn, key, a); else { vvStop(); toast(VV_DECODE); } } return; }
+    try { await a.play(); if (vvAudio === a) vvOn(btn, a); }
+    catch (e) { if (vvAudio !== a) return; if (e?.name === "NotAllowedError") vvHold(btn, key, a); else { vvStop(); toast(VV_DECODE); } } return; }
   const was = btn.classList.contains("on"); vvStop(); if (was) return;
-  if (vvBusy.has(key)) { toast("正在请求试听，请稍等"); return; }
+  if (document.hidden || !btn.isConnected) return;
   if ([...text].length > 40) { toast("试听台词最多 40 字"); return; }
-  vvBusy.add(key); btn.disabled = true; btn.lastChild.textContent = "加载中…";
+  const job = vvJob = new AbortController();
+  job.button = btn;
+  const stale = () => {
+    if (vvJob !== job) return true;
+    if (!btn.isConnected || document.hidden) { vvStop(); return true; }
+    return false;
+  };
+  btn.disabled = true; btn.lastChild.textContent = "加载中…";
   let csp = false; const onV = e => { if (String(e.blockedURI || "").startsWith("blob") && /^(media-src|default-src)/.test(e.effectiveDirective || e.violatedDirective || "")) csp = true; };
   document.addEventListener("securitypolicyviolation", onV);
   try {
-    const blob = await api.vvPreviewBlob(key, text);
-    vvStop(); vvUrl = URL.createObjectURL(blob); const a = new Audio(); a.preload = "none"; a.src = vvUrl; vvAudio = a;
+    const blob = await api.vvPreviewBlob(key, text, job.signal);
+    if (stale()) return;
+    vvUrl = URL.createObjectURL(blob); const a = new Audio(); a.preload = "none"; a.src = vvUrl; vvAudio = a;
     let err = null; try { await a.play(); } catch (e) { err = e; }
+    if (stale()) return;
     if (err) {
-      for (let i = 0; i < 6 && !csp; i++) await new Promise(r => setTimeout(r, 50)); // violation 事件是异步派发的，等一小会儿
+      for (let i = 0; i < 6 && !csp && !stale(); i++) await new Promise(r => setTimeout(r, 50)); // violation 事件是异步派发的，等一小会儿
+      if (stale()) return;
       if (csp) { // 只有确实是 CSP 拦了 blob: 才回落同源地址：刚合成的这句已进后端缓存，命中不再计次
         if (vvUrl) { URL.revokeObjectURL(vvUrl); vvUrl = null; }
         a.src = "/api/fun/voices/preview?" + new URLSearchParams(text ? { id: key, text } : { id: key });
         try { await a.play(); err = null; } catch (e2) { err = e2; } }
+      if (stale()) return;
       if (err) { if (err.name === "NotAllowedError") { vvHold(btn, key, a); return; } vvStop(); toast(VV_DECODE); btn.lastChild.textContent = "试听"; return; }
     }
     vvOn(btn, a);
-  } catch (x) { toast(x?.status != null ? vvErr(x) : VV_DECODE); btn.lastChild.textContent = "试听"; }
-  finally { document.removeEventListener("securitypolicyviolation", onV); btn.disabled = false; vvBusy.delete(key); }
+  } catch (x) { if (!stale()) { vvStop(); toast(x?.status != null ? vvErr(x) : VV_DECODE); } }
+  finally { document.removeEventListener("securitypolicyviolation", onV); if (vvJob === job) btn.disabled = false; }
 }
 async function voicesView(v) {
   vvStop();
@@ -3046,9 +4075,9 @@ async function voicesView(v) {
       <a class="btn" href="https://fish.audio/m/${esc(x.id)}" target="_blank" rel="noopener noreferrer">Fish 页面 ↗</a>
       ${isLocked(x) ? "" : `<button class="btn danger" data-vvdel="${esc(x.alias)}">${ic("trash")}<span>删除</span></button>`}</div></div>`;
   const root = paint(v, head + `<div class="vv-page">
-    <div class="hl-tip">ℹ️ 此处添加的是<b>备用音色</b>，默认音色由部署配置指定。改完下一条语音就生效。</div>
+    <div class="hl-tip">ℹ️ 默认音色固定是星野中配（hoshino_zh）。这里添加的都是<b>备用音色，仅在点名时使用，默认音色不变</b>。改完下一条语音就生效。</div>
     <label class="field vv-tt"><span>试听台词（选填，≤40 字；留空用默认台词）</span><input class="input" id="vvtext" maxlength="40" autocomplete="off" placeholder="老师，今天也要一起偷懒吗？"></label>
-    <p class="muted vv-quota">🔊 试听使用 Fish S3 Pro 免费版。相同音色和台词会优先使用缓存，命中缓存不占试听次数。</p>
+    <p class="muted vv-quota">🔊 试听固定使用 Fish 免费版（s3-pro-free），与 QQ 日常语音分开。相同音色和台词会优先使用缓存，命中缓存不占试听次数。</p>
     <div class="section">音色手册（${voices.length}）</div>${sorted.map(card).join("") || `<div class="card empty">手册里还没有音色</div>`}
     <div class="section">搜索 Fish 音色</div>
     <div class="card"><label class="field"><span>按角色名搜索 Fish 社区</span><input class="input" id="vvq" type="search" maxlength="40" placeholder="比如：星野、Hoshino" autocomplete="off" enterkeyhint="search"></label>
@@ -3130,16 +4159,25 @@ async function voiceTtsView(v) {
   const [g, o, lb] = await Promise.allSettled([api.vtGet(), api.vtOptions(), api.vvList()]);
   const libDef = lb.status === "fulfilled" && Array.isArray(lb.value?.voices) ? lb.value.voices.find(x => x?.isDefault === true) || null : null;
   if (g.status === "rejected") { const x = g.reason; if (x?.status === 401) throw x;
-    const r0 = paint(v, head + `<div class="card empty vt"><b>🔈</b>${notReady(x) ? "语音设置的后台接口还没上线，上线后这里就能用" : "语音设置没读出来：" + esc(scrub(x?.message || "未知错误"))}<br><br><button type="button" class="btn" data-vtretry>再试一次</button></div>` + vtFreqLink());
+    const r0 = paint(v, head + `<div class="card empty vt"><b>🔈</b>${notReady(x) ? "语音设置的后台接口还没上线，上线后这里就能用" : "语音设置没读出来：" + esc(scrub(x?.message || "未知错误"))}<br><br><button type="button" class="btn" data-vtretry>再试一次</button> <a class="btn" href="#/voice#rules">发语音规则</a></div>`);
     r0.querySelector("[data-vtretry]").onclick = () => route(); return; }
   const d = g.value || {}; let OPT = o.status === "fulfilled" && o.value && typeof o.value === "object" ? o.value : null; const optErr = OPT ? "" : (notReady(o.reason) ? "后台还没开放选项接口" : scrub(o.reason?.message || "未知错误"));
   const K = d.keyPresent === true ? true : d.keyPresent === false ? false : null;
+  const daily = d.params?.fish?.model, vr = d.voiceRoute;
+  if (!["s3-pro", "s3-pro-free"].includes(daily) || !["configured", "default", "unsupported"].includes(vr?.source) || vr.previewModel !== "s3-pro-free") {
+    const r0 = paint(v, head + `<div class="card empty vt" role="alert">暂时无法核实日常语音模型，已暂停编辑，防止覆盖现有设置。<br><br><button type="button" class="btn" data-vtretry>重新读取</button></div>`);
+    r0.querySelector("[data-vtretry]").onclick = () => route(); return;
+  }
+  const origin = vr.source === "configured" ? "配置指定" : vr.source === "unsupported" ? "路由未确认，默认模型为" : "默认模型为";
+  const routeInfo = vr.source === "unsupported" ? "请核对服务器上的引擎、模型和回退设置。此页只修改音色和合成参数。" :
+    daily === "s3-pro" ? "此模型可能计费。请核对 QQ 端是否已启用付费脚本，原免费脚本仍只用免费版。" :
+    "配套脚本合成失败后停止，不切换到付费引擎。";
   const clone = x => JSON.parse(JSON.stringify(x ?? {}));
   const P0 = clone(d.params); for (const s of ["voiceEmotion", "fish"]) if (!P0[s] || typeof P0[s] !== "object") P0[s] = {};
   let P = clone(P0);
   const eq = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
   const changes = () => { const c = {};
-    for (const s of ["voiceEmotion", "fish"]) { const so = {}; for (const k of new Set([...Object.keys(P0[s]), ...Object.keys(P[s])])) { const a = P0[s][k], b = P[s][k]; const same = VT_BOOL.has(s + "." + k) ? (a === true) === (b === true) : eq(a, b); if (!same) so[k] = b === undefined ? null : b; } if (Object.keys(so).length) c[s] = so; }
+    for (const s of ["voiceEmotion", "fish"]) { const so = {}; for (const k of new Set([...Object.keys(P0[s]), ...Object.keys(P[s])])) { if (s === "fish" && (k === "model" || k === "fallback")) continue; const a = P0[s][k], b = P[s][k]; const same = VT_BOOL.has(s + "." + k) ? (a === true) === (b === true) : eq(a, b); if (!same) so[k] = b === undefined ? null : b; } if (Object.keys(so).length) c[s] = so; }
     return c; };
   const sw = (key, on, lab) => `<span class="switch"><input type="checkbox" data-vb="${key}" ${on ? "checked" : ""} aria-label="${esc(lab)}"><i></i></span>`;
   const swRow = (key, desc = "") => { const [s, k] = key.split("."); return `<label class="switchrow"><div class="grow"><b>${esc(VT_LABEL[key])}</b>${desc ? `<div class="faint fs">${desc}</div>` : ""}</div>${sw(key, P[s][k] === true, VT_LABEL[key])}</label>`; };
@@ -3153,8 +4191,8 @@ async function voiceTtsView(v) {
     root.querySelector("#vtf").innerHTML = `
       ${optErr ? `<div class="fun-warn vt-optwarn" role="status">⚠️ <b>选项没加载出来</b><span>${esc(optErr)}。音色列表和情绪标签暂时不可选，其他设置仍可修改。</span><button type="button" class="btn sm" data-vtopt>重新加载选项</button></div>` : ""}
       <div class="section">引擎</div><div class="card form">
-        <div class="row"><div class="grow"><b>Fish Audio · S3 Pro</b><div class="faint fs">${d.voiceRouteReady === true ? "语音和试听使用" : "试听使用"} <code class="mono">${esc(F.model)}</code>。合成失败时不切换到付费引擎。</div></div><span class="pill ok">免费版</span></div>
-        ${d.voiceRouteReady === true ? "" : `<div class="hl-need" role="alert">QQ 语音配置缺失或与免费版不一致，可能使用其他引擎。<button type="button" class="btn sm" data-vtrepair>同步免费版设置</button></div>`}
+        <div class="row" data-vt-daily><div class="grow"><b>QQ 日常语音 · Fish</b><div class="faint fs" data-vt-route-details>${origin} <code class="mono">${esc(daily)}</code>。${routeInfo}</div></div><span class="pill ${daily === "s3-pro-free" && vr.source !== "unsupported" ? "ok" : "warn"}">${vr.source === "unsupported" ? "需核对" : daily === "s3-pro-free" ? "免费版" : "可能计费"}</span></div>
+        <div class="row" data-vt-preview><div class="grow"><b>音色库试听</b><div class="faint fs">固定使用 <code class="mono">${esc(vr.previewModel)}</code>。这里的设置不会切换日常模型或回退方式。</div></div><span class="pill ok">免费版</span></div>
         <div class="row vt-key"><div class="grow"><b>Fish 密钥</b><div class="faint fs">只显示有没有配置，密钥本身不会出现在这里，也不能在这里填</div></div><span class="pill ${K === true ? "ok" : K === false ? "warn" : ""}" data-vtkey="${K}">${K === true ? "已配置" : K === false ? "未配置" : "未知"}</span></div>
         ${libDef && typeof libDef.id === "string" && typeof F.referenceId === "string" && F.referenceId && libDef.id.toLowerCase() !== F.referenceId.toLowerCase() ? `<div class="hl-need" role="status" data-vtdefmis>⚠️ 默认音色和音色库标记的默认不一致<span class="faint fs" style="display:block">这里填的是 <code class="mono">${esc(F.referenceId)}</code>，音色库标记的默认是 ${vvE(libDef.title || libDef.alias || "")}（<code class="mono">${esc(libDef.id)}</code>）。不会自动改，也不影响保存。</span></div>` : ""}
         ${K === false ? `<div class="hl-need" role="status">⚠️ Fish 密钥未配置，无法合成新语音或生成新试听。</div>` : ""}
@@ -3181,7 +4219,7 @@ async function voiceTtsView(v) {
         ${swRow("fish.perSentence")}
         ${swRow("fish.stripLeadingUm")}
       </div>
-      <button type="button" class="btn danger" data-vtall style="width:100%;margin-top:14px">全部恢复默认…</button>
+      <button type="button" class="btn danger" data-vtall style="width:100%;margin-top:14px">恢复音色与合成参数…</button>
       `;
     root.querySelector("#vtsb").hidden = !Object.keys(changes()).length; scrollTo(0, y); };
   const root = paint(v, head + `<div class="hl-need soft vt-tip">ℹ️ 改动下一次合成就生效；情绪标记提示约 5 秒内生效，不用重启。</div><div id="vtf" class="vt"></div>` + dirtyBar("vtsb", "保存语音设置"));
@@ -3209,31 +4247,27 @@ async function voiceTtsView(v) {
     if (b.hasAttribute("data-vmadd")) { const k = root.querySelector("#vtnk").value.trim(), tg = root.querySelector("#vtnv").value, ent = mapEntries();
       if (!vtMarkOk(k)) return toast("标记要 1–8 字，不含【】[]"); if (ent.some(([x]) => x === k)) return toast("映射表里已经有这个标记了"); if (ent.length >= 60) return toast("最多 60 条");
       setF("fish.emotionMap", Object.fromEntries([...ent, [k, tg]])); draw(); root.querySelector(".vt-map").open = true; return; }
-    if (b.hasAttribute("data-vtrepair")) {
-      if (!await confirmDialog({ title: "同步免费版设置？", body: "仅将 QQ 语音切换到 Fish s3-pro-free 并关闭付费回退。保留已保存的音色和情绪设置，页面上未保存的改动会丢失。", ok: "同步" })) return;
-      b.disabled = true;
-      try { await api.vtSet({ provider: "fish", fish: { model: "s3-pro-free", fallback: "none" } }); toast("已同步免费版设置"); route(); }
-      catch (x) { toast(funErr(x)); b.disabled = false; }
-      return;
-    }
     if (b.hasAttribute("data-vtopt")) { b.disabled = true; try { await api.vtOptions(); route(); } catch (x) { toast("还是没加载出来：" + scrub(x.message || "")); b.disabled = false; } return; }
-    if (b.hasAttribute("data-vmreset") || b.hasAttribute("data-vtall")) { const all = b.hasAttribute("data-vtall"), nm = all ? "全部语音设置" : "情绪映射表";
-      if (!await confirmDialog({ title: `${nm}恢复默认？`, body: all ? "情绪标记、音色和合成参数会恢复默认。引擎仍为 Fish S3 Pro 免费版。" : "映射表会回到默认的 30 条；不在默认表里的「允许的标记」需要你重新选。", ok: "继续", danger: true })) return;
-      if (!await confirmDialog({ title: "确定恢复默认吗？", body: "旧设置会备份。其他还没保存的改动不会一起提交。", ok: "恢复默认", danger: true })) return;
+    if (b.hasAttribute("data-vmreset") || b.hasAttribute("data-vtall")) { const all = b.hasAttribute("data-vtall"), nm = all ? "音色与合成参数" : "情绪映射表";
+      if (!await confirmDialog({ title: `${nm}恢复默认？`, body: all ? "情绪标记、音色和合成参数会恢复默认。日常模型和回退方式保持不变。" : "映射表会回到默认的 30 条；不在默认表里的「允许的标记」需要你重新选。", ok: "继续", danger: true })) return;
+      if (!await confirmDialog({ title: "确定恢复默认吗？", body: "会先备份旧设置，再保存默认值。此页其他未保存的修改会丢失。", ok: "恢复默认", danger: true })) return;
       try { const r = await api.vtSet(all ? { voiceEmotion: null, fish: null } : { fish: { emotionMap: null }, ...(Array.isArray(P0.voiceEmotion.markers) && P0.voiceEmotion.markers.length ? { voiceEmotion: { markers: null } } : {}) }); toast(`${nm}已恢复默认${r?.backup ? "，旧设置已备份" : ""}`); route(); } catch (x) { toast(funErr(x)); } return; }
     if (b.hasAttribute("data-reset")) { P = clone(P0); root.dataset.manual = ""; return draw(); }
     if (b.hasAttribute("data-save")) { const c = changes(); if (!Object.keys(c).length) return;
       const names = ["voiceEmotion", "fish"].flatMap(s => Object.keys(c[s] || {}).map(k => s + "." + k)).map(k => VT_LABEL[k] || k);
-      if (!await confirmDialog({ title: "保存语音设置？", body: `会改这些：${esc(names.join("、"))}。下一次合成就生效。`, ok: "保存" })) return;
+      if (!await confirmDialog({ title: "保存语音设置？", body: `会改这些：${esc(names.join("、"))}。配套脚本在下一次合成时读取这些设置。`, ok: "保存" })) return;
       b.disabled = true; try { const r = await api.vtSet(c); toast(`已保存${r?.backup ? "，旧设置已备份" : ""}`); route(); } catch (x) { toast(funErr(x)); b.disabled = false; } }
   });
   draw();
 }
 VIEWS.config = async v => {
   const c = await api.config(); const cfg = c.config || {};
-  const want = sessionStorage.getItem("hs-cfg"); sessionStorage.removeItem("hs-cfg"); const wantTop = want?.split(".")[0];
+  const want=pendingConfigPath;pendingConfigPath=null;
+  const wantTop=want?.[0];
   paint(v, top("配置", "只读 · 敏感信息已隐藏") + `<div class="card" style="margin-bottom:14px;display:flex;gap:10px;align-items:center"><span>🔒</span><div class="muted" style="font-size:14px">这里只能查看。密钥、令牌之类的内容已经替你藏好了。${c.path ? `<br><span class="mono faint">${esc(c.path)}</span>` : ""}</div></div>
-    <div class="list tree">${Object.entries(cfg).map(([k, val], i) => `<details ${(wantTop ? k === wantTop : i === 0) ? "open" : ""} ${k === wantTop ? 'id="cfg-hit"' : ""}><summary>${esc(k)} <span class="faint" style="font-weight:400;font-size:13px">${Array.isArray(val) ? val.length + " 项" : val && typeof val === "object" ? Object.keys(val).length + " 项" : esc(String(val))}</span></summary>${val && typeof val === "object" ? jsonView(val) : ""}</details>`).join("") || `<div class="empty">配置为空</div>`}</div>`);
+    <div class="list tree">${Object.entries(cfg).map(([k, val], i) => `<details data-config-root="${esc(k)}" ${(wantTop ? k === wantTop : i === 0) ? "open" : ""} ${k === wantTop ? 'id="cfg-hit"' : ""}><summary>${esc(k)} <span class="faint" style="font-weight:400;font-size:13px">${Array.isArray(val) ? val.length + " 项" : val && typeof val === "object" ? Object.keys(val).length + " 项" : esc(String(val))}</span></summary>${val && typeof val === "object" ? jsonView(val) : ""}</details>`).join("") || `<div class="empty">配置为空</div>`}</div>`);
+  v.querySelector(".tree")._config=cfg;
+  if(want)focusConfig(v,want);
 };
 
 // ================= v2 功能 =================
@@ -3271,12 +4305,12 @@ async function sessionOp(op, sess, closeSheet) {
   if (op === "compact") { if (await act(() => api.sessionCompact(sess.key), "上下文已压缩，轻装上阵 ✨")) closeSheet(); return; }
   if (op === "reset") {
     if (!await confirmDialog({ title: "重置这个会话？", body: `「${esc(nm)}」的对话会从头开始，之前的上下文不再带入。`, ok: "重置" })) return;
-    if (await act(() => api.sessionReset(sess.key), "会话已重置")) { cxDrafts.delete(sess.key); closeSheet(); route(); } return;
+    if (await act(() => api.sessionReset(sess.key), "会话已重置")) { cxDrafts.delete(sess.key); saveDraft(sess.key,""); closeSheet(); route(); } return;
   }
   if (op === "delete") {
     if (!await confirmDialog({ title: "删除会话", body: `「${esc(nm)}」和它的全部聊天记录会被永久删除，无法恢复。`, ok: "继续", danger: true })) return;
-    if (!await confirmDialog({ title: "最后确认一次", body: "真的要删掉吗？星野のねこ 会忘记这里发生过的一切。", ok: "永久删除", danger: true, typeText: "删除" })) return;
-    if (await act(() => api.sessionDelete(sess.key), "会话已删除")) { cxDrafts.delete(sess.key); closeSheet(); location.hash = "#/sessions"; }
+    if (!await confirmDialog({ title: "最后确认一次", body: "真的要删掉吗？星野 会忘记这里发生过的一切。", ok: "永久删除", danger: true, typeText: "删除" })) return;
+    if (await act(() => api.sessionDelete(sess.key), "会话已删除")) { cxDrafts.delete(sess.key); saveDraft(sess.key,""); closeSheet(); location.hash = "#/sessions"; }
   }
 }
 function newSessionSheet() {
@@ -3329,13 +4363,13 @@ function cronEdit(j) {
   const canEditText = field && typeof original[field] === "string" && original[field] !== "••••••（已隐藏）";
   const frequency = kind ? `
     <div class="field"><span>频率</span><div class="seg" role="group"><button type="button" data-k="cron" aria-pressed="${kind === "cron"}">按时间表</button><button type="button" data-k="every" aria-pressed="${kind === "every"}">每隔一段时间</button></div></div>
-    <label class="field" data-show="cron"><span>Cron 表达式（分 时 日 月 周）</span><input class="input mono" name="expr" required value="${esc(kind === "cron" ? s.expr : "0 9 * * *")}"></label>
+    <label class="field" data-show="cron"><span>Cron 表达式（分 时 日 月 周）</span><small class="xy-cron-tz">执行时区 · ${kind!=="cron"||s.tz==="Asia/Shanghai"?"上海（UTC+8）":esc(s.tz||"跟随网关")}</small><input class="input mono" name="expr" required value="${esc(kind === "cron" ? s.expr : "0 9 * * *")}"></label>
     <label class="field" data-show="every"><span>间隔（${unit === 1000 ? "秒" : "分钟"}）</span><input class="input" type="number" min="${unit === 1000 ? "0.001" : "1"}" step="${unit === 1000 ? "0.001" : "1"}" name="interval" required value="${kind === "every" ? s.everyMs / unit : 60}"></label>`
     : `<div class="field"><span>频率（只读）</span><div>${s?.kind === "at" ? "单次 · " + esc(s.at ?? s.atMs) : esc(s?.kind || "其他类型")}，保存时保留原执行计划。</div></div>`;
   sheet(`<h2>${j ? "编辑任务" : "新建定时任务"}</h2><form id="ce">
     <label class="field"><span>名称</span><input class="input" name="name" required value="${esc(j?.name || "")}" placeholder="比如：每日晨报"></label>
     ${frequency}
-    ${canEditText ? `<label class="field"><span>${field === "text" ? "系统事件内容" : "让星野のねこ做什么"}</span><textarea class="input" name="msg" rows="3" style="height:auto;padding:10px 13px" placeholder="比如：整理今天群里的待办">${esc(original[field])}</textarea></label>`
+    ${canEditText ? `<label class="field"><span>${field === "text" ? "系统事件内容" : "让星野做什么"}</span><textarea class="input" name="msg" rows="3" style="height:auto;padding:10px 13px" placeholder="比如：整理今天群里的待办">${esc(original[field])}</textarea></label>`
       : `<div class="field"><span>任务内容（只读）</span><div>保存时保留原任务内容。</div></div>`}
     ${j ? "" : `<div class="faint" style="font-size:12.5px;margin:-4px 0 12px">在独立会话里运行，结果默认不会发到 QQ。</div>`}
     <div style="display:flex;gap:10px"><button type="button" class="btn" data-close style="flex:1">取消</button><button class="btn primary" style="flex:2">${j ? "保存" : "创建"}</button></div></form>`, (el, close) => {
@@ -3383,8 +4417,8 @@ function cronEdit(j) {
 }
 
 // ---- 4 费用 / 5 凭据与探测 ----
-function costSection(el) {
-  return section(el, "API 等价估价 · 近 30 天", () => api.usageCost(30), d => {
+function costSection(el,initial) {
+  return section(el, "API 等价估价 · 近 30 天", () => {const data=initial;initial=null;return data||api.usageCost(30)}, d => {
     const daily = d.daily || [], t = d.totals || {}, equivalent = d.billingMode === "api-equivalent";
     const max = Math.max(...daily.map(x => +x.totalCost || 0), .0001), low = +t.totalCost || 0, high = Math.max(low, +t.totalCostUpper || 0);
     const unpriced = x => !x.pricedEntries && !x.pricedTokens && !x.totalCost && !!(x.missingCostEntries || x.missingUsageEntries || x.invalidUsageEntries);
@@ -3411,21 +4445,71 @@ function costSection(el) {
       ${issues.length ? `<div class="uc-sub" style="min-height:0">需要补充型号或 token 分量证据：${issues.slice(0,8).map(m => esc(m.model) + " ×" + ((m.missingCostEntries || 0) + (m.missingUsageEntries || 0) + (m.invalidUsageEntries || 0))).join("、")}。可通过服务器自定义价格文件明确补充，绝不静默套用相近型号。</div>` : ""}</div></div><a class="btn ud-go" href="#/models/cost">查看消耗详情</a>`;
   });
 }
-async function authSection(el) {
-  const st = s => ({ ok: ["正常", "ok"], static: ["已配置", "ok"], valid: ["正常", "ok"], expiring: ["快过期", "warn"], expired: ["已过期", "bad"], missing: ["未配置", ""], error: ["异常", "bad"] }[s] || [s || "未知", ""]);
-  const typ = { oauth: "OAuth 登录", api_key: "API Key", token: "令牌" };
-  const d = await section(el, "凭据与连通性", () => api.modelAuth(), d => `<div class="list">${(d.providers || []).map(p => `<div class="row"><div class="avatar">${esc((p.displayName || p.provider || "?")[0].toUpperCase())}</div><div class="grow"><div class="t">${esc(p.displayName || p.provider)} ${pill(...st(p.status))}</div><div class="d">${(p.profiles || []).map(x => esc(typ[x.type] || x.type) + (x.source === "inherited" ? "（继承）" : "") + (x.expiresAt ? "，" + until(x.expiresAt) + "过期" : "")).join("；") || (p.apiKey ? "环境变量 " + esc(p.apiKey.envVar) : "没有凭据")}</div><div class="d" data-pr-res="${esc(p.provider)}"></div></div><button class="btn" data-probe="${esc(p.provider)}" data-pid="${esc(p.profiles?.[0]?.profileId || "")}">测一测</button></div>`).join("")}</div>
-    <div class="faint" style="font-size:12.5px;margin-top:8px">「测一测」会真实请求一次该服务商（大约 30 秒），可能产生极少量费用。</div>`);
-  if (!d) return;
-  el.addEventListener("click", async e => {
-    const b = e.target.closest("[data-probe]"); if (!b || b.disabled) return; b.disabled = true;
-    const res = el.querySelector(`[data-pr-res="${CSS.escape(b.dataset.probe)}"]`); const t0 = performance.now();
-    const tick = () => { const s = Math.round((performance.now() - t0) / 1000); b.innerHTML = `<span class="spin-dot"></span>${s} 秒`; res.innerHTML = `<span class="faint">正在连线服务商，通常要 30 秒左右，请稍等…</span>`; };
-    tick(); const iv = setInterval(tick, 1000);
-    const r = await act(() => api.modelProbe(b.dataset.probe, b.dataset.pid || undefined)); clearInterval(iv); b.disabled = false; b.textContent = "再测一次"; if (!r) res.innerHTML = "";
-    if (r) { const ok = (r.status ? r.status === "ok" : r.ok !== false) && !r.error; const ms = r.latencyMs ?? r.durationMs ?? Math.round(performance.now() - t0);
-      res.innerHTML = ok ? `<span style="color:var(--ok)">✓ 连通 · ${ms} ms</span>` : `<span style="color:var(--bad)">✕ ${esc(r.error?.message || r.error || r.reason || "不通")}</span>`; }
+async function authSection(el, readAccounts = () => api.modelAuth(), refresh = false) {
+  const credentials = {
+    ok:["凭据有效","ok"],valid:["凭据有效","ok"],static:["已配置","ok"],
+    expiring:["快过期","warn"],expired:["已过期","bad"],missing:["未配置",""],error:["凭据异常","bad"],
+  };
+  const types = {oauth:"OAuth 登录",api_key:"API Key",token:"令牌"};
+  const card=(provider,profile,index,count)=>{
+    const id=provider.provider;
+    const key=profile?.profileRef;
+    const hasRef=typeof key==="string" && /^pref_[0-9a-f]{24}$/.test(key);
+    const state=profile?.status || provider.status;
+    const expiry=profile?.expiry?.at??profile?.expiresAt;
+    const explicit=!!profile;
+    const blocked=explicit ? !hasRef || (id==="openai"&&profile.type!=="oauth") : id==="openai" || state==="missing" || (!provider.apiKey && !["ok","valid","static","expiring","refreshable"].includes(state));
+    const account=explicit?(types[profile.type]||"账号")+(profile.source==="inherited"?"（继承）":""):"配置凭据";
+    const suffix=count>1?" · 账号 "+(index+1):"";
+    const method=id==="openai"?"ChatGPT 订阅 · "+account:id==="openai-api"?"API 渠道 · "+account:account;
+    const message=blocked?(explicit?"缺少有效的账号引用，请刷新后重试。":"当前没有可检测的凭据。"):"";
+    const title=provider.displayName||id||"未知服务商";
+    const status=Object.hasOwn(credentials,state)?credentials[state]:["状态未知",""];
+    return `<div class="row" data-auth-row>
+      <div class="avatar">${esc([...title][0]?.toUpperCase())}</div>
+      <div class="grow"><div class="t" style="white-space:normal;overflow-wrap:anywhere;display:flex;align-items:center;flex-wrap:wrap;gap:5px"><span>${esc(title+suffix)}</span>${pill(...status)}</div>
+      <div class="d" style="display:block;overflow-wrap:anywhere">${esc(method)}${expiry&&Number.isFinite(toMs(expiry))?" · "+esc(fmtTime(expiry))+" 到期":""}</div>
+      <div class="d" style="display:block;overflow-wrap:anywhere" data-pr-res role="status" aria-live="polite">${esc(message)}</div></div>
+      <button type="button" class="btn" data-probe="${esc(id)}" ${hasRef?'data-profile-ref="'+esc(key)+'"':""}
+        ${blocked?"disabled":""} aria-label="${esc("检测 "+title+suffix+" 连通性")}">测一测</button></div>`;
+  };
+  const data=await section(el,"账号凭据与连通测试",()=>readAccounts(refresh),d=>{
+    const rows=(d.providers||[]).flatMap(p=>Array.isArray(p.profiles)&&p.profiles.length?p.profiles.map((pr,i)=>card(p,pr,i,p.profiles.length)):[card(p,null,0,0)]);
+    return `<div class="list">${rows.join("")||'<div class="row faint">暂无服务商凭据</div>'}</div>
+      <div class="faint" style="font-size:12.5px;margin-top:8px">标签显示凭据状态。“测一测”会向所选渠道发起请求，可能消耗订阅额度或产生 API 费用。</div>`;
   });
+  const retry = document.createElement("button");
+  retry.className = "btn sm"; retry.type = "button"; retry.textContent = "刷新账号";
+  retry.dataset.refreshAccounts = "";
+  retry.onclick = () => authSection(el, readAccounts, true);
+  el.querySelector(".section")?.append(retry);
+  if (!data) return;
+  el.onclick=async e=>{
+    const b=e.target.closest("[data-probe]");if(!b||b.disabled)return;
+    const res=b.closest("[data-auth-row]").querySelector("[data-pr-res]");
+    b.disabled=true;const start=performance.now();
+    const tick=()=>{b.textContent=Math.floor((performance.now()-start)/1000)+" 秒";};
+    tick();const timer=setInterval(tick,1000);
+    res.textContent="正在检测所选渠道…";res.style.color="var(--fg2)";
+    try{
+      const r=await api.modelProbe(b.dataset.probe,b.dataset.profileRef||undefined);
+      const success=r?.provider===b.dataset.probe && r.status==="ok" && !r.error && Array.isArray(r.results) && r.results.some(x=>x.status==="ok");
+      if(success){
+        res.style.color="var(--ok)";res.textContent="✓ 已连通"+(Number.isFinite(r.latencyMs)?" · "+r.latencyMs+" ms":"");
+      } else {
+        res.style.color="var(--bad)";
+        res.textContent="✕ "+(r?.error==="No check targets are available for this provider."?"未找到可检测的账号，请刷新后重试。":typeof r?.error==="string"?r.error:"未取得有效的检测结果。");
+      }
+    }catch(err){
+      res.style.color="var(--bad)";res.textContent="✕ "+(err.message||"检测失败，请重试。");
+      if(err.code==="probe_stale") {
+        const reload=document.createElement("button");reload.type="button";reload.className="btn sm";
+        reload.textContent="刷新账号";reload.onclick=()=>authSection(el, readAccounts, true);res.append(" ",reload);
+      }
+    }finally{
+      clearInterval(timer);b.disabled=false;b.textContent="再测一次";
+    }
+  };
 }
 
 // ---- 7 技能详情（只读：安装/更新/固定后台不开放） ----
@@ -3449,18 +4533,18 @@ async function skillSheet(name, base = {}) {
 
 // ---- 3 审批 / 8 配对 ----
 VIEWS.approvals = async v => {
-  const root = paint(v, top("审批与配对", "需要你点头的事情都在这里") + `<div id="ap"></div><div id="pr"></div><div id="gr"></div>`);
+  const root = paint(v, top("审批与配对", "需要你点头的事情都在这里") + `<div id="ap"></div><div id="pr"></div><div id="approval-grants"></div>`);
   const load = async () => {
     let ap = null;
     await Promise.all([
-      section($("#ap", root), "命令执行审批", async () => (ap = await api.approvals()), d => { const pend = Array.isArray(d) ? d : d.pending || [];
-        return pend.length ? `<div class="grid">${pend.map(a => `<div class="card"><div class="uc-head"><b>${esc(a.agentId || "星野のねこ")} 想执行</b>${a.expiresAtMs ? pill(until(a.expiresAtMs) + "过期", "warn") : ""}</div>
+      section($("#ap", root), "命令执行审批", async () => (ap = await api.approvals()), d => { const pend = (Array.isArray(d) ? d : d.pending || []).filter(x=>x&&(!x.expiresAtMs||x.expiresAtMs>Date.now()));
+        return pend.length ? `<div class="grid">${pend.map(a => `<div class="card"><div class="uc-head"><b>${esc(a.agentId || "星野")} 想执行</b>${a.expiresAtMs ? pill(until(a.expiresAtMs) + "过期", "warn") : ""}</div>
         <pre class="code" style="margin:0 0 10px;padding:12px;white-space:pre-wrap">${esc(a.command)}</pre><div class="faint" style="font-size:12.5px;margin-bottom:12px">${a.cwd ? "目录 " + esc(a.cwd) + " · " : ""}${a.sessionKey ? esc(a.sessionKey) + " · " : ""}${ago(a.createdAtMs)}</div>
-        <div class="grid" style="grid-template-columns:1fr 1fr 1fr"><button class="btn danger" data-ap="${esc(a.id)}" data-d="deny">拒绝</button><button class="btn" data-ap="${esc(a.id)}" data-d="allow-once">仅这一次</button><button class="btn primary" data-ap="${esc(a.id)}" data-d="allow-always">一直允许</button></div></div>`).join("")}</div>` : `<div class="card empty"><b>☕</b>没有待审批的命令</div>`; }),
-      section($("#pr", root), "QQ 配对请求", () => api.pairing(), d => (d.requests || []).length ? `<div class="list">${d.requests.map(x => `<div class="row"><div class="avatar">${esc((x.senderLabel || x.senderId || "?")[0])}</div><div class="grow"><div class="t">${esc(x.senderLabel || x.senderId)}</div><div class="d">${esc(x.channel)}${x.accountId ? " · " + esc(x.accountId) : ""} · ${ago(x.createdAt)}${x.expiresAt ? " · " + until(x.expiresAt) + "过期" : ""}</div></div><div style="display:flex;gap:6px"><button class="btn" data-pr="${esc(x.requestId)}" data-ch="${esc(x.channel)}" data-acc="${esc(x.accountId || "")}" data-d="dismiss">忽略</button><button class="btn primary" data-pr="${esc(x.requestId)}" data-ch="${esc(x.channel)}" data-acc="${esc(x.accountId || "")}" data-d="approve">同意</button></div></div>`).join("")}</div>` : `<div class="card empty"><b>🤝</b>暂无配对请求<br><span style="font-size:12.5px">QQ Bot 不走配对流程，大家可以直接和星野のねこ 聊天，这里会一直是空的</span></div>`),
+        <div class="grid" style="grid-template-columns:1fr 1fr 1fr"><button class="btn danger" data-ap="${esc(a.id)}" data-d="deny">拒绝</button><button class="btn primary" data-ap="${esc(a.id)}" data-d="allow-once">允许一次</button><button class="btn" data-ap="${esc(a.id)}" data-d="allow-always">一直允许</button></div></div>`).join("")}</div>` : `<p class="nav-none">没有待审批的命令</p>`; }),
+      section($("#pr", root), "QQ 配对请求", () => api.pairing(), d => (d.requests || []).length ? `<div class="list">${d.requests.map(x => `<div class="row"><div class="avatar">${esc((x.senderLabel || x.senderId || "?")[0])}</div><div class="grow"><div class="t">${esc(x.senderLabel || x.senderId)}</div><div class="d">${esc(x.channel)}${x.accountId ? " · " + esc(x.accountId) : ""} · ${ago(x.createdAt)}${x.expiresAt ? " · " + until(x.expiresAt) + "过期" : ""}</div></div><div style="display:flex;gap:6px"><button class="btn" data-pr="${esc(x.requestId)}" data-ch="${esc(x.channel)}" data-acc="${esc(x.accountId || "")}" data-d="dismiss">忽略</button><button class="btn primary" data-pr="${esc(x.requestId)}" data-ch="${esc(x.channel)}" data-acc="${esc(x.accountId || "")}" data-d="approve">同意</button></div></div>`).join("")}</div>` : `<p class="nav-none">暂无配对请求</p>`),
     ]);
     const grants = (ap?.grants || []).filter(g => !g.revokedAtMs);
-    $("#gr", root).innerHTML = ap ? `<div class="section">已授权的命令</div>` + (grants.length ? `<div class="list">${grants.map(g => `<div class="row"><div class="grow"><div class="t mono" style="font-weight:500">${esc(g.command)}</div><div class="d">${ago(g.createdAtMs)}授权${g.cronJobName ? " · 任务 " + esc(g.cronJobName) : ""}${g.useCount ? " · 用了 " + g.useCount + " 次" : ""}${g.expiresAtMs ? " · " + until(g.expiresAtMs) + "过期" : ""}</div></div><button class="btn danger" data-gr="${esc(g.grantId)}" data-p="${esc(g.command)}">撤销</button></div>`).join("")}</div>` : `<div class="card empty"><b>🔐</b>还没有长期授权</div>`) : "";
+    $("#approval-grants", root).innerHTML = ap ? `<div class="section">已授权的命令</div>` + (grants.length ? `<div class="list">${grants.map(g => `<div class="row"><div class="grow"><div class="t mono" style="font-weight:500">${esc(g.command)}</div><div class="d">${ago(g.createdAtMs)}授权${g.cronJobName ? " · 任务 " + esc(g.cronJobName) : ""}${g.useCount ? " · 用了 " + g.useCount + " 次" : ""}${g.expiresAtMs ? " · " + until(g.expiresAtMs) + "过期" : ""}</div></div><button class="btn danger" data-gr="${esc(g.grantId)}" data-p="${esc(g.command)}">撤销</button></div>`).join("")}</div>` : `<p class="nav-none">还没有长期授权</p>`) : "";
   };
   await load();
   root.addEventListener("click", async e => {
@@ -3478,7 +4562,7 @@ VIEWS.tools = async v => {
   const root = paint(v, top("工具与扩展", "只读") + `<div id="tl"></div><div id="hk"></div>`);
   const risk = { high: ["高风险", "bad"], medium: ["中风险", "warn"], low: ["低风险", ""] };
   await Promise.all([
-    section($("#tl", root), "可用工具 · 主会话", () => api.tools().catch(e => { if (e.code === "UNAVAILABLE" || e.status === 502) return { __un: e.message }; throw e; }), d => d.__un ? `<div class="card empty"><b>🧰</b>网关为了保持流畅，暂时不提供工具清单<br><span style="font-size:12.5px">MCP 工具需要具体的应用视图，暂不在这里展示</span></div>` : ((d) => d => (d.groups || []).map((g, i) => `<div class="tree list" style="margin-bottom:10px"><details ${i < 2 ? "open" : ""}><summary>${esc(g.label || g.id)} <span class="faint" style="font-weight:400">${(g.tools || []).length}</span></summary><div>${(g.tools || []).map(t => `<div class="row"><div class="grow"><div class="t">${esc(t.label || t.id)} <span class="faint mono" style="font-weight:400;font-size:12px">${esc(t.mcpServer ? "mcp:" + t.mcpServer : t.pluginId || "")}</span></div><div class="d">${esc(t.description || "")}</div></div>${t.risk && risk[t.risk] ? pill(...risk[t.risk]) : ""}</div>`).join("")}</div></details></div>`).join("") || `<div class="card empty">没有工具</div>`)(d)),
+    section($("#tl", root), "可用工具 · 主会话", () => api.tools().catch(e => { if (e.code === "UNAVAILABLE" || e.status === 502) return { __un: true }; throw e; }), d => d?.__un ? `<div class="card empty"><b>🧰</b>暂时无法读取网关的工具清单<br><span style="font-size:12.5px">MCP 工具需要具体的应用视图，暂不在这里展示</span></div>` : (Array.isArray(d?.groups) ? d.groups : []).map((g, i) => `<div class="tree list" style="margin-bottom:10px"><details ${i < 2 ? "open" : ""}><summary>${esc(g.label || g.id)} <span class="faint" style="font-weight:400">${(g.tools || []).length}</span></summary><div>${(g.tools || []).map(t => `<div class="row"><div class="grow"><div class="t">${esc(t.label || t.id)} <span class="faint mono" style="font-weight:400;font-size:12px">${esc(t.mcpServer ? "mcp:" + t.mcpServer : t.pluginId || "")}</span></div><div class="d">${esc(t.description || "")}</div></div>${t.risk && risk[t.risk] ? pill(...risk[t.risk]) : ""}</div>`).join("")}</div></details></div>`).join("") || `<div class="card empty">没有工具</div>`),
     section($("#hk", root), "Hooks", () => api.hooks(), d => (d.hooks || []).length ? `<div class="list">${d.hooks.map(h => { const on = h.enabledByConfig !== false, ok = h.requirementsSatisfied !== false && h.loadable !== false;
       return `<div class="row"><div class="avatar" style="background:var(--line);font-size:18px">${esc(h.emoji || "🪝")}</div><div class="grow"><div class="t">${esc(h.name)}</div><div class="d">${esc(h.description || "")}</div><div class="d mono" style="font-size:12px">${(h.events || []).map(esc).join(" · ")}</div></div>${pill(!on ? "已关闭" : !ok ? "缺依赖" : "启用", !on ? "" : !ok ? "warn" : "ok")}</div>`; }).join("")}</div>` : `<div class="card empty">没有配置 Hook</div>`),
   ]);
@@ -3486,7 +4570,7 @@ VIEWS.tools = async v => {
 
 // ---- 10 审计 / 诊断 ----
 VIEWS.audit = async v => {
-  const root = paint(v, top("审计与诊断", "只读") + `<div id="dg"></div><div id="ln"></div><div id="op"></div><div id="au"></div>`);
+  const root = paint(v, top("日志与诊断", "审计与诊断 · 只读") + logsNav("audit") + `<div id="dg"></div><div id="ln"></div><div id="op"></div><div id="au"></div>`);
   const stZh = { succeeded: ["成功", "ok"], ok: ["成功", "ok"], failed: ["失败", "bad"], error: ["失败", "bad"], denied: ["拒绝", "warn"], started: ["进行中", "ac"], cancelled: ["取消", ""] };
   let cursor = null, events = [];
   await Promise.all([
@@ -3510,7 +4594,7 @@ VIEWS.audit = async v => {
 // ---- 11 Agent 文件 ----
 const EDITABLE = new Set(["AGENTS.md", "SOUL.md", "USER.md", "MEMORY.md"]);
 VIEWS.files = async (v, name) => {
-  const root = paint(v, top("人设文件", "星野のねこ 的灵魂与笔记") + `<div id="fl"></div>`);
+  const root = paint(v, top("人设文件", "星野 的灵魂与笔记") + `<div id="fl"></div>`);
   const d = await section($("#fl", root), "文件", () => api.agentFiles("main"), d => `<div class="card" style="margin-bottom:12px;display:flex;gap:10px;align-items:center"><span>💾</span><div class="muted" style="font-size:13.5px">AGENTS / SOUL / USER / MEMORY 四个文件可以编辑，其余只读。保存前会再确认一次，后台会自动备份旧版本。改动会在下一轮对话生效。</div></div>
     <div class="list">${(d.files || []).map(f => `<a class="row" href="#/files/${encodeURIComponent(f.name)}"><div class="avatar" style="font-size:12px">${esc(f.name.replace(/\.md$/i, "").slice(0, 2))}</div><div class="grow"><div class="t mono">${esc(f.name)}</div><div class="d">${f.missing ? "还没有创建" : bytes(f.size) + (f.updatedAtMs ? " · " + ago(f.updatedAtMs) + "修改" : "")}</div></div>${f.missing ? pill("空") : EDITABLE.has(f.name) ? pill("可编辑", "ac") : pill("只读")}</a>`).join("") || `<div class="empty">没有文件</div>`}</div>`);
   if (d && name) fileEditor(name);
@@ -3559,7 +4643,7 @@ async function fileEditor(name) {
       const submitted = ta.value, d = lineDiff(f.content || "", submitted);
       saving = true; syncDirty();
       try {
-        if (!await confirmDialog({ title: `保存 ${name}？`, body: `这会改变星野のねこ 的行为（${diffTxt(d) || "无行变化"}）。<br>旧版本会自动备份，需要时可以找回。`, ok: "保存" })) return;
+        if (!await confirmDialog({ title: `保存 ${name}？`, body: `这会改变星野 的行为（${diffTxt(d) || "无行变化"}）。<br>旧版本会自动备份，需要时可以找回。`, ok: "保存" })) return;
         sv.textContent = "保存中…";
         const r = await api.agentFileSet(name, submitted, "main"); f = { ...f, ...(r.file || {}), content: submitted }; cl.markSaved(new Map([[ta, submitted]])); savedNote = r.backup ? "备份：" + r.backup.split("/").pop() : "刚刚保存";
         toast(ta.value !== submitted ? "已保存提交内容，后续修改还没保存" : r.backup ? "已保存，旧版本已备份 ✓" : "已保存 ✓");
@@ -3573,18 +4657,119 @@ async function fileEditor(name) {
 }
 
 // ---- 6 全局搜索 ----
+const LAB_BEHAVIORS = Object.freeze({
+  recall: ["突然想起来", "熟人记忆", "回忆 共同话题"],
+  preference: ["记住口味", "熟人记忆", "口味偏好"],
+  story: ["等你报喜", "熟人记忆", "比赛 面试 后续"],
+  reunion: ["久别重逢", "熟人记忆", "久别 重逢"],
+  interrupt: ["接住改口", "聊天节奏", "改口 补充消息 连续更正"],
+  selective: ["少插话", "聊天节奏", "群聊少说话 群里不插嘴"],
+  style: ["少点客服腔", "聊天节奏", "客服腔 口吻"],
+  closing: ["自然收尾", "聊天节奏", "收尾判断窗口"],
+  nickname: ["专属称呼", "相处分寸", "昵称 专用称呼"],
+  relationship: ["因人而异", "相处分寸", "熟悉程度 关系"],
+  listen: ["先听我说", "相处分寸", "只想吐槽"],
+  boundary: ["玩笑刹车", "相处分寸", "别损我 分寸"],
+  rps: ["猜拳记分", "趣味互动", "猜拳 石头剪刀布"],
+  audience: ["围观接梗", "趣味互动", "围观群聊 群聊接梗"],
+  nook: ["小窝联动", "趣味互动", "小窝日程"],
+  emotion: ["情绪余波", "趣味互动", "情绪延续"],
+});
+function taskIndex(){
+  const items=new Map();
+  const add=(key,title,icon,detail="",words="")=>{
+    if(hidden(key.split(/[#/]/)[0]))return;
+    const href="#/"+key,prev=items.get(href);
+    items.set(href,{kind:"页面",t:title,d:detail||prev?.d||"",href,icon,q:[prev?.q,prev?.t,words].filter(Boolean).join(" ")});
+  };
+  for(const [k,title,icon] of ROUTES)add(k,title,icon);
+  for(const T of Object.values(TOPIC))for(const s of visibleSections(T)){
+    const key=specialTargets[T.k+"#"+s.id] || T.k+"#"+s.id;
+    add(key,s.title,T.i,T.t+(s.sum?" · "+s.sum:""));
+  }
+  for(const row of [
+   ["hoshino","星野日常","paw","电话、自拍、相册与小窝","星野的日常 陪伴"],
+   ["sessions","会话","chat","选中会话，可调整模型和思考档位","聊天 切换模型 思考强度 关闭思考 推理 GPT Luna 模型切换"],
+   ["models","模型与用量","model","额度、趋势、模型与账号","用量总览"],
+   ["models#quota","订阅与额度","model","模型与用量 · 查看剩余额度","用量 余额 订阅配额"],
+   ["models#trend","用量趋势","pulse","模型与用量 · 用量和费用估算","费用 账单 token"],
+   ["models/cost","消耗详情","model","模型与用量 · 按时间、来源与模型查看","成本 费用 token 花费 估价"],
+   ["models#catalog","模型列表","model","模型与用量 · 查看可用模型和上游型号","测试模型 上游 可用模型"],
+   ["models#manage","模型管理","tune","模型与用量 · 默认模型、登录账号和备用顺序","切换默认模型 备用模型 回退渠道 全局模型 添加账号 订阅登录 模型登录 更换密钥 API 密钥 授权"],
+   ["models#accounts","账号与凭据","lock","模型与用量 · 登录状态和连通测试","凭据管理 凭证 oauth 账号测试 渠道测试 凭据与测试"],
+   ["persona#conversation-lab","拟人化实验室","sparkle","性格与对话 · 聊天实验室的行为、关系和最近触发","聊天实验室 行为概率 QQ 聊天实验"],
+   ["persona#conversation-lab/groups","实验室选群","group","性格与对话 › 拟人化实验室 · QQ 群聊","群聊生效 群聊范围 开启群聊 选群"],
+   ["persona#humanlike/c2c","私聊陪伴","user","性格与对话 › 拟人化 · 私聊总开关与子项","主人私聊"],
+   ["persona#humanlike/c2cMerge","连发合并","chat","拟人化 › 私聊陪伴 · 一起回复连续发来的消息","私聊合并 连发消息"],
+   ["persona#humanlike/c2cClosing","私聊收尾","chat","拟人化 › 私聊陪伴 · 聊天结束时的回应","结束对话 不再追问"],
+   ["persona#humanlike/c2cTyping","打字节奏","chat","拟人化 › 私聊陪伴 · 调整回复节奏","正在输入 打字速度"],
+   ["persona#humanlike/c2cContinuity","接续群聊","group","拟人化 › 私聊陪伴 · 从群聊延续话题","群转私聊 群聊上下文"],
+   ["persona#humanlike/c2cFollowup","私聊追问","clock","拟人化 › 私聊陪伴 · 私聊追问开关","私聊追问近况"],
+   ["persona#humanlike/private","常驻规则","people","性格与对话 › 拟人化 · 主会话与私聊","常驻拟人 主人私聊 生效范围"],
+   ["persona#humanlike/c2cProactive","私聊主动搭话","chat","性格与对话 › 拟人化 › 私聊陪伴","私聊主动找我 主动私聊 主动消息"],
+   ["persona#humanlike/groups","拟人化按群设置","group","性格与对话 › 拟人化 · 各群范围和覆盖","分群设置 按群开关 关闭某个群"],
+   ["persona#humanlike/optout","拟人化退出名单","ban","性格与对话 › 拟人化 · 针对某个人关闭效果","退出 屏蔽 例外 名单"],
+   ["persona#fun/optout","小脾气退出名单","ban","性格与对话 › 小脾气 · 按人关闭效果","群梗退出 词典退出 吃醋退出"],
+   ["persona#humanlike/followup","追问近况","clock","性格与对话 › 拟人化 · 次数和等待时间","追问次数 追问上限"],
+   ["persona#proactive","群聊主动搭话","chat","性格与对话 · 群里冷场、心跳和间隔","主动行为 主动发言 冷场"],
+   ["persona#tech","技术模式","bolt","性格与对话 · 回复策略和关键词","技术回复 遇到代码 暂停玩梗"],
+   ["voice#tts/voice","切换音色","voice","语音与音色 › 语音合成 · QQ 和电话的共用音色","换声音 默认音色 reference_id fish 语音模型"],
+   ["voice#rules","QQ 发语音规则","voice","语音与音色 · 发送概率、每日上限、按群调整","语音频率 静音免打扰 语音开关"],
+   ["groups#overview","各群一览","group","群聊 · 按群查看语音、表情、拟人化和群报","群设置 分群 单群设置 这群"],
+   ["groups#digest","群报与投递","digest","群聊 · 定时生成、自动投递和发送记录","群日报 自动发群 群报时间 投递开关"],
+   ["links","渠道与线路","channel","QQ 连接和双向延迟","探测端 本机 可达性 探测 网络"],
+   ["links#history","24 小时历史","pulse","渠道与线路 · 双向历史采样","连通性 延迟历史"],
+   ["links#channels","渠道连接","channel","渠道与线路 · QQ 及其他渠道","qq连接 接入"],
+   ["logs","运行日志","logs","日志与诊断 · 筛选或搜索日志","错误日志 网关日志"],
+   ["logs/audit","审计与诊断","pulse","日志与诊断 · 操作记录与诊断结果","审计记录 操作历史 修改历史"],
+   ["system#config","完整配置（只读）","file","网关配置 · 按字段查看","只读配置 配置树 openclaw.json"],
+   ["companion","星野电话","mic","普通通话或低延迟通话","打电话 语音通话 实时通话 通话模式"],
+   ["companion/selfie","角色自拍","image","星野日常 · 选择场景、穿搭和构图","拍照 自拍"],
+   ["companion/album","私人相册","heart","星野日常 · 翻看与收藏自拍","照片 收藏"],
+   ["sky","记忆星空","sparkle","记忆 · 按话题、人物和来源翻阅","星图"],
+   ["sky/opinions","独立观点","heart","性格与对话 · 查看观点和偏好变化","喜好 想法"]
+  ])add(...row);
+  for(const [key,[title,category,words]] of Object.entries(LAB_BEHAVIORS)){
+    add("persona#conversation-lab/"+key,title,"sparkle","拟人化实验室 › "+category+" · 行为设置","触发概率 冷却时间 "+words);
+  }
+  for(const [id,label,desc] of HL_SEC){
+    if(["proactive","techMode","followup"].includes(id))continue;
+    add("persona#humanlike/"+id,label,"people","性格与对话 › 拟人化 · "+desc.slice(0,32));
+  }
+  for(const {key,title,blurb} of HLX)add("persona#humanlike/"+key,title,"people","性格与对话 › 拟人化 › 日常状态 · "+blurb);
+  const result=[...items.values()];
+  const tune=document.querySelector('#view .chathead [data-x="tune"]');
+  if(tune && !tune.disabled)result.unshift({kind:"页面",t:"模型和思考",d:"调整当前会话，保留正在输入的草稿",q:"切换模型 模型切换 思考档位 思考强度 关闭思考 推理强度",href:location.hash,icon:"tune",openTune:tune});
+  return result;
+}
+function localMatches(index,query) {
+  if(!query)return index.filter(x=>x.kind==="页面").slice(0,40);
+  const terms=query.split(/\s+/).filter(Boolean);
+  const rank=x=>{
+    const title=x.t.toLowerCase(),keys=(x.q||"").toLowerCase(),d=(x.d||"").toLowerCase();
+    if(!terms.every(t=>title.includes(t)||keys.includes(t)||d.includes(t)))return -1;
+    const direct=title===query?120:title.startsWith(query)?100:title.includes(query)?90:keys.includes(query)?75:50;
+    return direct+(x.kind==="页面"?10:0);
+  };
+  return index.map(x=>({x,rank:rank(x)})).filter(x=>x.rank>=0).sort((a,b)=>b.rank-a.rank).map(v=>v.x);
+}
+
 let searchIdx = null;
 async function buildIndex() {
   await loadAliases();
   const [s, sk, cfg] = await Promise.all([cxSessionList().catch(() => null), api.skills().catch(() => null), api.config().catch(() => null)]);
-  const out = ROUTES.filter(([k]) => !hidden(k)).map(([k, t, i]) => ({ kind: "页面", t, d: "", href: "#/" + k, icon: i }));
-  if (!hidden("companion")) out.push(
-    { kind: "页面", t: "角色自拍", d: "选择场景、穿搭和构图", href: "#/companion/selfie", icon: "image" },
-    { kind: "页面", t: "私人相册", d: "翻看和收藏星野的自拍", href: "#/companion/album", icon: "heart" });
+  const out = [];
   for (const x of s?.sessions || []) out.push({ kind: "会话", t: sessName(x), d: [rawId(x), x.channel, x.model].filter(Boolean).join(" · "), q: [x.key, x.label, x.displayName, aliasFor(x.key)].filter(Boolean).join(" "), href: "#/sessions/" + encodeURIComponent(x.key), icon: "chat" });
   for (const x of asArr(sk?.skills ?? sk)) out.push({ kind: "技能", t: (x.emoji ? x.emoji + " " : "") + (x.name || x.id), d: x.description === "••" ? "" : x.description || "", skill: x.name || x.id, icon: "plug" });
-  const walk = (o, p) => { if (!o || typeof o !== "object" || p.split(".").length > 5) return; for (const [k, v] of Object.entries(o)) { const path = p ? p + "." + k : k; out.push({ kind: "配置", t: path, d: v && typeof v === "object" ? "" : String(v).slice(0, 80), href: "#/config", cfg: path, icon: "gear" }); walk(v, path); } };
-  walk(cfg?.config, "");
+  const walk=(o,p=[])=>{
+    if(!o||typeof o!=="object"||p.length>=6)return;
+    for(const [k,v] of Object.entries(o)){
+      const path=[...p,k];
+      out.push({kind:"配置",t:path.join("."),d:"网关配置 › 完整配置（只读）",href:"#/system#config",cfg:path,icon:"gear"});
+      walk(v,path);
+    }
+  };
+  walk(cfg?.config);
   return out;
 }
 
@@ -3595,38 +4780,165 @@ const dgPill = st => pill(...(ST_DG[st] || [st || "未知", ""]));
 const usageTxt = u => { if (!u) return "没有记录"; if (typeof u !== "object") return String(u); const f = x => x == null ? "无记录" : typeof x === "object" ? Object.entries(x).map(([k, v]) => `${k} ${typeof v === "number" ? num(v) : v}`).join(" · ") : String(x); return "text" in u || "image" in u ? `文字：${f(u.text)}；配图：${f(u.image)}` : f(u); };
 VIEWS.digest = async (v, id) => {
   if (id) return digestDetail(v, id);
-  const root = paint(v, top("群报", "每天到点自动生成，不会发到 QQ") + `<div id="dgs"></div><div id="dgl"></div><div id="dgx"></div>`);
-  let S;
-  const drawSettings = async () => section($("#dgs", root), "设置", async () => (S = await api.digestSettings()), d => {
-    const ss = (d.sessions || []).slice().sort((a, b) => (a.kind === "group" ? 0 : 1) - (b.kind === "group" ? 0 : 1));
-    return `<div class="card dg-set">
-      <label class="switchrow"><div class="grow"><b>每日群报</b><div class="faint" style="font-size:12.5px">总开关。关着的时候，哪个会话都不会生成</div></div><span class="switch"><input type="checkbox" data-dg="global" ${d.enabled ? "checked" : ""} aria-label="每日群报总开关"><i></i></span></label>
-      <label class="switchrow"><div class="grow"><b>生成时间</b><div class="faint" style="font-size:12.5px">${esc(d.timeZone || "Asia/Singapore")} · 控制台晚于这个时间启动时会补跑当天的</div></div><input type="time" class="input dg-time" value="${esc(d.time || "22:00")}" aria-label="生成时间"></label>
-      ${d.imageModel ? `<div class="faint" style="font-size:12.5px">配图模型 <span class="mono">${esc(d.imageModel)}</span></div>` : ""}
+const root = paint(v, top("群报", "分别管理定时生成和 QQ 自动投递") + `<div id="dgs"></div><div id="dgl"></div><div id="dgx"></div>`);
+  const panel = $("#dgs",root);
+  let S = null, saving = false, stale = false;
+  const label = x => aliasFor(x.sessionKey) || x.name || x.sessionKey;
+  const target = x => x?.canDeliver === true && /^agent:[^:]+:qqbot:group:[a-f0-9]{32}$/i.test(x.sessionKey);
+  const groupKey = x => /^agent:[^:]+:qqbot:group:[a-f0-9]{32}$/i.test(x.sessionKey) ? "group:"+x.sessionKey.split(":").at(-1).toLowerCase() : "";
+  const getRow = (d,key) => d.sessions.find(x=>x.sessionKey===key);
+  const readable = d => typeof d?.deliver?.enabled==="boolean" && typeof d.deliver.dry==="boolean";
+  const timeOK = v => typeof v === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v);
+  const read = async () => {
+    const d=await api.digestSettings();
+    if(typeof d?.enabled!=="boolean" || !timeOK(d.time) || !Array.isArray(d.sessions) ||
+      d.sessions.some(x=>!x || typeof x.sessionKey!=="string" || typeof x.enabled!=="boolean"))throw Error("群报设置不完整");
+    return d;
+  };
+  const auto = (d,x) => d.enabled && x.enabled && target(x) && readable(d) && d.deliver.enabled && x.deliver===true;
+  const status = (d,x) => !readable(d) || typeof x.deliver!=="boolean" ? "投递状态未知" :
+    !x.deliver ? "本群投递已关" : !d.deliver.enabled ? "投递总开关已关" :
+    !d.enabled || !x.enabled ? "暂不投递" : d.deliver.dry ? "仅模拟投递" : "定时生成后自动发群";
+  const last = x => {
+    const r=x.lastDelivery;
+    if(!r)return "暂无投递记录";
+    const kind = {delivered:"已投递",failed:"投递失败",skipped:"已跳过",retry:"等待重试",pending:"等待投递","dry-run":"仅模拟，未发送"};
+    const part = {sent:"已发",none:"无",pending:r.status==="skipped"?"未发":r.status==="failed"?"失败":"待发",failed:"失败",skipped:"跳过"};
+    const state=r.status==="skipped" && r.reason==="target-mismatch"?"群目标不一致，已跳过":
+      r.status==="dry-run" && (r.image==="sent"||r.text==="sent")?"已发送部分，模拟模式已阻止重试":
+      Object.hasOwn(kind,r.status)?kind[r.status]:"状态未知";
+    const bits=["最近投递", r.day, state];
+    if(r.status!=="dry-run"){
+      if(r.text)bits.push("文字"+(Object.hasOwn(part,r.text)?part[r.text]:"未知"));
+      if(r.image)bits.push("配图"+(Object.hasOwn(part,r.image)?part[r.image]:"未知"));
+      if(Number.isInteger(r.attempts) && r.attempts>0)bits.push("尝试 "+r.attempts+" 次");
+    }
+    return bits.filter(Boolean).join(" · ");
+  };
+  function drawSettings(message=""){
+    if(!root.isConnected)return;
+    const d=S, selected = typeof v3TargetGroup === "function" ? v3TargetGroup() : "";
+    const counts = new Map();
+    for (const row of d?.sessions || []) { const k=groupKey(row); if(k)counts.set(k,(counts.get(k)||0)+1); }
+    const missingTarget = /^group:[a-f0-9]{32}$/.test(selected) && counts.get(selected)!==1
+      ? `<div class="dg-feedback" data-setting-group="${selected}" role="status" tabindex="-1">${esc(funGroupName(selected,[]))} · ${counts.has(selected)?"这个群对应多个会话，请核对会话后再操作。":"没有读到这个群的群报设置，请刷新状态后重试。"}</div>` : "";
+    const topRow=`<div class="dg-toolbar"><b>定时与投递</b><button class="btn sm" type="button" data-dg-refresh>刷新状态</button></div>`;
+    const note=message?`<div class="dg-feedback" role="status">${esc(message)}</div>`:"";
+    if(!d){panel.innerHTML=topRow+note+missingTarget;return;}
+    const ss=d.sessions.slice().sort((a,b)=>Number(target(b))-Number(target(a)));
+    const known=readable(d), active=ss.filter(x=>auto(d,x));
+    const unknown=ss.some(x=>x.kind==="group" && (typeof x.canDeliver!=="boolean" || (target(x)&&typeof x.deliver!=="boolean")));
+    const toggle=(kind,on,name,key="",locked=false)=>`<span class="switch"><input type="checkbox" data-dg="${kind}" ${key?`data-key="${esc(key)}"`:""} ${on?"checked":""} ${locked||stale?"disabled":""} aria-label="${esc(name)}"><i></i></span>`;
+    const readableHint= !known ? "未读到投递设置，暂时无法判断是否会发群。请刷新状态。" :
+      d.deliver.dry ? "当前仅模拟，不发送 QQ 消息。关闭模拟后会按保存的开关执行。" :
+      !d.deliver.enabled ? "已关闭自动投递。定时生成的群报仍可在这里查看。" :
+      unknown ? "部分群的投递状态未知，请刷新后核对。" :
+      active.length ? `当前 ${active.length} 个群会在定时生成后自动投递。` : "目前没有符合自动投递条件的群。";
+    panel.innerHTML=topRow+note+`<div class="card dg-set" ${stale?'aria-label="上次读取的设置，待核实"':""}>
+      <label class="switchrow"><div class="grow"><b>定时生成群报</b><div class="faint fs">启用的会话会在指定时间生成，可能消耗模型额度。</div></div>${toggle("global",d.enabled,"每日群报总开关")}</label>
+      <label class="switchrow"><div class="grow"><b>生成时间</b><div class="faint fs">${esc(d.timeZone==="Asia/Singapore"?"新加坡时间":d.timeZone||"网关时区")} · 改时间后，从下一个定时时间开始。</div></div><input type="time" class="input dg-time" value="${esc(d.time)}" aria-label="生成时间" ${stale?"disabled":""}></label>
+      ${d.imageModel?`<div class="faint fs dg-model">配图模型 <span class="mono">${esc(d.imageModel)}</span></div>`:""}
+      <label class="switchrow dg-ship"><div class="grow"><b>自动投递到 QQ 群</b><div class="faint fs">${esc(readableHint)}</div></div>${known?toggle("delivery",d.deliver.enabled,"QQ 自动投递总开关"):'<span class="dg-unknown">未知</span>'}</label>
     </div>
-    <div class="section" style="margin-top:14px">哪些会话要群报 <span class="faint" style="font-weight:400">默认都关着</span></div>
-    <div class="list">${ss.length ? ss.map(x => `<label class="row switchrow"><div class="avatar">${esc([...(aliasFor(x.sessionKey) || x.name || "群")][0])}</div><div class="grow"><div class="t">${esc(aliasFor(x.sessionKey) || x.name || x.sessionKey)}</div><div class="d">${x.kind === "group" ? "群聊" : "其他会话"}${x.lastRunDay ? " · 上次生成 " + esc(x.lastRunDay) : " · 还没生成过"}</div></div><span class="switch"><input type="checkbox" data-dg="sess" data-key="${esc(x.sessionKey)}" ${x.enabled ? "checked" : ""} ${d.enabled ? "" : "disabled"} aria-label="为这个会话生成群报"><i></i></span></label>`).join("") : `<div class="row faint">还没有可以选择的会话</div>`}</div>
-    ${d.enabled ? "" : `<div class="faint" style="font-size:12.5px;margin-top:6px">先打开上面的总开关，才能选会话哦</div>`}`;
+    <div class="section">会话设置</div>
+    <p class="faint fs dg-caption">生成和投递分别保存。只有两项的总开关和单群开关都打开，群报才会自动发送。重新开启后从下一个定时时间生效，不补发旧群报。</p>
+    ${missingTarget}<div class="dg-targets">${ss.map(x=>{
+      const qq=target(x),name=label(x),group=groupKey(x);
+      return `<article class="dg-target"${group && counts.get(group)===1?` data-setting-group="${group}" tabindex="-1"`:""}>
+        <div class="dg-title"><b>${esc(name)}</b><small>${x.kind==="group"?"群聊":"其他会话"}${qq?` · ${esc(shortId(x.sessionKey.split(":").at(-1)))}`:""}</small></div>
+        <div class="dg-toggles">
+          <label>定时生成 ${toggle("sess",x.enabled,"为这个会话生成群报",x.sessionKey,!d.enabled && !x.enabled)}</label>
+          ${qq?`<label>QQ 投递 ${known && typeof x.deliver==="boolean"?toggle("ship",x.deliver,"自动投递到 "+name,x.sessionKey):'<span class="dg-unknown">未知</span>'}</label>`:""}
+        </div>
+        <div class="dg-scope-note">${x.enabled?(d.enabled?"已开启生成":"生成总开关已关"):"未开启生成"} · ${qq?esc(status(d,x)):x.kind==="group"&&typeof x.canDeliver!=="boolean"?"投递状态未知":"不支持投递"}</div>
+        <div class="dg-last">${x.lastRunDay?"上次生成 "+esc(x.lastRunDay):"未记录生成日期"}</div>
+        ${qq?`<div class="dg-last ${x.lastDelivery?.status==="failed"?"dg-failed":""}">${esc(last(x))}</div>`:""}
+      </article>`;
+    }).join("")||'<div class="card empty">还没有可以选择的会话</div>'}</div>`;
+  }
+  const signature = d => JSON.stringify([d.enabled,d.time,d.deliver?.enabled,d.deliver?.dry,
+    d.sessions.filter(x=>x.enabled||x.canDeliver).map(x=>[x.sessionKey,x.enabled,x.canDeliver,x.deliver,label(x)]).sort((a,b)=>a[0].localeCompare(b[0]))]);
+  const setting = (d,kind,key) => kind==="global"?d.enabled:kind==="delivery"?d.deliver?.enabled:kind==="time"?d.time:
+    kind==="ship"?getRow(d,key)?.deliver:getRow(d,key)?.enabled;
+  async function ask(d,kind,key,value) {
+    const delivery=kind==="delivery"||kind==="ship";
+    const candidates=d.sessions.filter(x=>!key||key===x.sessionKey);
+    const scheduled=candidates.filter(x=>target(x)&&(kind==="global"||d.enabled)&&(kind==="sess"||x.enabled));
+    const targets=scheduled.filter(x=>(kind==="delivery"||d.deliver?.enabled===true)&&(kind==="ship"||x.deliver===true));
+    if(value===false)return true;
+    if((!readable(d) && (delivery||candidates.some(x=>x.kind==="group"))) ||
+      candidates.some(x=>x.kind==="group" && (typeof x.canDeliver!=="boolean" || (target(x)&&typeof x.deliver!=="boolean")))) {
+      toast("没有读到投递设置，请刷新后核对。");return false;
+    }
+    if(!scheduled.length && kind==="time")return true;
+    const row=key?getRow(d,key):null;
+    const names=items=>items.map(x=>`<li>${esc(label(x))} <small>${esc(shortId(x.sessionKey.split(":").at(-1)))}</small></li>`).join("");
+    const action=kind==="time"?`改为每天 ${value} 生成`:delivery?"开启 QQ 自动投递":"开启定时生成";
+    const who=targets.length?`<div class="dg-confirm-list">${d.deliver.dry?"会模拟投递到":"新定时群报会自动发往"}以下 ${targets.length} 个群<ul>${names(targets)}</ul></div>`:
+      "按现在的其他开关，暂无自动投递目标。";
+    const dry=d.deliver?.dry?"当前为模拟模式，不会发送。退出模拟模式后将按保存的设置投递。":"";
+    const summary=`${row?`会话 <b>${esc(label(row))}</b><br>`:""}${delivery?"仅影响今后的定时群报，不补发旧群报。":"从下一个定时时间起生成，可能消耗模型额度。不会补跑已错过的任务。"}${dry}${who}`;
+    if(!await confirmDialog({title:action+"？",body:summary,ok:"继续核对"}))return false;
+    if(!root.isConnected)return false;
+    return confirmDialog({title:"确认保存这次变更？",body:`${esc(action)}。${row?`目标为 <b>${esc(label(row))}</b>。`:""}${dry}${who}`,ok:"确认保存",danger:targets.length>0 && !d.deliver?.dry});
+  }
+  function showCurrent(text=""){
+    if(!root.isConnected)return;
+    drawSettings(text);drawRun();
+    const overview=root.closest(".v3page")?.querySelector('[data-sec="overview"] .v3body:not(:empty)');
+    if(overview)void v4Overview(overview);
+  }
+  function busy(on){
+    saving=on;panel.toggleAttribute("inert",on);panel.setAttribute("aria-busy",String(on));
+    $("#dgx",root).toggleAttribute("inert",on);
+  }
+  async function refresh(){
+    if(saving)return;
+    busy(true);
+    try{S=await read();stale=false;showCurrent();}
+    catch{stale=true;showCurrent(S?"无法刷新。以下是上次读取的设置，请稍后重试。":"暂时无法读取群报设置，请重试。");}
+    finally{busy(false);}
+  }
+  root.addEventListener("click",e=>{if(e.target.closest("[data-dg-refresh]"))void refresh();});
+  root.addEventListener("change",async e=>{
+    const t=e.target,kind=t.classList.contains("dg-time")?"time":t.dataset.dg;
+    if(!kind||!S||saving||stale||!panel.contains(t))return;
+    const key=t.dataset.key||"",old=setting(S,kind,key),value=kind==="time"?t.value:t.checked;
+    if(kind==="time")t.value=old;else t.checked=old;
+    if(value===old)return;
+    if(kind==="time"&&!timeOK(value))return toast("请输入有效的时间，例如 22:00");
+    const body=kind==="time"?{time:value}:kind==="global"?{globalEnabled:value}:kind==="sess"?{sessionKey:key,enabled:value}:
+      kind==="delivery"?{deliverEnabled:value}:{sessionKey:key,deliverEnabled:value};
+    busy(true);
+    try{
+      if(!await ask(S,kind,key,value)||!root.isConnected)return;
+      const fresh=await read();
+      if(!root.isConnected)return;
+      if(signature(S)!==signature(fresh)||setting(fresh,kind,key)!==old){
+        S=fresh;showCurrent("设置已在别处更改。本次没有保存，请按最新状态重新核对。");return;
+      }
+      let accepted=false;
+      try{const response=await api.digestSet(fresh.revision?{...body,revision:fresh.revision}:body);accepted=response?.ok===true;}
+      catch(error){if(error.status===401)return;}
+      if(!root.isConnected)return;
+      try{
+        S=await read();stale=false;
+        const match=setting(S,kind,key)===value;
+        const message=match?(accepted?"设置已保存并核对。":"保存回执异常，重新读取的设置与本次修改一致。"):"未确认保存成功，已显示服务端当前设置。";
+        showCurrent(message);if(root.isConnected)toast(message);
+      }catch{stale=true;showCurrent("保存结果未确认。以下是上次读取的设置，请刷新状态后再操作。");}
+    }catch{stale=true;showCurrent("无法核对最新设置，本次没有提交。请刷新状态后再操作。");}
+    finally{busy(false);}
   });
-  root.addEventListener("change", async e => {
-    const t = e.target; let body, msg;
-    if (t.dataset.dg === "global") { body = { globalEnabled: t.checked }; msg = t.checked ? "群报已开启" : "群报已关闭"; }
-    else if (t.dataset.dg === "sess") { body = { sessionKey: t.dataset.key, enabled: t.checked }; msg = t.checked ? "这个会话会生成群报啦" : "这个会话不再生成群报"; }
-    else if (t.classList.contains("dg-time")) { if (!/^\d{2}:\d{2}$/.test(t.value)) return toast("时间格式要像 22:00"); body = { time: t.value }; msg = `改成每天 ${t.value} 生成`; }
-    else return;
-    t.disabled = true; const ok = await act(() => api.digestSet(body), msg); t.disabled = false;
-    if (!ok && t.type === "checkbox") t.checked = !t.checked;
-    if (t.dataset.dg === "global" || t.dataset.dg === "sess") { await drawSettings(); drawRun(); }
-  });
-  const drawRun = () => { const on = (S?.sessions || []).filter(x => x.enabled); $("#dgx", root).innerHTML = S?.enabled && on.length ? `<details class="quiet"><summary>验收工具</summary><div class="faint" style="font-size:12.5px;margin:6px 0">不用等到点，马上生成今天的群报。会消耗额度，平时用不着。只能选已经打开群报的会话。</div><div style="display:flex;gap:8px;flex-wrap:wrap"><select class="select" id="rnk" style="flex:1;min-width:0">${on.map(x => `<option value="${esc(x.sessionKey)}">${esc(aliasFor(x.sessionKey) || x.name || x.sessionKey)}</option>`).join("")}</select><button class="btn" data-x="runnow">立即生成</button></div></details>` : ""; };
+  const drawRun = () => { const on = (S?.sessions || []).filter(x => x.enabled); $("#dgx", root).innerHTML = !stale && S?.enabled && on.length ? `<details class="quiet"><summary>验收工具</summary><div class="faint" style="font-size:12.5px;margin:6px 0">手动生成会消耗额度，结果只在控制台查看。今天已有手动群报时，定时任务不会再生成或自动投递。</div><div style="display:flex;gap:8px;flex-wrap:wrap"><select class="select" id="rnk" style="flex:1;min-width:0">${on.map(x => `<option value="${esc(x.sessionKey)}">${esc(aliasFor(x.sessionKey) || x.name || x.sessionKey)}</option>`).join("")}</select><button class="btn" data-x="runnow">立即生成</button></div></details>` : ""; };
   root.addEventListener("click", async e => {
-    if (!e.target.closest("[data-x=runnow]")) return; const k = $("#rnk", root).value, nm = $("#rnk", root).selectedOptions[0]?.textContent;
-    if (!await confirmDialog({ title: `现在就生成「${esc(nm)}」今天的群报？`, body: "会在后台生成，不会发到 QQ。", ok: "继续" })) return;
+    if (saving || stale || !e.target.closest("[data-x=runnow]")) return; const k = $("#rnk", root).value, nm = $("#rnk", root).selectedOptions[0]?.textContent;
+    if (!await confirmDialog({ title: `现在就生成「${esc(nm)}」今天的群报？`, body: "本次只手动生成，不会自动发群。生成成功或当天没有消息时，今天的定时任务不再重复生成或投递。", ok: "继续" })) return;
     if (!await confirmDialog({ title: "这会消耗额度", body: `立即生成要调用一次文字模型和一次配图模型，<b>会实打实消耗额度</b>。${(LIST || []).some(x => x.sessionKey === k && x.day === sgToday()) ? `<br><br>⚠️ 今天（${sgToday()}）这个会话<b>已经有一份群报了</b>，重新生成会<b>覆盖</b>它，并且<b>再扣一次额度</b>。` : ""}确定要现在生成吗？`, ok: "消耗额度并生成", danger: true })) return;
     if (await act(() => api.digestRunNow(k), "已开始生成，稍等一会儿就会出现在列表里")) { drawList(); setTimeout(() => (current === "groups" || current === "digest") && !id && drawList(), 15000); }
   });
   let LIST = []; const drawList = () => section($("#dgl", root), "最近的群报", () => api.digests(null, 30).then(r => (LIST = r.digests || [], r)), d => (d.digests || []).length ? `<div class="dg-list">${d.digests.map(x => `<a class="card dg-item" href="#/digest/${encodeURIComponent(x.id)}">${x.image ? `<img class="dg-thumb" src="${esc(api.digestImage(x.id))}" alt="" loading="lazy">` : `<div class="dg-thumb ph">📰</div>`}<div class="grow"><div class="dg-h"><b>${esc(aliasFor(x.sessionKey) || x.name || x.sessionKey)}</b>${dgPill(x.status)}</div><div class="faint" style="font-size:12.5px">${esc(x.day || "")}${x.messageCount != null ? ` · ${x.messageCount} 条消息` : ""}${x.durationMs ? " · 用时 " + tdur(x.durationMs) : ""}</div>${x.preview ? `<div class="dg-prev">${esc(x.preview)}</div>` : ""}</div></a>`).join("")}</div>${d.total > d.digests.length ? `<div class="faint" style="font-size:12.5px;margin-top:6px">共 ${d.total} 份，显示最近 ${d.digests.length} 份</div>` : ""}` : `<div class="card empty"><b>📰</b>还没有群报<br><span style="font-size:12.5px">打开总开关和想要的会话，到点就会自动生成</span></div>`);
-  await drawSettings(); drawRun(); drawList();
+  await refresh(); drawList();
 };
 async function digestDetail(v, id) {
   const d = await api.digest(id);
@@ -3782,7 +5094,7 @@ async function stkGen(v, tabs) {
   });
 }
 // 表单脏状态：保存按钮只在有改动时可点
-const dirtyBar = (id, label = "保存修改") => `<div class="savebar" id="${id}" hidden><span class="faint">有改动还没保存</span><button type="button" class="btn" data-reset>撤销</button><button type="button" class="btn primary" data-save>${label}</button></div>`;
+const dirtyBar = (id, label = "保存修改") => `<div class="savebar" id="${id}" hidden><span class="faint">尚未保存</span><button type="button" class="btn" data-reset>放弃修改</button><button type="button" class="btn primary" data-save>${label}</button></div>`;
 // ---------- v2.11 语音参数（和表情包共用参数接口：params.voice） ----------
 const VOICE_REPLIES_PER_DAY = 70;
 // 估算：冷却 c 条 + 平均掷 1/p 条才中一次 → 每条回复带语音的比例 ≈ 1/(c + 1/p)；再受每日上限约束。不计静默时段。
@@ -3792,8 +5104,11 @@ async function voiceSection(host, d, groupsBase) {
   const V0 = d.params?.voice ? JSON.parse(JSON.stringify(d.params.voice)) : null; let V = V0 ? JSON.parse(JSON.stringify(V0)) : null;
   const VD = d.voiceDefaults || {}, VT = d.voiceToday || { configured: false };
   const keyOk = k => /^group:[0-9a-f]{32}$/.test(k);
-  const groups = groupsBase.filter(g => keyOk(g.k)).map(g => ({ ...g }));
+  const groups = [...new Map(groupsBase.filter(g => keyOk(g.k)).map(g => [g.k,g])).values()];
   for (const k of new Set([...Object.keys(V?.perConversation || {}), ...Object.keys(VT.perConversation || {})])) if (keyOk(k) && !groups.some(g => g.k === k)) { const id = k.slice(6); groups.push({ k, name: aliasFor(id) || "群 " + shortId(id.toUpperCase()) }); }
+  const selected = typeof v3TargetGroup === "function" ? v3TargetGroup() : "";
+  const missingTarget = keyOk(selected) && (!V || !groups.some(g => g.k === selected))
+    ? `<div class="dg-feedback" data-setting-group="${selected}" role="status" tabindex="-1">${esc(funGroupName(selected,groups))} · ${V?"没有读到这个群的语音规则，请刷新群列表后重试。":"目前由模型决定是否发语音，没有单独的群开关。"}</div>` : "";
   const val = (k) => V?.[k] ?? VD[k];
   const sw = (name, on) => `<span class="switch"><input type="checkbox" data-v="${name}" ${on ? "checked" : ""}><i></i></span>`;
   const FIELDS = ["enabled", "probability", "explicitRequestOverride", "cooldownReplies", "tz", "quietHours", "defaultEnabled", "maxChars", "dailyLimit", "exclusiveWithSticker"];
@@ -3802,8 +5117,10 @@ async function voiceSection(host, d, groupsBase) {
     for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (JSON.stringify(a[k] ?? null) !== JSON.stringify(b[k] ?? null)) pc[k] = b[k] ? { enabled: b[k].enabled !== false, ...(b[k].probability != null ? { probability: b[k].probability } : {}) } : null;
     if (Object.keys(pc).length) o.perConversation = pc; return o; };
   const lim = () => val("dailyLimit");
+  const perGroupEstimate = probability => "估算 " + voiceEstTxt(probability, V.cooldownReplies, lim())
+    .replace(/^约 [\d.]+% 的回复带语音（(.*?)），/, "$1，").replace(/每群每天/, "每天");
   const draw = () => {
-    if (!V) { host.innerHTML = `<div class="section">语音</div><div class="card vc-off"><div class="grow"><b>未启用代码控制</b><div class="faint fs">现在由模型自己决定什么时候发语音。启用后可以在这里控制概率、冷却、静默时段和每日上限。</div></div><button type="button" class="btn primary" data-vx="enable">启用</button></div>`; return; }
+    if (!V) { host.innerHTML = `${missingTarget}<div class="section">语音</div><div class="card vc-off"><div class="grow"><b>未启用代码控制</b><div class="faint fs">现在由模型自己决定什么时候发语音。启用后可以在这里控制概率、冷却、静默时段和每日上限。</div></div><button type="button" class="btn primary" data-vx="enable">启用</button></div>`; return; }
     const pr = Math.round((V.probability ?? 0) * 100), qh = V.quietHours || [];
     const today = c => { const t = VT.perConversation?.[c]; const L = VT.limit ?? lim(); return VT.configured ? (t?.count == null ? "今天暂无计数" : `今天 ${t.count}${L ? ` / ${L}` : " · 不限"} 条`) : ""; };
     host.innerHTML = `<div class="section">语音 <span class="faint fs" style="font-weight:400">群聊里的语音条</span></div>
@@ -3812,7 +5129,7 @@ async function voiceSection(host, d, groupsBase) {
         <label class="field"><span>每轮发语音的概率 <b class="tnum" id="vpv">${pr}%</b></span><input type="range" min="0" max="100" step="1" value="${pr}" data-v="probability" class="range"></label>
         <label class="switchrow"><div class="grow"><b>群里明确要语音时必发</b><div class="faint fs">开启后，群里有人明确要语音（如「发语音」「用贝利亚的声音说」「来段可莉语音」）时，这一轮跳过随机概率和冷却，不再改发表情包，直接发一句语音。总开关、本群开关、静默时段、每日上限仍然生效。关闭时行为与现在完全相同。</div></div>${sw("explicitRequestOverride", V.explicitRequestOverride === true)}</label>
         <label class="field"><span>冷却</span><div class="inrow"><input class="input" type="number" min="0" max="100" step="1" inputmode="numeric" value="${esc(V.cooldownReplies ?? "")}" data-v="cooldownReplies"><span class="faint">条回复内不再发</span></div></label>
-        <div class="vc-est" id="vest">📈 <b>估算</b>：${esc(voiceEstTxt(V.probability, V.cooldownReplies, lim()))}<div class="faint fs">按每群每天约 ${VOICE_REPLIES_PER_DAY} 条回复估算，没算静默时段，只是个大概。</div></div>
+        <div class="vc-est" id="vest">📈 <b>估算</b><span data-voice-summary>：${esc(voiceEstTxt(V.probability, V.cooldownReplies, lim()))}</span><div class="faint fs">按每群每天约 ${VOICE_REPLIES_PER_DAY} 条回复估算，没算静默时段，只是个大概。</div></div>
         <label class="field"><span>每群每天最多 ${V.dailyLimit === 0 ? `<b class="pill ac">不限</b>` : ""}</span><div class="inrow"><input class="input" type="number" min="0" max="1000" step="1" inputmode="numeric" value="${esc(V.dailyLimit ?? "")}" data-v="dailyLimit"><span class="faint">条（0 = 不限）</span></div></label>
         <label class="field"><span>台词最长</span><div class="inrow"><input class="input" type="number" min="1" max="200" step="1" inputmode="numeric" value="${esc(V.maxChars ?? "")}" data-v="maxChars"><span class="faint">字，超过就改发文字</span></div></label>
         <label class="switchrow"><div class="grow"><b>和表情包二选一</b><div class="faint fs">${V.exclusiveWithSticker !== false ? "先掷语音，掷中了这一轮就不配表情" : "两边各掷各的，但每条消息最多带 1 个媒体"}</div></div>${sw("exclusiveWithSticker", V.exclusiveWithSticker !== false)}</label>
@@ -3824,7 +5141,7 @@ async function voiceSection(host, d, groupsBase) {
       </div>
       <div class="card form">
         <label class="switchrow"><div class="grow"><b>没单独设置的群</b><div class="faint fs">默认要不要发语音</div></div>${sw("defaultEnabled", !!V.defaultEnabled)}</label>
-        <div class="list flat">${groups.map(g => { const c = (V.perConversation || {})[g.k]; const on = c ? c.enabled !== false : !!V.defaultEnabled; const p = c?.probability ?? V.probability; return `<div class="row sp-row vc-row"><div class="grow"><div class="t">${esc(g.name)}</div><div class="d">${c ? "单独设置" : "跟随默认"}${today(g.k) ? " · " + today(g.k) : ""}${on ? ` · <span class="faint">估算 ${esc(voiceEstTxt(p, V.cooldownReplies, lim()).replace(/^约 [\d.]+% 的回复带语音（(.*?)），/, "$1，").replace(/每群每天/, "每天"))}</span>` : ""}</div></div>${c ? `<input class="input sp-prob" type="number" min="0" max="1" step="0.01" inputmode="decimal" data-vp="${esc(g.k)}" value="${c.probability ?? ""}" placeholder="${V.probability ?? ""}" aria-label="这个群的语音概率（留空跟随全局）"><button type="button" class="btn sm" data-vunset="${esc(g.k)}">恢复默认</button>` : ""}<span class="switch"><input type="checkbox" data-vs="${esc(g.k)}" ${on ? "checked" : ""} aria-label="${esc(g.name)}"><i></i></span></div>`; }).join("") || `<div class="faint">还没有群会话</div>`}</div>
+        ${missingTarget}<div class="list flat">${groups.map(g => { const c = (V.perConversation || {})[g.k]; const on = c ? c.enabled !== false : !!V.defaultEnabled; const p = c?.probability ?? V.probability; return `<div class="row sp-row vc-row" data-setting-group="${g.k}" tabindex="-1"><div class="grow"><div class="t">${esc(g.name)}</div><div class="d">${on ? V.enabled === false ? "本群已开，总开关已关" : "已开启" : "已关闭"} · ${c ? "单独设置" : "跟随默认"}${today(g.k) ? " · " + today(g.k) : ""}${on && V.enabled !== false ? ` · <span class="faint" ${c?.probability == null?"data-voice-inherit":""}>${esc(perGroupEstimate(p))}</span>` : ""}</div></div>${c ? `<input class="input sp-prob" type="number" min="0" max="1" step="0.01" inputmode="decimal" data-vp="${esc(g.k)}" value="${c.probability ?? ""}" placeholder="${V.probability ?? ""}" aria-label="这个群的语音概率（留空跟随全局）"><button type="button" class="btn sm" data-vunset="${esc(g.k)}">恢复默认</button>` : ""}<span class="switch"><input type="checkbox" data-vs="${esc(g.k)}" ${on ? "checked" : ""} aria-label="${esc(g.name)}"><i></i></span></div>`; }).join("") || `<div class="faint">还没有群会话</div>`}</div>
         <div class="faint fs">单独设置的群可以填自己的概率（0–1），留空跟随全局。私聊暂不支持。${VT.configured ? `今日计数按 ${esc(VT.tz || V.tz || "")} 的 ${esc(VT.day || "")} 统计。` : ""}</div>
       </div>
       <button type="button" class="btn danger" data-vx="disable" style="width:100%;margin-top:4px">关闭代码控制（回到由模型决定）…</button>
@@ -3833,7 +5150,10 @@ async function voiceSection(host, d, groupsBase) {
   };
   const dirty = () => { const b = host.querySelector("#vsb"); if (b) b.hidden = !Object.keys(changes()).length; };
   const save = async (body, ok = "已保存，约 5 秒内生效") => { try { await api.stickerParamsSet({ voice: body }); toast(ok); route(); } catch (x) { toast(x.status === 400 ? scrub(x.message) : x.message); } };
-  host.addEventListener("input", e => { const t = e.target; if (t.dataset.v === "probability") { V.probability = +t.value / 100; host.querySelector("#vpv").textContent = t.value + "%"; host.querySelector("#vest").firstChild.nextSibling.nextSibling.textContent = "：" + voiceEstTxt(V.probability, V.cooldownReplies, lim()); dirty(); } });
+  host.addEventListener("input", e => { const t = e.target; if (t.dataset.v === "probability") { V.probability = +t.value / 100; host.querySelector("#vpv").textContent = t.value + "%"; host.querySelector("[data-voice-summary]").textContent = "：" + voiceEstTxt(V.probability, V.cooldownReplies, lim());
+    for (const n of host.querySelectorAll("[data-voice-inherit]")) n.textContent = perGroupEstimate(V.probability);
+    for (const n of host.querySelectorAll("[data-vp]")) n.placeholder = String(V.probability);
+    dirty(); } });
   host.addEventListener("change", e => { const t = e.target, k = t.dataset.v;
     const int = (lo, hi, nm) => { const n = Number(t.value); if (t.value === "" || !Number.isInteger(n) || n < lo || n > hi) { toast(`${nm}要是 ${lo}–${hi} 的整数`); draw(); return null; } return n; };
     if (t.dataset.vq != null) { if (!/^\d{2}:\d{2}$/.test(t.value)) return toast("时间要像 08:00"); V.quietHours = V.quietHours.map((q, i) => i === +t.dataset.vq ? { ...q, [t.dataset.e]: t.value } : q); }
@@ -3865,8 +5185,13 @@ async function stkParams(v, tabs) {
   const [d, ss] = await Promise.all([api.stickerParams(), api.sessions().catch(() => ({ sessions: [] }))]);
   const P0 = JSON.parse(JSON.stringify(d.params || {})); let P = JSON.parse(JSON.stringify(P0));
   await loadAliases();
-  const groups = (ss.sessions || []).map(x => ({ x, t: qqTarget(x.key) })).filter(o => o.t?.kind === "group").map(o => ({ k: "group:" + o.t.id.toLowerCase(), name: sessName(o.x) }));
+  const groups = [...new Map((ss.sessions || []).filter(x => /^(?:agent:[^:]+:)?qqbot:group:[a-f0-9]{32}$/i.test(x.key)).map(x => {
+    const k = "group:" + x.key.split(":").at(-1).toLowerCase(); return [k,{ k, name: sessName(x) }];
+  })).values()];
   for (const k of Object.keys(P.sessions || {})) if (!groups.some(g => g.k === k)) { const id = k.replace(/^(group|c2c):/, ""); groups.push({ k, name: aliasFor(id) || (k.startsWith("c2c:") ? "私聊 " : "群 ") + shortId(id.toUpperCase()) }); }
+  const selected = typeof v3TargetGroup === "function" ? v3TargetGroup() : "";
+  const missingTarget = /^group:[a-f0-9]{32}$/.test(selected) && !groups.some(g => g.k === selected)
+    ? `<div class="dg-feedback" data-setting-group="${selected}" role="status" tabindex="-1">${esc(funGroupName(selected,[]))} · 没有读到这个群的表情设置，请刷新群列表后重试。</div>` : "";
   const gt = d.genToday;
   const sw = (name, on, extra = "") => `<span class="switch"><input type="checkbox" data-p="${name}" ${on ? "checked" : ""} ${extra}><i></i></span>`;
   const draw = () => {
@@ -3882,7 +5207,7 @@ async function stkParams(v, tabs) {
       <div class="section">各个群</div>
       <div class="card form">
         <label class="switchrow"><div class="grow"><b>没单独设置的群</b><div class="faint fs">默认要不要配表情</div></div>${sw("defaultEnabled", P.defaultEnabled)}</label>
-        <div class="list flat">${groups.map(g => { const c = (P.sessions || {})[g.k]; const on = c ? c.enabled !== false : !!P.defaultEnabled; const isC = g.k.startsWith("c2c:"); return `<div class="row sp-row"><div class="grow"><div class="t">${esc(g.name)}</div><div class="d">${c ? "单独设置" : "跟随默认"}${isC ? " · 私聊暂不生效" : ""}</div></div>${c ? `<input class="input sp-prob" type="number" min="0" max="1" step="0.05" inputmode="decimal" data-prob="${esc(g.k)}" value="${c.probability ?? ""}" placeholder="${P.attachProbability ?? ""}" aria-label="这个会话的概率（留空跟随全局）"><button type="button" class="btn sm" data-unset="${esc(g.k)}">恢复默认</button>` : ""}<span class="switch"><input type="checkbox" data-sess="${esc(g.k)}" ${on ? "checked" : ""} aria-label="${esc(g.name)}"><i></i></span></div>`; }).join("") || `<div class="faint">还没有群会话</div>`}</div>
+        ${missingTarget}<div class="list flat">${groups.map(g => { const c = (P.sessions || {})[g.k]; const on = c ? c.enabled !== false : !!P.defaultEnabled; const isC = g.k.startsWith("c2c:"); return `<div class="row sp-row"${/^group:[a-f0-9]{32}$/.test(g.k) ? ` data-setting-group="${g.k}" tabindex="-1"` : ""}><div class="grow"><div class="t">${esc(g.name)}</div><div class="d">${isC ? "私聊暂不生效" : on ? P.enabled === false ? "本群已开，总开关已关" : "已开启" : "已关闭"} · ${c ? "单独设置" : "跟随默认"}</div></div>${c ? `<input class="input sp-prob" type="number" min="0" max="1" step="0.05" inputmode="decimal" data-prob="${esc(g.k)}" value="${c.probability ?? ""}" placeholder="${P.attachProbability ?? ""}" aria-label="这个会话的概率（留空跟随全局）"><button type="button" class="btn sm" data-unset="${esc(g.k)}">恢复默认</button>` : ""}<span class="switch"><input type="checkbox" data-sess="${esc(g.k)}" ${on ? "checked" : ""} aria-label="${esc(g.name)}"><i></i></span></div>`; }).join("") || `<div class="faint">还没有群会话</div>`}</div>
         <div class="faint fs">单独设置的会话可以填自己的概率（0–1），留空就跟随上面的全局概率。私聊的设置会保存，但暂时不生效。</div>
       </div>
       <div class="section">自动生图</div>
@@ -3898,7 +5223,7 @@ async function stkParams(v, tabs) {
     if (JSON.stringify(norm(P0.sessions)) !== JSON.stringify(norm(P.sessions))) o.sessions = norm(P.sessions); return o; };
   const root = paint(v, top("表情库", "参数") + tabs + `<div id="pf"></div>` + dirtyBar("psb") + `<div id="vf"></div>`);
   api.behavior().then(b => { const el = root.querySelector("#vf"); if (!el || !b || !("lurkSticker" in b)) return; el.innerHTML = `<div class="section">潜水表情 <span class="faint fs" style="font-weight:400">网关当前值，只读</span></div><div class="card bh">${typeof b.lurkSticker === "object" && b.lurkSticker ? bval(b.lurkSticker, "lurkSticker") : `<div>${bval(b.lurkSticker, "lurkSticker")}</div>`}</div>`; }).catch(() => {});
-  root.addEventListener("input", e => { const t = e.target; if (t.dataset.p === "attachProbability") { P.attachProbability = +t.value / 100; root.querySelector("#prv").textContent = t.value + "%"; root.querySelector("#psb").hidden = !Object.keys(changes()).length; } });
+  root.addEventListener("input", e => { const t = e.target; if (t.dataset.p === "attachProbability") { P.attachProbability = +t.value / 100; root.querySelector("#prv").textContent = t.value + "%"; for (const n of root.querySelectorAll("[data-prob]")) n.placeholder = String(P.attachProbability); root.querySelector("#psb").hidden = !Object.keys(changes()).length; } });
   root.addEventListener("change", e => { const t = e.target, k = t.dataset.p;
     if (t.dataset.prob) { const v = t.value.trim(); const c = { ...P.sessions[t.dataset.prob] }; if (v === "") delete c.probability; else { const n = +v; if (!(n >= 0 && n <= 1)) { toast("概率要在 0 到 1 之间"); t.value = c.probability ?? ""; return; } c.probability = Math.round(n * 100) / 100; } P.sessions = { ...P.sessions, [t.dataset.prob]: c }; }
     else if (t.dataset.sess) { P.sessions = { ...(P.sessions || {}) }; P.sessions[t.dataset.sess] = { ...(P.sessions[t.dataset.sess] || {}), enabled: t.checked }; }
@@ -3926,7 +5251,7 @@ async function stkMani(v, tabs) {
     for (const k of new Set([...Object.keys(c0), ...Object.keys(M.categories)])) { const a = c0[k] ?? null, b = M.categories[k] ?? null; if (JSON.stringify(a) !== JSON.stringify(b)) { if (b === null) cd[k] = null; else { const p = {}; for (const f of ["desc", "scene", "synonyms", "enabled"]) if (JSON.stringify(a?.[f] ?? null) !== JSON.stringify(b[f] ?? null)) p[f] = b[f]; cd[k] = p; } } }
     if (Object.keys(cd).length) o.categories = cd; return o; };
   const root = paint(v, top("表情库", "形象与分类") + tabs + `
-    <div class="card form"><label class="field"><span>她的形象描述 <span class="faint cnt" data-c="look"></span></span><textarea class="input" rows="5" maxlength="2000" data-m="look" placeholder="星野のねこ长什么样：发色、眼睛、衣服、标志性的小细节…">${esc(M.look)}</textarea></label>
+    <div class="card form"><label class="field"><span>她的形象描述 <span class="faint cnt" data-c="look"></span></span><textarea class="input" rows="5" maxlength="2000" data-m="look" placeholder="星野长什么样：发色、眼睛、衣服、标志性的小细节…">${esc(M.look)}</textarea></label>
     <label class="field"><span>画风 <span class="faint cnt" data-c="style"></span></span><textarea class="input" rows="3" maxlength="1000" data-m="style" placeholder="比如：Q 版、粗描边、白底贴纸感">${esc(M.style)}</textarea></label>
     <div class="faint fs">生成新表情时会用这两段。</div></div>
     <div class="section">分类</div><div id="cats"></div>
@@ -3977,12 +5302,12 @@ VIEWS.behavior = async v => {
 async function profileSheet(id, after, sessKey) {
   let d, it = null; try { d = await api.profile(id); if (sessKey) it = await api.interactions(sessKey).then(r => (r.people || []).find(p => String(p.id).toLowerCase() === String(id).toLowerCase())).catch(() => null); } catch (x) { return toast(notReady(x) ? "档案功能后台还没开放" : x.message); }
   const p = d.profile || {};
-  sheet(`<h2>${esc(aliasFor(id) || p.name || d.lastSeenName || shortId(id))}</h2>
+  sheet(`<h2>${qqFace(d.qqAvatarRef,aliasFor(id) || p.name || d.lastSeenName,null,"profile")}${esc(aliasFor(id) || p.name || d.lastSeenName || shortId(id))}</h2>
     <div class="faint mono" style="font-size:12px;overflow-wrap:anywhere">${esc(String(id).toLowerCase())}</div>
     ${it ? `<div class="it-mini"><span>发言 <b>${it.messages ?? 0}</b></span><span>她回了 <b>${it.replies ?? 0}</b> 轮</span><span>没出声 <b>${it.silences ?? 0}</b> 轮</span><a href="#/interactions/${encodeURIComponent(sessKey)}" data-close2>互动统计 ›</a></div>` : ""}<dl class="kv" style="margin:12px 0">${d.alias ? `<dt>别名</dt><dd>${esc(d.alias)}</dd>` : ""}${d.lastSeenName ? `<dt>QQ 上的名字</dt><dd>${esc(d.lastSeenName)}</dd>` : ""}${p.updatedAt ? `<dt>上次修改</dt><dd>${fmtTime(p.updatedAt)}</dd>` : ""}</dl>
     <form id="pf"><label class="field"><span>称呼</span><input class="input" name="name" maxlength="40" value="${esc(p.name || "")}" placeholder="比如：小葵"></label>
-    <label class="field"><span>备注</span><textarea class="input" name="note" rows="6" maxlength="4000" style="height:auto;padding:10px 13px" placeholder="喜好、生日、聊过的事…只存在控制台，不会进星野のねこ的上下文">${esc(p.note || "")}</textarea></label>
-    <div class="faint" style="font-size:12px;margin:-4px 0 12px">档案只保存在控制台里，星野のねこ看不到。两项都清空就会删掉这份档案。</div>
+    <label class="field"><span>备注</span><textarea class="input" name="note" rows="6" maxlength="4000" style="height:auto;padding:10px 13px" placeholder="喜好、生日、聊过的事…只存在控制台，不会进星野的上下文">${esc(p.note || "")}</textarea></label>
+    <div class="faint" style="font-size:12px;margin:-4px 0 12px">档案只保存在控制台里，星野看不到。两项都清空就会删掉这份档案。</div>
     <div style="display:flex;gap:10px"><button type="button" class="btn" data-close style="flex:1">关闭</button><button class="btn primary" style="flex:2">保存</button></div></form>`, (el, close) => {
     el.querySelector("[data-close]").onclick = close; el.querySelector("[data-close2]")?.addEventListener("click", close);
     el.querySelector("#pf").onsubmit = async e => {
@@ -4032,42 +5357,51 @@ function groupMenu(g, after) {
 }
 const hl = (t, q) => { const e = esc(t); if (!q) return e; const qe = esc(q).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); return e.replace(new RegExp(qe, "gi"), m => `<mark>${m}</mark>`); };
 function searchSheet() {
-  sheet(`<div class="search">${ic("search")}<input class="input" id="gq" type="search" placeholder="搜聊天记录、会话、技能、配置项…" autocomplete="off"></div><div id="gr" class="gres"></div>`, async (el, close) => {
+  sheet(`<div class="search">${ic("search")}<input class="input" id="gq" type="search" placeholder="查找功能、设置、会话和消息…" autocomplete="off"></div><div id="gr" class="gres"></div>`, async (el, close) => {
     const q = el.querySelector("#gq"), box = el.querySelector("#gr"); setTimeout(() => q.focus(), 60);
     box.innerHTML = `<div class="faint" style="padding:16px 4px">正在准备索引…</div>`;
-    searchIdx ||= await buildIndex(); if (!GROUPS.length) await loadGroups(); let sel = 0, hits = [];
+    const pages=taskIndex(),ownerState=[CAN_CLI,CAN_COMPANION].join(":");
+    let sel=0,hits=[],localIndex=pages;
     let srv = null, seq = 0, tmr;
     const sessHit = x => ({ kind: "会话", t: sessName(x), d: [rawId(x), x.channel, x.model].filter(Boolean).join(" · "), href: "#/sessions/" + encodeURIComponent(x.key), icon: "chat" });
     const msgHit = r => { const sx = (sessCache?.sessions || []).find(y => y.key === r.sessionKey); const g = GROUPS.find(x => x.id === r.groupId);
-      return { mid: r.messageId, kind: "消息", t: String(r.snippet || "").replace(/\s+/g, " ").slice(0, 140), d: [r.alias || r.displayName || (sx ? sessName(sx) : r.sessionKey), g?.name, r.role === "assistant" ? "星野のねこ" : r.role === "user" ? "用户" : r.role, r.timestamp ? fmtTime(r.timestamp) : ""].filter(Boolean).join(" · "), href: "#/sessions/" + encodeURIComponent(r.sessionKey), icon: "chat", msg: true }; };
+      return { mid: r.messageId, kind: "消息", t: String(r.snippet || "").replace(/\s+/g, " ").slice(0, 140), d: [r.alias || r.displayName || (sx ? sessName(sx) : r.sessionKey), g?.name, r.role === "assistant" ? "星野" : r.role === "user" ? "用户" : r.role, r.timestamp ? fmtTime(r.timestamp) : ""].filter(Boolean).join(" · "), href: "#/sessions/" + encodeURIComponent(r.sessionKey), icon: "chat", msg: true }; };
     const fetchSrv = s => { clearTimeout(tmr); const my = ++seq; if (!s) { srv = null; return; } tmr = setTimeout(async () => {
       const [a, b] = await Promise.allSettled([api.sessions(0, s), s.length >= 2 ? api.search(s, 15) : Promise.resolve({ results: [] })]);
       if (my !== seq) return; srv = [...(a.status === "fulfilled" ? (a.value.sessions || []).map(sessHit) : []), ...(b.status === "fulfilled" ? (b.value.results || []).map(msgHit) : [])];
       if (b.status === "fulfilled" && b.value.truncated) srv.push({ kind: "提示", t: "结果太多，只显示前 15 条，换个更具体的词试试", d: "", icon: "search", none: true }); draw(); }, 260); };
     const draw = () => {
       const s = q.value.trim().toLowerCase();
-      const local = s ? searchIdx.filter(x => (x.t + " " + x.d + " " + (x.q || "")).toLowerCase().includes(s)) : searchIdx.filter(x => x.kind === "页面");
+      const local=localMatches(localIndex,s);
       const found = new Set(srv?.filter(x => x.kind === "会话").map(x => x.href));
-      hits = (s && srv ? [...srv, ...local.filter(x => x.kind !== "会话" || !found.has(x.href))] : local).slice(0, 40);
+      const tasks=local.filter(x=>x.kind==="页面");
+      const other=local.filter(x=>x.kind!=="页面" && (x.kind!=="会话"||!found.has(x.href)));
+      hits=(s?[...tasks.slice(0,9),...other.filter(x=>x.kind==="配置"&&x.t.toLowerCase()===s),...(srv||[]),...tasks.slice(9),...other.filter(x=>x.kind!=="配置"||x.t.toLowerCase()!==s)]:local).slice(0,40);
       sel = Math.min(sel, Math.max(0, hits.length - 1));
       box.innerHTML = hits.length ? hits.map((x, i) => `<button class="row" data-i="${i}" ${i === sel ? 'aria-selected="true"' : ""}>${ic(x.icon)}<div class="grow"><div class="t ${x.msg ? "snip" : ""}" style="font-weight:500">${x.msg ? hl(x.t, q.value.trim()) : esc(x.t)}</div>${x.d ? `<div class="d">${esc(x.d)}</div>` : ""}</div><span class="pill">${x.kind}</span></button>`).join("") : `<div class="empty">没有找到「${esc(q.value)}」</div>`;
     };
-    const go = x => {
-      if (!x || x.none) return;
-      close();
+    const go = async x => {
+      if(!x||x.none||!await close(true))return;
+      clearTimeout(tmr);++seq;
       if (x.skill) { location.hash = "#/plugins"; setTimeout(() => skillSheet(x.skill, searchIdx.find(y => y.skill === x.skill)), 400); return; }
       if (x.mid != null) {
         const jump = x.href === location.hash && $("#msgs")?._jumpToMessage;
         if (jump) return jump(x.mid);
         sessionStorage.setItem("hs-before", JSON.stringify({ href: x.href, mid: x.mid }));
       }
-      location.hash = x.href;
-      if (x.cfg) sessionStorage.setItem("hs-cfg", x.cfg);
+      routeToPage(x);
     };
     q.oninput = () => { sel = 0; srv = null; fetchSrv(q.value.trim()); draw(); };
-    q.onkeydown = e => { if (e.key === "ArrowDown") { sel = Math.min(sel + 1, hits.length - 1); draw(); e.preventDefault(); } if (e.key === "ArrowUp") { sel = Math.max(sel - 1, 0); draw(); e.preventDefault(); } if (e.key === "Enter") go(hits[sel]); };
+    q.onkeydown = e => { if (e.key === "ArrowDown") { sel = Math.min(sel + 1, hits.length - 1); draw(); e.preventDefault(); } if (e.key === "ArrowUp") { sel = Math.max(sel - 1, 0); draw(); e.preventDefault(); } if (e.key === "Enter" && !e.isComposing && e.keyCode!==229) go(hits[sel]); };
     box.onclick = e => { const b = e.target.closest("[data-i]"); if (b) go(hits[+b.dataset.i]); };
     draw();
+    const apply=rows=>{
+      if(!el.isConnected||ownerState!==[CAN_CLI,CAN_COMPANION].join(":"))return;
+      searchIdx=rows;localIndex=[...pages,...rows];draw();
+    };
+    if(searchIdx)apply(searchIdx);
+    else void buildIndex().then(apply).catch(()=>{});
+    if(!GROUPS.length)void loadGroups().catch(()=>{});
   }, "search");
 }
 document.addEventListener("keydown", e => {
@@ -4090,7 +5424,7 @@ document.addEventListener("keydown", e => {
 
 // ---- 6 PWA ----
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
-  addEventListener("load", () => navigator.serviceWorker.register("/sw.js?v=2026.11.15.1-model-collapse").catch(() => {}));
+  addEventListener("load", () => navigator.serviceWorker.register("/sw.js?v=2026.12.26").catch(() => {}));
 }
 
 
@@ -4129,7 +5463,7 @@ const CP_MSG = {
   plugin_protected: "这个插件受保护，不能在这里开关。",
   feature_off: "这个开关暂时还没开放。",
   unexpected_paths: "改动牵连到了别的配置，没有保存。",
-  capability_review_required: "这个插件要先审核它申请的能力，控制台不代为确认，请找后端喵。",
+  capability_review_required: "这个插件要先审核它申请的能力，控制台不代为确认，请联系管理员。",
   busy: "网关正在处理别的变更，等一会儿再试。",
   logout_unsupported: "这个账号由外部 CLI 或配置管理，控制台不能退出。",
   default_model_auth: "默认模型只剩这个账号，退出后 QQ 没有模型可用。控制台不执行，要退出请先找管理员。",
@@ -4213,7 +5547,7 @@ async function cpMemSearch(body) {
     <div class="cp-row"><label class="field cp-grow"><span>查谁的记忆</span><select class="select" id="cp-scope" ${searchable ? "" : "disabled"}>${scopeOpts}</select></label>
     <label class="field"><span>相关度</span><select class="select" id="cp-min" ${searchable ? "" : "disabled"}><option value="0.3">宽一点</option><option value="0.5" selected>一般</option><option value="0.7">严一点</option></select></label></div>
     <button type="submit" class="btn primary cp-go" id="cp-go" ${searchable ? "" : "disabled"}>搜索</button>
-    <div class="faint cp-note">点「搜索」或回车才查，打字时不查。每分钟最多 30 次。每次搜索会请千帆算一次向量（花极少的钱），同一句 5 分钟内复用。只想翻看就用「按人看」，不花钱。默认先查管理员的记忆。也可以选「全部」，每条会标出是谁的。${scopeErr ? `<br>范围列表没取到（${cpRaw(scopeErr)}），请稍后重试，或先去「按人看」。` : ""}</div></form>
+    <div class="faint cp-note">点「搜索」或回车才查，打字时不查。每分钟最多 30 次。搜索会调用配置的向量服务，可能计费，同一句 5 分钟内复用。只想翻看就用「按人看」，不花钱。默认先查配置的记忆分区。也可以选「全部」，每条会标出是谁的。${scopeErr ? `<br>范围列表没取到（${cpRaw(scopeErr)}），请稍后重试，或先去「按人看」。` : ""}</div></form>
     <div id="cp-res" aria-live="polite"></div></div>`;
   const f = body.querySelector("form"), q = f.querySelector("#cp-q"), sc = f.querySelector("#cp-scope"), mn = f.querySelector("#cp-min"), go = f.querySelector("#cp-go"), out = body.querySelector("#cp-res");
   let items = [];
@@ -4268,7 +5602,7 @@ async function cpAllowlist(body, keep) {
         <ul class="cp-items">${L.cur.map((x, j) => `<li class="${L.orig.includes(x) ? "" : "cp-new"}"><span class="mono">${esc(x)}</span><button type="button" class="iconbtn cp-x" data-del="${j}" aria-label="移除 ${esc(x)}">×</button></li>`).join("") || `<li class="faint">空的</li>`}
         ${L.orig.filter(x => !L.cur.includes(x)).map(x => `<li class="cp-gone"><s class="mono">${esc(x)}</s><button type="button" class="btn cp-undo1" data-back="${esc(x)}">放回</button></li>`).join("")}</ul>
         <form class="cp-add"><input class="input" placeholder="添加一项" aria-label="添加到 ${esc(L.label || L.path)}" autocomplete="off"><button class="btn">添加</button></form>
-        <div class="savebar cp-sb" ${n ? "" : "hidden"}><span class="faint">改了 ${n} 处</span><button type="button" class="btn" data-reset>撤销</button><button type="button" class="btn primary" data-save ${previewing ? "disabled" : ""}>保存</button></div></div>`; }).join("") || `<div class="card empty">没有可以改的白名单。</div>`}</div>`;
+        <div class="savebar cp-sb" ${n ? "" : "hidden"}><span class="faint">改了 ${n} 处</span><button type="button" class="btn" data-reset>放弃修改</button><button type="button" class="btn primary" data-save ${previewing ? "disabled" : ""}>保存</button></div></div>`; }).join("") || `<div class="card empty">没有可以改的白名单。</div>`}</div>`;
   };
   paint1();
   body.onclick = async e => {
@@ -4368,37 +5702,73 @@ async function cpSettings(body, keep) {
   const fields = (d.fields || []).map(f => ({ ...f, orig: f.value, cur: keep && Object.prototype.hasOwnProperty.call(keep, f.path) ? keep[f.path] : f.value, err: "", _serverChanged: keep && Object.prototype.hasOwnProperty.call(keep, "__changed__" + f.path) ? keep["__changed__" + f.path] : undefined }));
   const byGroup = [];
   for (const f of fields) { const g = byGroup.find(x => x.name === f.group) || (byGroup.push({ name: f.group || "其他" }), byGroup.at(-1)); g.fields ? g.fields.push(f) : (g.fields = [f]); }
-  const dirtyOf = g => g.fields.filter(f => JSON.stringify(f.cur) !== JSON.stringify(f.orig));
+  for(const f of fields)if(keep&&Object.hasOwn(keep,f.path)){
+    const parsed=cpParseField(f,f.cur);
+    f.err=parsed?.error||"";
+    if(!f.err)f.cur=parsed;
+  }
+  const changedField=f=>!!f.err||JSON.stringify(f.cur)!==JSON.stringify(f.orig);
+  const dirtyOf=g=>g.fields.filter(changedField);
+  const beforeNote=(f,dirty)=>{
+    const original=dirty?"原来："+cpValTxt(f,f.isSet===false&&f.orig===f.value?null:f.orig):"";
+    const changed=f._serverChanged!==undefined?"刚被别处改成了 "+cpValTxt(f,f._serverChanged):"";
+    const text=[original,changed].filter(Boolean).join(" · ");
+    return text?`<div class="faint cp-was">${esc(text)}</div>`:"";
+  };
   const paint = () => {
     body.innerHTML = `<div class="cpx" data-cp="settings">${cpQuietBar()}${cpPending(d)}<p class="faint cp-note">一共 ${(d.fields || []).length} 项。每组单独保存：先看改动对比，确认后才写，只发你改过的项。每项都标了生效方式。</p>${keep ? `<div class="cp-note cp-kept">已重新载入。下面保留了你刚才的改动，对照后再保存。</div>` : ""}
       ${byGroup.map((g, gi) => { const dirty = dirtyOf(g);
         return `<div class="card cp-blk" data-gi="${gi}"><div class="cp-bh"><b>${esc(g.name)}</b></div>
-          ${g.fields.map((f, fi) => { const dirtyF = JSON.stringify(f.cur) !== JSON.stringify(f.orig);
+          ${g.fields.map((f, fi) => { const dirtyF=changedField(f);
             return `<div class="cp-field" data-fi="${fi}"><div class="cp-fh"><span class="cp-flabel">${esc(f.label)}</span>${cpApplyPill(f.apply, f.applyLabel)}${f.editable === false ? "<span>🔒</span>" : ""}</div>
               <div class="faint mono cp-path">${esc(f.path)}</div>
               ${cpFieldCtrl(f, f.cur, dirtyF)}
-              ${dirtyF ? `<div class="faint cp-was">原来：${esc(cpValTxt(f, f.isSet === false && f.orig === f.value ? null : f.orig))}${f._serverChanged ? ` · 刚被别处改成了 ${esc(cpValTxt(f, f._serverChanged))}` : ""}</div>` : f._serverChanged ? `<div class="faint cp-was">刚被别处改成了 ${esc(cpValTxt(f, f._serverChanged))}</div>` : ""}
+              ${beforeNote(f,dirtyF)}
               <div class="faint cp-fx">${esc(f.effect || "")}${f.isSet === false && !dirtyF ? " · 当前没设，用网关默认值" : ""}</div>
               ${f.err ? `<div class="cp-ferr" role="alert">${esc(f.err)}</div>` : ""}</div>`; }).join("")}
-          <div class="savebar cp-sb" ${dirty.length ? "" : "hidden"}><span class="faint">「${esc(g.name)}」改了 ${dirty.length} 项</span><button type="button" class="btn" data-reset>撤销</button><button type="button" class="btn primary" data-preview>预览改动</button></div></div>`; }).join("")}
-      ${(d.excluded || []).length ? `<div class="card cp-excl"><b>这些在这里不能改</b>${(d.excluded || []).map(x => `<div class="faint" style="margin-top:6px"><span class="mono">${esc(x.path)}</span> · ${esc(x.reason || "")}</div>`).join("")}<a class="btn" href="#/models" style="margin-top:10px">去模型页</a></div>` : ""}</div>`;
+          <div class="savebar cp-sb" ${dirty.length ? "" : "hidden"}><span class="faint">「${esc(g.name)}」改了 ${dirty.length} 项</span><button type="button" class="btn" data-reset>放弃修改</button><button type="button" class="btn primary" data-preview ${g.fields.some(f=>f.err)?"disabled":""}>预览改动</button></div></div>`; }).join("")}
+      ${(d.excluded || []).length ? `<div class="card cp-excl"><b>这些在这里不能改</b>${(d.excluded || []).map(x => `<div class="faint" style="margin-top:6px"><span class="mono">${esc(x.path)}</span> · ${esc(x.reason || "")}</div>`).join("")}<a class="btn" href="#/models#manage" style="margin-top:10px">去模型管理</a></div>` : ""}</div>`;
   };
   paint();
-  const readCtrl = (f, el) => f.type === "boolean" ? !!el.checked : el.value;
-  body.onchange = body.oninput = e => {
-    const ctrl = e.target.closest("[data-path]"); if (!ctrl) return;
-    const blk = e.target.closest("[data-gi]"); const f = byGroup[+blk.dataset.gi].fields.find(x => x.path === ctrl.dataset.path);
-    const v = cpParseField(f, readCtrl(f, ctrl));
-    if (v && typeof v === "object" && v.error) { f.err = v.error; } else { f.cur = v; f.err = ""; }
-    paint();
+const readCtrl = (f, el) => f.type === "boolean" ? !!el.checked : el.value;
+  // Keep partially typed values in the mounted control until the owner accepts or resets them.
+  body.onchange=body.oninput=e=>{
+    const ctrl=e.target.closest("[data-path]"),blk=ctrl?.closest("[data-gi]"),row=ctrl?.closest(".cp-field");
+    if(!row||!blk||ctrl.disabled)return;
+    const group=byGroup[+blk.dataset.gi],f=group?.fields[+row.dataset.fi];
+    if(!f||f.path!==ctrl.dataset.path||f.editable===false)return;
+    f.cur=readCtrl(f,ctrl);
+    const parsed=cpParseField(f,f.cur);
+    f.err=parsed?.error||"";
+    if(!f.err)f.cur=parsed;
+    const different=changedField(f),dirty=dirtyOf(group);
+    const shell=ctrl.closest(".cp-sw")||ctrl;
+    shell.classList.toggle("cp-dirty",different);
+    if(f.type==="boolean")shell.lastElementChild.textContent=f.cur?"开":"关";
+    ctrl.setAttribute("aria-invalid",String(!!f.err));
+    const hint=row.querySelector(".cp-fx");
+    row.querySelector(".cp-was")?.remove();
+    hint.insertAdjacentHTML("beforebegin",beforeNote(f,different));
+    hint.textContent=(f.effect||"")+(f.isSet===false&&!different?" · 当前没设，用网关默认值":"");
+    let alert=row.querySelector(".cp-ferr");
+    if(!f.err)alert?.remove();
+    else{
+      if(!alert){alert=document.createElement("div");alert.className="cp-ferr";alert.setAttribute("role","alert");row.append(alert)}
+      if(alert.textContent!==f.err)alert.textContent=f.err;
+    }
+    const bar=blk.querySelector(".cp-sb");
+    bar.hidden=!dirty.length;
+    bar.querySelector(".faint").textContent=`「${group.name}」改了 ${dirty.length} 项`;
+    bar.querySelector("[data-preview]").disabled=group.fields.some(f=>!!f.err);
   };
   body.onclick = async e => {
     if (e.target.closest("[data-x=reload]")) return cpSettings(body, keep);
     const blk = e.target.closest("[data-gi]"); if (!blk) return;
     const g = byGroup[+blk.dataset.gi];
     if (e.target.closest("[data-reset]")) { g.fields.forEach(f => { f.cur = f.orig; f.err = ""; }); return paint(); }
-    if (!e.target.closest("[data-preview]")) return;
+    if (!e.target.closest("[data-preview]") || g.fields.some(f=>!!f.err)) return;
     for (const f of g.fields) {
+      if(f.editable===false||!changedField(f))continue;
       const ctrl = body.querySelector(`[data-path="${CSS.escape(f.path)}"]`);
       if (ctrl) { const v = cpParseField(f, readCtrl(f, ctrl)); if (v && typeof v === "object" && v.error) { f.err = v.error; paint(); return toast(v.error); } f.cur = v; f.err = ""; }
     }
@@ -4406,7 +5776,7 @@ async function cpSettings(body, keep) {
     const changes = dirty.map(f => ({ path: f.path, value: f.cur }));
     let pv;
     try { pv = await rawReq("POST", "/api/config-fields/preview", { baseHash: d.baseHash, changes }); }
-    catch (err) { return cpSettingsErr(err, body, Object.fromEntries(fields.filter(f => JSON.stringify(f.cur) !== JSON.stringify(f.orig)).map(f => [f.path, f.cur]))); }
+    catch (err) { return cpSettingsErr(err, body, Object.fromEntries(fields.filter(changedField).map(f => [f.path, f.cur]))); }
     const diff = pv.diff || [];
     const restart = pv.restartRequired || pv.apply === "restart" || diff.some(x => x.apply === "restart");
     const blocked = !pv.canApply || pv.blockedWindow || restart || !pv.changed;
@@ -4423,9 +5793,9 @@ async function cpSettings(body, keep) {
           const r = await rawReq("POST", "/api/config-fields/apply", { baseHash: d.baseHash, changes, confirm: true });
           close(true); toast(r?.changed === false ? "没有变化" : `已保存 · ${r?.applyLabel || pv.applyLabel || ""}`.trim());
           if (r?.pendingRestart) cpWarnPend();
-          const later = Object.fromEntries(fields.filter(f => !changes.some(c => c.path === f.path) && JSON.stringify(f.cur) !== JSON.stringify(f.orig)).map(f => [f.path, f.cur]));
+          const later = Object.fromEntries(fields.filter(f => !changes.some(c => c.path === f.path) && changedField(f)).map(f => [f.path, f.cur]));
           await cpSettings(body, Object.keys(later).length ? later : undefined);
-        } catch (err) { close(true); cpSettingsErr(err, body, Object.fromEntries(fields.filter(f => JSON.stringify(f.cur) !== JSON.stringify(f.orig)).map(f => [f.path, f.cur]))); }
+        } catch (err) { close(true); cpSettingsErr(err, body, Object.fromEntries(fields.filter(changedField).map(f => [f.path, f.cur]))); }
       });
     }, "cpsetdiff");
   };
@@ -4470,7 +5840,7 @@ async function cpSecrets(body) {
   const list = d.secrets || [];
   const slotRows = (slots && slots.slots) ? slots.slots.map(s => {
     const present = s.present === true ? `<span class="pill ok">已设置</span>` : s.present === false ? `<span class="pill warn">没设置</span>` : `<span class="pill">查不到</span>`;
-    const write = s.writable === false ? `<div class="faint">🔒 在服务器文件里，控制台只看不改</div>` : s.writeVia && /models/.test(s.writeVia || "") ? `<a class="btn" href="#/models">去模型页</a>` : "";
+    const write = s.writable === false ? `<div class="faint">🔒 在服务器文件里，控制台只看不改</div>` : s.writeVia && /models/.test(s.writeVia || "") ? `<a class="btn" href="#/models#manage">去模型管理</a>` : "";
     return `<div class="row cp-slot"><div class="grow"><div class="t">${esc(s.label || s.name)} <span class="faint mono">${esc(s.name)}</span></div><div class="d">${present} · ${esc(cpSlotStorage(s.storage))}${s.usedBy?.length ? " · 在用：" + esc((s.usedBy || []).join("、")) : ""}</div>${s.note ? `<div class="faint cp-fx">${esc(s.note)}</div>` : ""}${write}</div></div>`;
   }).join("") : "";
   body.innerHTML = `<div class="cpx" data-cp="secrets">${cpQuietBar()}${cpPending(d)}
@@ -4525,54 +5895,287 @@ function skyLink(body,opinions=false) {
 function skyEntry(opinions=false) {
   return `<a href="#/sky${opinions?"/opinions":""}" class="ms-entry">${ic("sparkle")}<span><b>${opinions?"独立观点":"记忆星空"}</b><small>${opinions?"看看她的喜好是怎么改变的":"沿着星光翻看回忆和观点"}</small></span>${ic("chev")}</a>`;
 }
+function v3WritePlace(href, push=false) {
+  const original=history.state||{};
+  const usedSheet=original.sheet && !document.querySelector("[data-v3sheet]");
+  const go=push && href!==location.hash;
+  if(go){
+    const next={inTopic:true};
+    if(usedSheet) history.replaceState(next,"",href);
+    else history.pushState(next,"",href);
+    v3stamp();
+  } else if(location.hash!==href) {
+    const keep={...original};
+    if(!document.querySelector("[data-v3sheet]"))delete keep.sheet;
+    history.replaceState(keep,"",href);
+  }
+  v3pageHash=location.hash;
+}
+function personaOpenOnly(el,keep){
+  if(el?.dataset.t!=="persona")return;
+  for(const item of el.querySelectorAll("details.v3sec[open]"))if(item!==keep)item.open=false;
+}
+function personaHome(push) {
+  if(V3?.k!=="persona"||!V3.el.isConnected)return;
+  const owner=V3;
+  v3UserIntent();owner.nav=null;owner.lastSec="";
+  personaOpenOnly(owner.el,null);
+  v3WritePlace("#/persona",push);
+  v3mark("");v3GroupReturn(owner.el,owner.k);
+  renderChrome();
+  window.scrollTo(0,0);
+}
+function watchPersonaDrafts(el,view,T) {
+  const tray=el.querySelector("[data-persona-pending]");
+  let stamp="";
+  const update=()=>{
+    if(!el.isConnected)return;
+    const dirty=[];
+    for(const sec of el.querySelectorAll("details.v3sec")){
+      const changed=!!sec.querySelector('.savebar:not([hidden]),[aria-invalid="true"]');
+      const item=sec.dataset.sec;
+      if(sec.hasAttribute("data-has-draft")!==changed)sec.toggleAttribute("data-has-draft",changed);
+      const chip=el.querySelector('[data-v3chip="'+item+'"]');
+      if(chip&&chip.hasAttribute("data-has-draft")!==changed)chip.toggleAttribute("data-has-draft",changed);
+      if(changed&&!sec.open)dirty.push(item);
+    }
+    const key=dirty.join(" ");
+    if(key===stamp)return;
+    stamp=key;
+    tray.hidden=!dirty.length;
+    tray.innerHTML=dirty.length?`<span>还有改动未保存</span>${dirty.map(id=>{
+      const label=T.secs.find(t=>t.id===id)?.title||id;
+      return `<a href="#/persona#${esc(id)}">${esc(label)} ${ic("chev")}</a>`;
+    }).join("")}`:"";
+  };
+  const observer=new MutationObserver(update);
+  observer.observe(el,{attributes:true,attributeFilter:["hidden","open","aria-invalid"],subtree:true,childList:true});
+  const release=view._releaseNav;
+  view._releaseNav=()=>{observer.disconnect();release?.()};
+  update();
+}
+// A link may arrive before the lab is mounted, or after a retry. Let the current
+// navigation own exactly one request. A timer must never re-open a dismissed sheet.
+function v3ResolveLab(owner,body,nav) {
+  if(!body?._labNavigate || !nav || nav!==owner.nav || V3!==owner ||
+    owner.pin!=="conversation-lab" || !body.isConnected || nav.resolved===body)return;
+  const to=nav.lab;
+  if(!to)return;
+  if(to.openPicker){
+    const anchor=body.querySelector('[data-ql="groups"]');
+    if(anchor){
+      const delta=anchor.getBoundingClientRect().top-owner.el.querySelector(".v3head").getBoundingClientRect().bottom;
+      scrollTo({top:Math.max(0,scrollY+delta-86),behavior:"instant"});
+      anchor.focus({preventScroll:true});
+    }
+  }
+  const control=body._labNavigate(to);
+  if(control===false){
+    if(body.querySelector('[aria-invalid="true"]')) {
+      v3WritePlace(nav.origin||"#/persona#conversation-lab");
+      owner.pin=null;
+    }
+    return;
+  }
+  if(control?.isConnected){nav.resolved=body;nav.node=control;}
+}
 async function v3ConversationLab(body) {
-  const { mountConversationLab } = await import("./conversation-lab.js?v=2026.12.13.3-qq");
-  if (body.isConnected) await mountConversationLab(body,{ request:rawReq, toast, confirmDialog, sheet });
+  const owner=V3;
+  const { mountConversationLab } = await import("./conversation-lab.js?v=2026.12.26");
+  if (owner!==V3||!body.isConnected)return;
+  const onReady=()=>{
+    if(owner!==V3||!body.isConnected)return;
+    const nav=owner.nav;
+    if(nav?.id==="conversation-lab"&&owner.pin===nav.id)nav.align?.("auto");
+  };
+  const onFeature=key=>{
+    if(owner!==V3 || !body.isConnected || !body.closest("details.v3sec")?.open)return;
+    if(key&&!Object.hasOwn(LAB_BEHAVIORS,key))return;
+    v3UserIntent();owner.nav=null;
+    v3mark("conversation-lab");
+    v3WritePlace("#/persona#conversation-lab"+(key?"/"+key:""));
+    v3GroupReturn(owner.el,owner.k);
+  };
+  await mountConversationLab(body,{request:rawReq,toast,confirmDialog,sheet,onFeature,onReady});
 }
 const V3T = [
-  ["persona", "性格", "people", "人设 · 拟人化 · 主动搭话 · 小脾气", [
+  ["persona", "性格与对话", "people", "聊天、主动搭话与相处方式", [
     ["opinions", "独立观点", { fn: b => skyLink(b,true) }, "星野自己的喜好和变化"],
     ["files", "人设文件", { v: "files", s: "" }, "人设、说话风格"], ["humanlike", "拟人化", { v: "humanlike", s: "" }, "追问、主见、口癖、护短…"],
-    ["conversation-lab", "拟人化实验室", { fn: v3ConversationLab }, "QQ 接话、情绪和相处方式"], ["proactive", "主动搭话", { fn: v4Proactive }, "冷场后接一句 · 网关心跳"],
-    ["followups", "待追问", { v: "humanlike", s: "followups" }, "过几天要问的事"], ["fun", "小脾气", { v: "fun", s: "" }, "记仇、群梗、吃醋"], ["grudges", "记仇本", { v: "fun", s: "grudges" }, ""], ["gags", "群梗", { v: "fun", s: "gags" }, ""],
-    ["play", "玩梗（准备中）", { fn: v3Play }, "还没上线"], ["backup", "性格备份", { v: "fun", s: "trash" }, "小脾气和拟人化的备份"]]],
-  ["voice", "语音", "voice", "发语音规则 · 合成 · 音色库", [
-    ["rules", "发语音规则", { fn: v3VoiceRules }, "概率、冷却、上限、静默、按群"], ["tts", "合成", { fn: b => voiceTtsView(b) }, "Fish 免费版、音色、情绪标记"], ["voices", "音色库", { fn: b => voicesView(b) }, "试听、添加、删除、维护"]]],
+    ["conversation-lab", "拟人化实验室", { fn: v3ConversationLab }, "QQ 接话、情绪和相处方式"], ["proactive", "主动搭话", { fn: v4Proactive }, "群聊冷场与私聊主动消息"], ["tech", "技术模式", { fn: v3Tech }, "关键词、保持时间与玩梗限制"],
+    ["followups", "待追问", { v: "humanlike", s: "followups" }, "过几天要问的事"], ["fun", "小脾气", { v: "fun", s: "" }, "记仇、群梗、吃醋和词典提示"], ["grudges", "记仇本", { v: "fun", s: "grudges" }, ""], ["gags", "群梗", { v: "fun", s: "gags" }, ""], ["lexicon", "黑话词典", { v: "fun", s: "lexicon" }, "告诉星野群里的词是什么意思"],
+    ["play", "玩梗", { fn: v3Play }, "默认都关"], ["backup", "性格备份", { v: "fun", s: "trash" }, "小脾气和拟人化的备份"]]],
+  ["voice", "语音与音色", "voice", "发送时机、合成参数与音色库", [
+    ["rules", "发语音规则", { fn: v3VoiceRules }, "概率、冷却、上限、静默、按群"], ["tts", "语音合成", { fn: b => voiceTtsView(b) }, "Fish 合成、音色、情绪标记"], ["voices", "音色库", { fn: b => voicesView(b) }, "试听、添加、删除、维护"]]],
   ["stickers", "表情", "smile", "表情库 · 生成 · 参数 · 形象与分类", [
     ["list", "表情库", { v: "stickers", s: "" }, ""], ["gen", "生成", { v: "stickers", s: "gen" }, ""], ["params", "发表情参数", { v: "stickers", s: "params" }, "概率、冷却、按群"], ["manifest", "形象与分类", { v: "stickers", s: "manifest" }, ""], ["trash", "回收目录", { v: "stickers", s: "trash" }, ""]]],
   ["memory", "记忆", "brain", "按人看 · 语义搜索 · 记错的 · 文件 · 备份", [
     ["sky", "记忆星空", { fn: b => skyLink(b) }, "按话题、人物和来源翻阅"],
     ["people", "按人看", { v: "memory", s: "" }, ""], ["search", "语义搜索", { fn: b => cpMemSearch(b) }, "用一句话找记忆 · 点了才查"], ["flags", "记错的", { v: "memory", s: "flags" }, ""], ["files", "记忆文件", { v: "memory", s: "files" }, "只能看"], ["backups", "删除备份", { v: "memory", s: "backups" }, ""]]],
-  ["groups", "群", "group", "群报 · 互动统计 · 各群一览", [
-    ["digest", "群报", { v: "digest", s: "" }, "每天到点自动生成"], ["stats", "互动统计", { v: "interactions", s: "" }, ""], ["overview", "各群一览", { fn: v4Overview }, "这个群开了什么（只看，点了去改）"]]],
+  ["groups", "群聊", "group", "按群设置、群报与互动统计", [
+    ["digest", "群报与投递", { v: "digest", s: "" }, "定时生成、发送范围与最近投递"], ["stats", "互动统计", { v: "interactions", s: "" }, ""], ["overview", "各群一览", { fn: v4Overview }, "点群内的标签，直接调整对应设置"]]],
   ["abilities", "能力与任务", "plug", "插件与技能 · 插件中心 · 工具 · 定时任务", [
     ["plugins", "插件与技能", { v: "plugins", s: "" }, ""], ["plugin-center", "插件中心", { fn: body => pluginCenter(body, { rawReq, sheet, confirmDialog, toast, md, cpOn, cpPluginToggle }) }, "原生插件 · 配置与变更预览"], ["tools", "工具与扩展", { v: "tools", s: "" }, ""], ["cron", "定时任务", { v: "cron", s: "" }, ""]]],
-  ["system", "系统与权限", "gear", "技术模式 · 渠道 · 审批与配对 · 诊断 · 白名单 · 密钥 · 常用配置 · 配置（只读）", [
-    ["tech", "技术模式", { fn: v3Tech }, "回复模式开关和关键词"], ["channels", "渠道", { v: "channels", s: "" }, "连接状态"], ["approvals", "审批与配对", { v: "approvals", s: "" }, "需要你点头的事"], ["audit", "审计与诊断", { v: "audit", s: "" }, ""], ["allowlist", "白名单", { fn: b => cpAllowlist(b) }, "先看改动再确认 · 标立即/重载/重启"], ["secrets", "密钥", { fn: b => cpSecrets(b) }, "只显示「已设置」 · 只写不读"], ["settings", "常用配置", { fn: b => cpSettings(b) }, "8 项白名单单值 · 先预览再保存"], ["config", "配置（只读）", { v: "config", s: "" }, "网关配置"]]],
+  ["access","权限与密钥","shield","审批、配对、白名单和密钥",[
+    ["approvals","审批与配对",{v:"approvals",s:""},"待确认的操作和设备"],
+    ["allowlist","白名单",{fn:b=>cpAllowlist(b)},"检查和调整允许范围"],
+    ["secrets","密钥",{fn:b=>cpSecrets(b)},"检查是否已设置或更新密钥"]]],
+  ["system","网关配置","gear","修改常用项或查看完整配置",[
+    ["settings","常用配置",{fn:b=>cpSettings(b)},"预览变更后再保存"],
+    ["config","完整配置（只读）",{v:"config",s:""},"查看已隐藏敏感信息的配置树"]]],
 ];
-const V4HUE = { persona: 14, voice: 172, stickers: 38, memory: 268, groups: 214, abilities: 140, system: 225 };
-const V3G = [["她怎么表达", ["persona", "voice", "stickers"]], ["她知道什么、在哪里", ["memory", "groups"]], ["后台", ["abilities", "system"]]];
+const V4HUE = { persona: 14, voice: 172, stickers: 38, memory: 268, groups: 214, abilities: 140, access:225, system: 225 };
+const V3G = [["她怎么表达", ["persona", "voice", "stickers"]], ["她知道什么、在哪里", ["memory", "groups"]], ["后台", ["abilities","access","system"]]];
 const TOPIC = Object.fromEntries(V3T.map(([k, t, i, d, secs]) => [k, { k, t, i, d, secs: secs.map(([id, title, src, sum]) => ({ id, title, src, sum })) }]));
 // 侧栏/搜索/标题：底部导航页 + 主题页
-{ const keep = ROUTES.filter(r => TABS0.includes(r[0])); keep.splice(1, 0, ["nook", "星野の小窝", "paw"], ["companion","星野电话与自拍","mic"], ["sky","记忆星空","sparkle"]); ROUTES.length = 0; ROUTES.push(...keep, ...V3T.map(([k, t, i]) => [k, t, i])); }
+{ const keep = ROUTES.filter(r => TABS0.includes(r[0]) || ["logs","cli"].includes(r[0])); keep.splice(1, 0, ["hoshino","星野日常","paw"], ["links","渠道与线路","channel"], ["nook", "星野の小窝", "paw"], ["companion","星野电话与自拍","mic"], ["sky","记忆星空","sparkle"]); ROUTES.length = 0; ROUTES.push(...keep, ...V3T.map(([k, t, i]) => [k, t, i])); }
 
 // 旧路由 → 新锚点（d = 详情，用底部弹层打开）
 function v3alias(name, rest) {
   const [a, ...b] = (rest || "").split("/"); const tail = b.join("/");
   const M = {
     humanlike: () => ({ "": ["persona", "humanlike"], followups: ["persona", "followups"], voice: ["voice", "tts"], voices: ["voice", "voices"] })[rest || ""],
-    fun: () => ({ "": ["persona", "fun"], grudges: ["persona", "grudges"], gags: ["persona", "gags"], trash: ["persona", "backup"] })[rest || ""],
+    fun: () => ({ "": ["persona", "fun"], grudges: ["persona", "grudges"], gags: ["persona", "gags"], lexicon: ["persona", "lexicon"], trash: ["persona", "backup"] })[rest || ""],
     files: () => rest ? ["persona", "files", { file: rest }] : ["persona", "files"],
     stickers: () => ({ gen: ["stickers", "gen"], params: ["stickers", "params"], manifest: ["stickers", "manifest"], trash: ["stickers", "trash"] })[rest],
     memory: () => a === "s" ? ["memory", "people", { v: "memory", s: rest, t: "这个人的记忆" }] : a === "files" ? (tail ? ["memory", "files", { v: "memory", s: rest, t: tail }] : ["memory", "files"]) : ({ flags: ["memory", "flags"], backups: ["memory", "backups"] })[rest],
     digest: () => rest ? ["groups", "digest", { v: "digest", s: rest, t: "群报" }] : ["groups", "digest"],
     interactions: () => rest ? ["groups", "stats", { v: "interactions", s: rest, t: "互动统计" }] : ["groups", "stats"],
-    approvals: () => ["system", "approvals"], plugins: () => ["abilities", "plugins"], tools: () => ["abilities", "tools"], cron: () => ["abilities", "cron"],
+    approvals: () => ["access", "approvals"], plugins: () => ["abilities", "plugins"], tools: () => ["abilities", "tools"], cron: () => ["abilities", "cron"],
     channels: () => ["system", "channels"], audit: () => ["system", "audit"], behavior: () => ["persona", "proactive"], config: () => ["system", "config"],
   };
-  const r = M[name]?.(); return r ? { t: r[0], sec: r[1], d: r[2] } : null;
+  const r = Object.hasOwn(M,name) ? M[name]() : null; return r ? { t: r[0], sec: r[1], d: r[2] } : null;
 }
-const V4MOVE = { "persona#tech": ["system", "tech"], "groups#approvals": ["system", "approvals"], "system#behavior": ["persona", "proactive"] };
+// Route slashes and section links share a single target, including old bookmarks.
+function canonicalPage({name,rest,sec}) {
+  const moved=rd.alias(name,rest,sec);
+  if(moved)return "#/"+moved;
+  if(rest && Object.hasOwn(TOPIC,name)) {
+    const first=rest.split("/")[0];
+    if(TOPIC[name].secs.some(x=>x.id===first) && !(name==="memory"&&rest.startsWith("files/")))
+      return "#/"+name+"#"+rest;
+  }
+  return "";
+}
+const specialTargets={"persona#opinions":"sky/opinions","memory#sky":"sky"};
+const visibleSections=T=>T.secs.filter(s=>!specialTargets[T.k+"#"+s.id] || !hidden("sky"));
+function v3TargetGroup() {
+  const s=history.state;
+  return s?.fromGroups && /^group:[a-f0-9]{32}$/.test(s.targetGroup||"") ? s.targetGroup : "";
+}
+function v3ReturnGroup() {
+  const key=history.state?.backToGroup;
+  return /^group:[a-f0-9]{32}$/.test(key||"")?key:"";
+}
+function bindSectionStrip(el,view){
+  const line=el.querySelector(".nav-section-line"),strip=line.querySelector(".v3chips");
+  const menu=line.querySelector("[data-section-menu]");
+  const edges=()=>{
+    strip.classList.toggle("can-left",strip.scrollLeft>2);
+    strip.classList.toggle("can-right",strip.scrollWidth-strip.clientWidth-strip.scrollLeft>2);
+  };
+  const measure=()=>{
+    if(!el.isConnected){view._releaseNav?.();return;}
+    const style=getComputedStyle(strip),children=[...strip.children];
+    const width=children.reduce((total,c)=>total+c.getBoundingClientRect().width,0)
+      +Math.max(0,children.length-1)*(parseFloat(style.columnGap)||0)
+      +(parseFloat(style.paddingLeft)||0)+(parseFloat(style.paddingRight)||0);
+    menu.hidden=children.length<=6 && width<=line.clientWidth+0.5;
+    edges();
+  };
+  const observer=typeof ResizeObserver==="function"?new ResizeObserver(measure):null;
+  observer?.observe(line);
+  strip.addEventListener("scroll",edges,{passive:true});
+  view._releaseNav=()=>{observer?.disconnect();strip.removeEventListener("scroll",edges)};
+  measure();
+}
+function sectionMenu(T) {
+  const items=visibleSections(T), blocks=xy.sections[T.k]||[];
+  const make=s=>{
+    const dest=specialTargets[T.k+"#"+s.id];
+    return `<button type="button" data-menu-sec="${s.id}" ${dest?'data-menu-dest="'+dest+'"':""} ${V3?.curSec===s.id?'aria-current="location"':""}><span>${esc(s.title)}</span>${ic("chev")}</button>`;
+  };
+  const html=blocks.map(([title,ids])=>{
+    const entries=ids.map(k=>items.find(i=>i.id===k)).filter(Boolean);
+    return entries.length?`<section><h3>${esc(title)}</h3><div>${entries.map(make).join("")}</div></section>`:"";
+  }).join("");
+  sheet(`<div class="nav-directory"><div class="nav-dir-title"><h2>${esc(T.t)}</h2><button type="button" data-close-sections aria-label="关闭分区目录">${ic("close")}</button></div>${html}</div>`,(el,close)=>{
+    const owner=V3;
+    el.addEventListener("click",async e=>{
+      if(e.target.closest("[data-close-sections]"))return close();
+      const link=e.target.closest("[data-menu-sec]");
+      if(!link||owner!==V3||!await close())return;
+      if(link.dataset.menuDest) {location.hash="#/"+link.dataset.menuDest;return;}
+      await v3goSec(link.dataset.menuSec,true);
+    });
+  },"section-menu");
+}
+const v3SubTarget=(id,sub)=>{
+  if(!sub)return "";
+  if(id==="humanlike"&&/^[a-zA-Z][a-zA-Z0-9-]{0,49}$/.test(sub))return "#hlsec-"+CSS.escape(sub);
+  if(id==="fun"&&sub==="optout")return "#fun-optout";
+  if(id==="tts"&&sub==="voice")return '[data-vs="fish.voice"],[data-vt="fish.referenceId"]';
+  if(id==="conversation-lab"&&sub==="groups")return '[data-ql="groups"]';
+  if(id==="conversation-lab"&&Object.hasOwn(LAB_BEHAVIORS,sub))return '[data-feature="'+sub+'"]';
+  return "";
+};
+function v3GroupReturn(el,k){
+  const back=el.querySelector(".v3row .v3back");if(!back)return;
+  const from=!!v3TargetGroup(),primary=rd.parentPage(k),home=!from&&k==="persona"&&!!v3parse(location.hash).sec;
+  const label=from?"群聊":home?"总览":primary==="hoshino"?"星野":"更多";
+  back.toggleAttribute("data-persona-home",home);
+  back.toggleAttribute("data-v4from",from);back.toggleAttribute("data-v3back",!from&&!home);
+  back.href=from?"#/groups#overview":home?"#/persona":"#/"+primary;
+  back.setAttribute("aria-label",from?"返回各群一览":home?"返回性格总览":"返回"+label);
+  back.innerHTML=ic("back")+" "+label;
+}
+function focusConfig(body,path) {
+  const root=body?.querySelector(".tree");
+  if (!root||!Array.isArray(path)||!path.length)return false;
+  const item=[...root.querySelectorAll("details[data-config-root]")].find(el=>el.dataset.configRoot===path[0]);
+  if(!item)return false;
+  root.querySelectorAll(".nav-cfg-hit").forEach(e=>e.remove());
+  for(const el of root.querySelectorAll("details")){el.open=el===item;el.removeAttribute("id");}
+  item.id="cfg-hit";
+  const note=document.createElement("div");note.className="nav-cfg-hit";note.setAttribute("role","status");
+  note.textContent="已定位到 "+path.join(".");
+  const cfg=root._config;
+  let val=cfg,ok=true;
+  for(const k of path) {
+    if(val==null||typeof val!=="object"||!Object.hasOwn(val,k)){ok=false;break;}
+    val=val[k];
+  }
+  if(ok && path.length>1){
+    const value=document.createElement("pre");value.className="code";value.textContent=JSON.stringify(val,null,2);note.append(value);
+  }else if(!ok)note.textContent="这项配置已变化，显示当前分组";
+  item.querySelector("summary").after(note);
+  return true;
+}
+let pendingConfigPath=null;
+function v3UserIntent() {
+  if(!V3)return;
+  V3.pin=null;V3.lock=0;V3.intent=(V3.intent||0)+1;
+}
+function routeToPage(x){
+  if(x.openTune){
+    if(x.openTune.isConnected && x.href===location.hash && !x.openTune.disabled)x.openTune.click();
+    return;
+  }
+  if(x.cfg)pendingConfigPath=x.cfg;
+  const n=v3parse(x.href);
+  if(V3?.el?.isConnected && n.name===V3.k && n.sec && !n.rest) {
+    const [key,sub]=n.sec.split("/");
+    if(key==="config"&&pendingConfigPath&&focusConfig(V3.el,pendingConfigPath))pendingConfigPath=null;
+    return v3goSec(key,true,sub);
+  }
+  if(location.hash===x.href) {
+    if(n.name==="models")$("#view")?._switchModelPanel?.(x.href);
+    else if(!n.rest)window.scrollTo(0,0);
+    return;
+  }
+  location.hash=x.href;
+}
+
 const v3parse = h => { const m = /^#\/([^#]*)(?:#(.*))?$/.exec(h || "") || []; const path = m[1] || "overview"; const [name, ...r] = path.split("/"); let rest = ""; try { rest = r.map(decodeURIComponent).join("/"); } catch { rest = r.join("/"); } return { name: name || "overview", rest, sec: m[2] || "" }; };
 
 // ---- 状态（sessionStorage）：展开的分区、滚动、展开全部、搜索词 ----
@@ -4581,9 +6184,15 @@ const v3put = (k, o) => { try { sessionStorage.setItem("v3st:" + k, JSON.stringi
 let V3 = null; // 当前主题页 { k, el, rendered:Set, lastSec }
 let v3hist = +(history.state?.i || 0), v3dir = 0;
 const v3stamp = () => { const i = history.state?.i; if (i == null) { const n = (+sessionStorage.getItem("v3i") || 0) + 1; sessionStorage.setItem("v3i", n); history.replaceState({ ...(history.state || {}), i: n }, ""); v3dir = 1; v3hist = n; } else { v3dir = i < v3hist ? -1 : i > v3hist ? 1 : 0; v3hist = i; } };
-const v3dirty = () => !!document.querySelector("#view .savebar:not([hidden])");
+const v3dirty=()=>!!document.querySelector('#view .savebar:not([hidden]),#view .v3page[data-t="persona"] [aria-invalid="true"]');
+addEventListener("beforeunload",event=>{
+  if(V3?.k!=="persona"||!V3.el.isConnected)return;
+  if(!v3dirty()&&![...document.querySelectorAll("[data-v3sheet]")].some(s=>s._v3dirty?.()))return;
+  event.preventDefault();
+  event.returnValue=true;
+});
 function v3saveScroll() { if (V3 && document.contains(V3.el)) v3put(V3.k, { y: scrollY }); }
-for (const ev of ["wheel", "touchmove", "keydown", "pointerdown"]) addEventListener(ev, () => { if (V3?.pin) { V3.pin = null; V3.lock = 0; } }, { passive: true });
+for (const ev of ["wheel", "touchmove", "keydown", "pointerdown"]) addEventListener(ev, () => { v3UserIntent(); }, { passive: true });
 addEventListener("scroll", () => { if (!V3 || !document.contains(V3.el)) return; clearTimeout(v3saveScroll.t); v3saveScroll.t = setTimeout(() => { v3saveScroll(); v3spy(); }, 120); }, { passive: true });
 
 // ---- 弹层接入历史：开弹层 pushState，返回键只关弹层 ----
@@ -4593,9 +6202,9 @@ addEventListener("popstate", e => {
   const open = [...document.querySelectorAll("[data-v3sheet]")];
   // Hash navigation also fires popstate; route() owns its discard confirmation.
   if (open.length && location.hash !== v3pageHash) return;
-  if (open.length) { const s = open.at(-1); if (s._v3dirty?.()) history.pushState({ ...(history.state || {}), sheet: 1, i: v3hist }, ""); s._v3close(); return; }
+  if (open.length) { const s = open.at(-1); if (s._v3dirty?.()) history.pushState({ ...(history.state || {}), sheet:1, sheetDepth:(history.state?.sheetDepth||0)+1, i:v3hist }, ""); s._v3close(); return; }
   // 弹层被界面关掉后留下的空历史：和当前页同一个地址时再退一步
-  if (e.state?.sheet && v3parse(location.hash).name === v3parse(v3pageHash).name && v3parse(location.hash).rest === v3parse(v3pageHash).rest) history.back();
+  if (e.state?.sheet && location.hash===v3pageHash) history.back();
 });
 
 // ---- 主题页 ----
@@ -4605,7 +6214,9 @@ async function v3renderSec(T, s, body) {
   try { if (s.src.fn) await s.src.fn(body); else await OLDV[s.src.v](body, s.src.s); }
   catch (e) { if (e.status === 401) throw e; body.innerHTML = `<div class="card empty"><span class="empty-ic">${ic("sad")}</span>这一块没加载出来：${esc(scrub(e.message || ""))}<br><br><button class="btn" data-v3retry="${s.id}">再试一次</button></div>`; }
   if (V3 !== owner || !body.isConnected) return;
+  if(s.id==="config"&&body.querySelector("#cfg-hit")&&owner.nav?.id===s.id)owner.nav.sub="#cfg-hit";
   v3tidy(body, T.k, s.id);
+  if ((owner.nav?.sub||owner.nav?.lab) && owner.pin===s.id && owner.nav?.id===s.id) owner.nav.align?.("auto");
   const q = st.q?.[s.id]; const inp = body.querySelector('input[type="search"]'); if (q && inp && !inp.value) { inp.value = q; inp.dispatchEvent(new Event("input", { bubbles: true })); }
 }
 // 去掉旧页面自带的标题栏和分页条；长列表只显示前几条
@@ -4627,75 +6238,262 @@ function v3tidy(body, k, sid) {
     else nx.textContent = `展开全部 ${n} 个`;
   });
 }
-function v3observe(body, k, sid) { const mo = new MutationObserver(() => { mo.disconnect(); v3tidy(body, k, sid); mo.observe(body, { childList: true, subtree: true }); }); mo.observe(body, { childList: true, subtree: true }); }
+function v3observe(body, k, sid) { const mo = body._v3observer = new MutationObserver(() => { mo.disconnect(); v3tidy(body, k, sid); mo.observe(body, { childList: true, subtree: true }); }); mo.observe(body, { childList: true, subtree: true }); }
 
 async function v3topic(T, sec, opts = {}) {
   const st = v3st(T.k);
+  const pieces=(sec||"").split("/"),sub=pieces[1]||"";
+  const valid=visibleSections(T);
+  sec=valid.some(s=>s.id===pieces[0])?pieces[0]:"";
+  if(T.k==="groups"&&!sec&&v3ReturnGroup())sec="overview";
   // 同一个主题页：只滚到分区（或在原地重绘刚操作过的分区）
   if (V3 && V3.k === T.k && document.contains(V3.el) && !opts.fresh) {
-    if (sec && sec !== V3.curSec && !opts.redraw) return v3goSec(sec, true);
+    if(!opts.redraw&&!sec&&T.k==="persona")return personaHome(false);
+    if(!opts.redraw&&sec){
+      if(T.k==="groups"&&sec==="overview"&&v3ReturnGroup()&&V3.rendered.has("overview")){
+        const host=V3.el.querySelector("#v3s-overview .v3body");
+        if(host){const from=V3,nav=from.nav;await v4Overview(host);if(V3!==from||V3.nav!==nav)return;}
+      }
+      return v3goSec(sec,true,sub,{existing:true});
+    }
     const y = scrollY; const ids = V3.lastSec && V3.rendered.has(V3.lastSec) ? [V3.lastSec] : [...V3.rendered];
     for (const id of ids) { const s = T.secs.find(x => x.id === id); const d = V3.el.querySelector(`#v3s-${id}`); if (s && d?.open) await v3renderSec(T, s, d.querySelector(".v3body")); }
     scrollTo(0, y); return;
   }
   const v = replaceView(); if (!v) return;
   sessionStorage.setItem("v3last", T.k);
-  const open = new Set(st.open || [({persona:"files",memory:"people"})[T.k] || T.secs[0].id]); if (sec) open.add(sec);
-  const chips = T.secs.map(s => `<a class="v3chip" href="#/${T.k}#${s.id}" data-v3chip="${s.id}">${esc(s.title)}</a>`).join("");
-  const secs = T.secs.map((s, i) => `<details class="v3sec card" id="v3s-${s.id}" data-sec="${s.id}" ${open.has(s.id) ? "open" : ""}><summary><span class="v4n" aria-hidden="true">${String(i + 1).padStart(2, "0")}</span><b>${esc(s.title)}</b>${s.sum ? `<span class="v3sum">${esc(s.sum)}</span>` : ""}<span class="v3tg" aria-hidden="true"></span></summary><div class="v3body"></div></details>`).join("");
-  v.innerHTML = `<div class="view v3page" data-t="${T.k}" style="--hue:${V4HUE[T.k] || 200}"><div class="v3head"><div class="v3bc" aria-label="当前位置"><a href="#/more" data-v3back>更多</a><i class="v4sep" aria-hidden="true">›</i><b>${esc(T.t)}</b><span id="v3bcs"></span></div>
-    <div class="v3row"><a class="v3back" href="#/more" data-v3back aria-label="返回更多">${ic("back")} 更多</a><span class="v4badge" aria-hidden="true">${ic(T.i)}</span><h1>${esc(T.t)}<small class="v4sub">${esc(T.d)}</small></h1><button class="iconbtn" data-act="search" aria-label="全局搜索">${ic("search")}</button><button class="iconbtn" data-act="theme" aria-label="切换深浅色">${ic(isDark() ? "sun" : "moon")}</button></div>
-    <nav class="v3chips" aria-label="分区">${chips}</nav></div>${T.k === "voice" ? companionEntry() : ""}${secs}</div>`;
-  { const f = sessionStorage.getItem("v4from"); if (f && T.k !== "groups") v.querySelector(".v3bc").insertAdjacentHTML("afterbegin", `<a class="v4from" href="#/groups#overview" data-v4from>‹ 回到 各群一览</a>`); else if (T.k === "groups") sessionStorage.removeItem("v4from"); }
+  const arranged=xy.ordered({...T,secs:valid});
+  const first=({groups:"overview",memory:"people"})[T.k]||arranged[0]?.id;
+  const open = new Set((T.k==="persona"?[]:st.open||[]).filter(id=>valid.some(s=>s.id===id)));
+  if(sec)open.add(sec);
+  else if(T.k==="groups")open.add("overview");
+  else if(T.k!=="persona"&&!open.size)open.add(first);
+  const dest=s=>specialTargets[T.k+"#"+s.id];
+  const chips=arranged.map(s=>dest(s)
+    ? `<a class="v3chip" href="#/${dest(s)}">${esc(s.title)}${ic("chev")}</a>`
+    : `<a class="v3chip" href="#/${T.k}#${s.id}" data-v3chip="${s.id}">${esc(s.title)}</a>`).join("");
+  const shortcuts={
+   groups:[["persona#conversation-lab/groups","实验室选群","sparkle"],["persona#humanlike/groups","拟人化范围","people"],["persona#proactive","群聊主动搭话","chat"],["persona#gags","群梗","quote"],["persona#lexicon","黑话词典","book"]],
+   abilities:[["access#approvals","处理审批","shield"],["logs/audit","任务与操作记录","pulse"]],
+   system:[["access#secrets","密钥管理","lock"],["links","渠道与线路","channel"],["logs/audit","审计与诊断","pulse"]],
+   access:[["system#settings","网关配置","gear"],["logs/audit","审计与诊断","pulse"]],
+  };
+  const related=shortcuts[T.k];
+  const relatedNav=related?`<nav class="nav-related" aria-label="相关设置">${related.map(([key,title,icon])=>`<a href="#/${key}">${ic(icon)}${title}</a>`).join("")}</nav>`:"";
+  const secs=relatedNav+arranged.map((s,i)=>{
+    const heading=xy.sectionLabel(T,s.id);
+    if(dest(s))return heading+`<a class="nav-direct card" href="#/${dest(s)}">${ic("sparkle")}<b>${esc(s.title)}</b><small>${esc(s.sum)}</small>${ic("chev")}</a>`;
+    return `${heading}<details class="v3sec card" id="v3s-${s.id}" data-sec="${s.id}" ${open.has(s.id)?"open":""}><summary><span class="v4n" aria-hidden="true">${String(i+1).padStart(2,"0")}</span><b>${esc(s.title)}</b>${s.sum?`<span class="v3sum">${esc(s.sum)}</span>`:""}<span class="v3tg" aria-hidden="true"></span></summary><div class="v3body"></div></details>`;
+  }).join("");
+  const parent=rd.parentPage(T.k), back=parent==="hoshino"?"星野":"更多";
+  v.innerHTML = `<div class="view v3page" data-t="${T.k}" style="--hue:${V4HUE[T.k] || 200}"><div class="v3head"><div class="v3bc" aria-label="当前位置"><a href="#/${parent}" data-v3back>${back}</a><i class="v4sep" aria-hidden="true">›</i><b>${esc(T.t)}</b><span id="v3bcs"></span></div>
+    <div class="v3row"><a class="v3back" href="#/${parent}" data-v3back aria-label="返回${back}">${ic("back")} ${back}</a><span class="v4badge" aria-hidden="true">${ic(T.i)}</span><h1>${esc(T.t)}<small class="v4sub">${esc(T.d)}</small></h1><button class="iconbtn" data-act="search" aria-label="全局搜索">${ic("search")}</button><button class="iconbtn" data-act="theme" aria-label="切换深浅色">${ic(isDark() ? "sun" : "moon")}</button></div>
+    <div class="nav-section-line"><nav class="v3chips" aria-label="分区">${chips}</nav>
+    <button type="button" data-section-menu class="nav-all" aria-label="打开全部分区">${ic("more")}<span>全部</span></button></div><button class="v3-to-top iconbtn" type="button" aria-label="回到顶部" data-v3top>${ic("up")}</button></div>${T.k==="persona"?xy.personaHeader():""}${T.k === "voice" ? companionEntry() : ""}${secs}</div>`;
   V3 = { k: T.k, el: v.firstChild, rendered: new Set(), curSec: "", lastSec: "" };
   document.title = `${T.t} · 星野控制台`;
   const el = V3.el;
+  v3GroupReturn(el,T.k);
+  bindSectionStrip(el,v);
+  el.querySelector("[data-section-menu]").onclick=()=>sectionMenu(T);
+  const reloadSection=async key=>{
+    const sec=T.secs.find(o=>o.id===key);
+    const d=el.querySelector('[data-sec="'+key+'"]');
+    if(!sec||!d?.isConnected||V3?.el!==el)return;
+    const body=d.querySelector(".v3body");
+    V3.rendered.delete(key);
+    const nextBody=body.cloneNode(false);
+    body._v3observer?.disconnect();
+    body.replaceWith(nextBody);
+    v3observe(nextBody,T.k,sec.id);
+    if(d.open)await v3renderSec(T,sec,nextBody);
+  };
+  if(T.k==="persona"){
+    const tray=document.createElement("div");
+    tray.className="pending-persona";tray.dataset.personaPending="";tray.hidden=true;tray.setAttribute("aria-live","polite");
+    el.querySelector(".v3head").append(tray);
+    watchPersonaDrafts(el,v,T);
+    xy.personaBoard(el,{api,read:rawReq,confirm:confirmDialog,notify:toast,dirty:v3dirty,jump:(id,sub)=>v3goSec(id,true,sub),changed:reloadSection});
+    // Only read-only summaries. Never replace an editable section or its draft here.
+    el.addEventListener("xy-settings-saved",()=>{
+      if(V3?.el!==el || !el.isConnected)return;
+      for(const key of ["play","backup"])if(V3.rendered.has(key))void reloadSection(key).catch(()=>{});
+      // These editors depend on the same humanlike settings. Re-read on the next visit,
+      // without destroying an unsaved sibling or competing with an in-flight save.
+      for(const key of ["humanlike","proactive","tech","fun"]){
+        const section=el.querySelector("#v3s-"+key);
+        if(!section||section.open||!V3.rendered.has(key))continue;
+        if(section.querySelector('.savebar:not([hidden]),[aria-invalid="true"],[aria-busy="true"]'))continue;
+        V3.rendered.delete(key);
+      }
+    });
+  }
   el.querySelectorAll("details.v3sec").forEach(d => { const s = T.secs.find(x => x.id === d.dataset.sec), body = d.querySelector(".v3body"); v3observe(body, T.k, s.id);
-    d.addEventListener("toggle", async () => { v3put(T.k, { open: [...el.querySelectorAll("details.v3sec[open]")].map(x => x.dataset.sec) }); if (d.open && !V3.rendered.has(s.id)) { body.innerHTML = `<div class="skel"></div>`; await v3renderSec(T, s, body); } }); });
-  await Promise.all([...el.querySelectorAll("details.v3sec[open]")].map(d => v3renderSec(T, T.secs.find(x => x.id === d.dataset.sec), d.querySelector(".v3body"))));
-  if (!document.contains(el)) return;
-  if (sec) v3goSec(sec, false); else if (v3dir < 0 || opts.restore) scrollTo(0, st.y || 0); else scrollTo(0, 0);
-  v3spy(); for (const t of [500, 1400]) setTimeout(() => { if (V3?.el === el) { if (!sec && (v3dir < 0 || opts.restore) && Math.abs(scrollY - (st.y || 0)) > 4) scrollTo(0, st.y || 0); v3spy(); } }, t);
+    d.addEventListener("toggle", async () => { v3put(T.k, { open: [...el.querySelectorAll("details.v3sec[open]")].map(x => x.dataset.sec) }); if (d.open && d.isConnected && V3?.el===el && !V3.rendered.has(s.id)) { const body=d.querySelector(".v3body"); body.innerHTML = `<div class="skel"></div>`; await v3renderSec(T, s, body); } }); });
+// Mark a requested tab synchronously. A slow sibling must never take back navigation or scroll.
+  const scene=V3,restore=!sec&&(v3dir<0||opts.restore),intent=scene.intent||0;
+  if(sec)void v3goSec(sec,false,sub);
+  else{
+    if(T.k!=="persona"&&open.has(first))v3mark(first);
+    if(!restore)scrollTo(0,0);
+  }
+  const start=scene.nav;
+  const unchanged=()=>V3===scene && el.isConnected && (scene.intent||0)===intent && scene.nav===start;
+  await Promise.all([...el.querySelectorAll("details.v3sec[open]")].map(d=>v3renderSec(T,T.secs.find(x=>x.id===d.dataset.sec),d.querySelector(".v3body"))));
+  if(!unchanged())return;
+  if(sec){if(scene.pin===sec)start?.align?.("auto");return;}
+  const settle=()=>{
+    if(!unchanged())return;
+    if(restore&&Math.abs(scrollY-(st.y||0))>4)scrollTo(0,st.y||0);
+    v3spy();
+  };
+  settle();
+  if(restore)for(const ms of [500,1400])setTimeout(settle,ms);
 }
-async function v3goSec(id, smooth) {
-  const d = V3?.el.querySelector(`#v3s-${CSS.escape(id)}`); if (!d) return;
-  if (!d.open) d.open = true; // toggle 事件负责渲染
-  V3.lock = Date.now() + 2400; V3.pin = id;
-  history.replaceState(history.state, "", `#/${V3.k}#${id}`); v3pageHash = location.hash;
-  await new Promise(r => setTimeout(r, 30));
-  const go = b => { if (!V3 || !document.contains(d)) return; const y = d.getBoundingClientRect().top + scrollY - (V3.el.querySelector(".v3head").offsetHeight + 8); scrollTo({ top: Math.max(0, y), behavior: b }); };
-  V3.lock = Date.now() + 2400; const el = V3.el;
-  go(smooth && !matchMedia("(prefers-reduced-motion: reduce)").matches ? "smooth" : "auto");
-  v3mark(id);
-  // 上面的分区异步加载会把位置顶走，内容到齐后再对齐一次
-  for (const t of [450, 1100, 2000]) setTimeout(() => { if (V3?.el === el && V3.curSec === id && Date.now() < V3.lock + 200) go("auto"); }, t);
+async function v3goSec(id,smooth,sub,{existing=false}={}) {
+  const owner=V3,d=owner?.el.querySelector("#v3s-"+CSS.escape(id));
+  if(!d)return;
+  const origin=location.hash;
+  const selector=v3SubTarget(id,sub);
+  const lab=id==="conversation-lab";
+  const feature=lab&&Object.hasOwn(LAB_BEHAVIORS,sub)?sub:"";
+  const href="#/"+owner.k+"#"+id+(selector?"/"+sub:"");
+  const explicit=!!smooth&&!existing;
+  if(lab&&(sub==="groups"||feature)&&d.querySelector('[data-field][aria-invalid="true"]')){
+    d.open=true;
+    d.querySelector('[data-field][aria-invalid="true"]').focus();
+    toast("请先修正标出的实验室参数，其他修改会保留。");
+    return;
+  }
+  // Explicit section changes get an entry. Replaying Back, Forward or a bookmark never does.
+  v3WritePlace(href,explicit&&owner.k==="persona");
+  const key=v3TargetGroup(),from=v3ReturnGroup();
+  const targetSection=(history.state?.targetSection||"").split("/")[0];
+  const groupSelector=key && targetSection===id && !lab ? '[data-setting-group="'+key+'"]'
+    :id==="overview"&&owner.k==="groups"&&from?'[data-overview-group="'+from+'"]':"";
+  const config=id==="config"&&owner.k==="system"&&!!d.querySelector("#cfg-hit");
+  const group=key&&targetSection===id?key:"";
+  const openPicker=sub==="groups"&&(!history.state?.pickerClosed||explicit);
+  const labArgs=lab?{feature,group:sub==="groups"?group:"",openPicker}:null;
+  owner.pin=id;owner.lock=Date.now()+2300;
+  const nav=owner.nav={id,origin,sub:groupSelector||selector||(config?"#cfg-hit":""),group:groupSelector,lab:labArgs};
+  v3GroupReturn(owner.el,owner.k);
+  personaOpenOnly(owner.el,d);
+  if(!d.open)d.open=true;
+  const go=nav.align=behavior=>{
+    if(V3!==owner || owner.nav!==nav || owner.pin!==id || !d.isConnected || !d.open)return;
+    if(lab)v3ResolveLab(owner,d.querySelector(".v3body"),nav);
+    if(owner.pin!==id||owner.nav!==nav)return;
+    if(lab&&document.querySelector('[data-sheet="conversation-groups"]'))return;
+    const targeted=(nav.sub&&nav.node?.isConnected?nav.node:null)||(nav.sub?d.querySelector(nav.sub):null)||
+      (id==="humanlike"&&sub?.startsWith("c2c")?d.querySelector("#hlsec-c2c"):null);
+    let target=targeted||d;
+    if(targeted){
+      const panel=target.closest("[data-hl-pane]");
+      if(panel?.hidden)panel.dispatchEvent(new Event("hl-reveal",{bubbles:true}));
+      for(let p=target.parentElement;p&&p!==d;p=p.parentElement)if(p.tagName==="DETAILS")p.open=true;
+      if(id==="tts")target=target.closest(".field,.row,.switchrow")||target;
+      if(feature)target=target.closest(".ql-choice")||target;
+      if(nav.marked!==target){
+        owner.el.querySelectorAll("[data-nav-located]").forEach(x=>x.removeAttribute("data-nav-located"));
+        target.setAttribute("data-nav-located","");nav.marked=target;
+        setTimeout(()=>target.removeAttribute("data-nav-located"),2900);
+      }
+    }
+    // Keep the group-wide shortcuts visible when opening the overview. The return
+    // link to a specific group still restores the original row.
+    if(owner.k==="groups"&&id==="overview"&&!targeted&&!from) {
+      scrollTo({top:0,behavior});return;
+    }
+    const head=owner.el.querySelector(".v3head");
+    const y=target.getBoundingClientRect().top+scrollY-head.getBoundingClientRect().height-8;
+    scrollTo({top:Math.max(0,y),behavior});
+  };
+  v3mark(id);renderChrome();
+  await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+  go(smooth&&!matchMedia("(prefers-reduced-motion: reduce)").matches?"smooth":"auto");
+  for(const delay of [380,1050,1970])setTimeout(()=>{if(owner.nav===nav&&Date.now()<owner.lock+200)go("auto")},delay);
 }
 function v3mark(id) { if (!V3) return; V3.curSec = id; V3.el.querySelectorAll("[data-v3chip]").forEach(c => c.classList.toggle("on", c.dataset.v3chip === id)); const s = TOPIC[V3.k].secs.find(x => x.id === id); const b = V3.el.querySelector("#v3bcs"); if (b) b.innerHTML = s ? `<i class="v4sep" aria-hidden="true">›</i><em>${esc(s.title)}</em>` : "";
   const c = V3.el.querySelector(`[data-v3chip="${id}"]`); if (c) { const n = c.parentElement; const l = c.offsetLeft - n.clientWidth / 2 + c.offsetWidth / 2; n.scrollTo({ left: Math.max(0, l) }); } }
 function v3spy() { if (!V3 || !document.contains(V3.el) || V3.pin || Date.now() < (V3.lock || 0)) return; const h = V3.el.querySelector(".v3head").getBoundingClientRect().bottom + 12; let cur = null;
-  for (const d of V3.el.querySelectorAll("details.v3sec")) { if (d.getBoundingClientRect().top <= h) cur = d.dataset.sec; }
-  if (!cur) cur = V3.el.querySelector("details.v3sec")?.dataset.sec || null;
+  for (const d of V3.el.querySelectorAll("details.v3sec")) {
+    if(V3.k==="persona"&&!d.open)continue;
+    if (d.getBoundingClientRect().top <= h) cur = d.dataset.sec;
+  }
+  if (!cur && V3.k!=="persona") cur = V3.el.querySelector("details.v3sec")?.dataset.sec || null;
   // 刚定位过去的分区（太靠底、滚不到顶）只要还在屏幕上半部分就保持高亮
   const k = V3.curSec && V3.el.querySelector(`#v3s-${CSS.escape(V3.curSec)}`); if (k && cur !== V3.curSec) { const r = k.getBoundingClientRect(); if (r.top <= innerHeight * 0.45 && r.bottom > h) cur = V3.curSec; }
-  if (cur !== (V3.curSec || null)) { v3mark(cur || ""); history.replaceState(history.state, "", `#/${V3.k}${cur ? "#" + cur : ""}`); v3pageHash = location.hash; } }
+  if(cur!==(V3.curSec||null)){
+    v3mark(cur||"");
+    if(V3.k!=="persona"){
+      history.replaceState(history.state,"",`#/${V3.k}${cur?"#"+cur:""}`);v3pageHash=location.hash;
+    }
+    renderChrome();
+  }
+}
 
 // 主题页里的点击：芯片、展开全部、返回、旧链接（同主题时原地处理）
 document.addEventListener("click", async e => {
   const a = e.target.closest("a[href^='#/']");
+  if(a && (e.button||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey))return;
   if (V3 && document.contains(V3.el) && e.target.closest("#view")) { const sd = e.target.closest("details.v3sec"); if (sd) V3.lastSec = sd.dataset.sec; }
+  if(V3?.k==="persona" && V3.el.isConnected && !e.defaultPrevented){
+    const summary=e.target.closest("details.v3sec > summary");
+    if(summary && V3.el.contains(summary) && !e.target.closest("a,button,input,select")){
+      e.preventDefault();
+      const d=summary.parentElement;
+      if(!d.open)return v3goSec(d.dataset.sec,true);
+      d.open=false;v3UserIntent();V3.nav=null;v3mark("");
+      v3WritePlace("#/persona");v3GroupReturn(V3.el,V3.k);
+      return;
+    }
+    if(a?.hasAttribute("data-persona-home")){
+      e.preventDefault();return personaHome(true);
+    }
+  }
+  if (e.target.closest("[data-v3top]")) {
+    if (V3) { V3.pin = ""; V3.lock = 0; }
+    window.scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    return;
+  }
   const chip = e.target.closest("[data-v3chip]"); if (chip) { e.preventDefault(); return v3goSec(chip.dataset.v3chip, true); }
   const all = e.target.closest("[data-v3all]"); if (all) { const k = V3?.k; if (!k) return; const st = v3st(k); v3put(k, { all: { ...(st.all || {}), [all.dataset.v3all]: true } }); const L = all.previousElementSibling; L?.classList.remove("v3cut"); all.remove(); return; }
   const rt = e.target.closest("[data-v3retry]"); if (rt && V3) { const s = TOPIC[V3.k].secs.find(x => x.id === rt.dataset.v3retry); const body = rt.closest(".v3body"); return v3renderSec(TOPIC[V3.k], s, body); }
   if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey) return;
-  const href = a.getAttribute("href"); const p = v3parse(href);
+  const href=a.getAttribute("href"), p=v3parse(canonicalPage(v3parse(href))||href);
+  if(a.hasAttribute("data-quick-nav"))return;
   // 返回「更多」：上一条历史就是「更多」时退回去，否则替换，不多留历史
-  if (a.hasAttribute("data-v4from")) { e.preventDefault(); if (!await v3leaveOk()) return; sessionStorage.removeItem("v4from"); if (history.state?.v4 && history.length > 1) history.back(); else location.replace("#/groups#overview"); return; }
-  if (a.hasAttribute("data-v4tag")) { e.preventDefault(); sessionStorage.setItem("v4from", "1"); history.replaceState({ ...(history.state || {}), v4y: scrollY }, ""); v3saveScroll(); history.pushState({ v4: 1 }, "", href); route(); return; }
-  if (a.hasAttribute("data-v3back")) { sessionStorage.removeItem("v4from"); e.preventDefault(); if (!await v3leaveOk()) return; if (sessionStorage.getItem("v3prev") === "more" && history.length > 1) history.back(); else location.replace("#/more"); return; }
+  if (a.hasAttribute("data-v4from")) {
+    e.preventDefault();
+    if(!await v3leaveOk())return;
+    if(history.state?.fromGroups&&history.length>1)history.go(-Math.min(1+(history.state.sheetDepth||0),history.length-1));
+    else location.replace("#/groups#overview");
+    return;
+  }
+  if (a.hasAttribute("data-v4tag")) {
+    e.preventDefault();
+    const key=a.dataset.targetGroup;
+    if(!/^group:[a-f0-9]{32}$/.test(key))return;
+    if(V3?.k!==p.name&&!await v3leaveOk())return;
+    history.replaceState({...history.state,backToGroup:key},"","#/groups#overview");
+    v3pageHash="#/groups#overview";v3saveScroll();
+    history.pushState({fromGroups:true,targetGroup:key,targetSection:p.sec.split("/")[0]},"",href);
+    return route();
+  }
+  if (a.hasAttribute("data-v3back")) { sessionStorage.removeItem("v4from"); e.preventDefault(); if (!await v3leaveOk()) return; if (!history.state?.inTopic && sessionStorage.getItem("v3prev") === href.slice(2) && history.length > 1) history.back(); else location.replace(href); return; }
   if (a.closest(".sheet") && !a.closest("[data-v3sheet]")) return; // 其他弹层自己处理
   const al = !TOPIC[p.name] || p.rest ? v3alias(p.name, p.rest) : null;
   const tk = al ? al.t : TOPIC[p.name] ? p.name : null;
-  if (tk && V3 && V3.k === tk && document.contains(V3.el)) { e.preventDefault(); const host = a.closest("[data-v3sheet]"); if (host && !await host._v3close()) return; const sec = al ? al.sec : p.sec; if (sec) await v3goSec(sec, true); if (al?.d) v3detail(al.d); return; }
+  if(tk&&V3?.k===tk&&document.contains(V3.el)){
+    e.preventDefault();const host=a.closest("[data-v3sheet]");if(host&&!await host._v3close())return;
+    const [id,sub]=(al?al.sec:p.sec).split("/");
+    if(id)await v3goSec(id,true,a.dataset.hljump||sub);
+    else if(tk==="groups")await v3goSec("overview",true);
+    else if(tk==="persona")personaHome(true);
+    else {v3UserIntent();window.scrollTo(0,0);}
+    if(al?.d)v3detail(al.d);return;
+  }
   if (v3dirty() && !a.closest("[data-v3sheet]")) { e.preventDefault(); if (await v3leaveOk()) { v3skip = true; location.hash = href; } }
 }, true);
 let v3skip = false;
@@ -4713,57 +6511,152 @@ function v3detail(d) {
 
 // 分区：技术模式
 async function v3Tech(body) {
-  const d = await api.hlGet(); const tm = d.params?.techMode || {}; const on = tm.enabled === true;
-  body.innerHTML = `<div class="view"><div class="v4stat ${on ? "on" : ""}"><b>技术模式现在${on ? "开着" : "关着"}</b><span class="faint fs">聊代码、日志、报错时，所有拟人效果全关。${tm.stickyMin != null ? `最后一条技术消息后保持 ${esc(tm.stickyMin)} 分钟。` : ""}</span></div><div class="v4tmfull"></div></div>`;
+  // Share one snapshot with the editable card, including resets, post-save reads and unsaved changes.
+  body.innerHTML = `<div class="view"><div class="v4tmfull"></div></div>`;
   await OLDV.humanlike(body.querySelector(".v4tmfull"), "only:techMode");
 }
 // 分区：主动搭话（可改的 humanlike.proactive + 网关心跳只读）
 async function v4Proactive(body) {
-  body.innerHTML = `<div class="v4pa"></div><details class="v4ro card"><summary><b>网关当前心跳（只读）</b><span class="faint fs">heartbeat · 追问闸门 · 媒体标签</span></summary><div class="v4rob"><div class="skel"></div></div></details>`;
+  body.innerHTML = `<div class="hl-proactive">
+    <div><b>群聊主动搭话</b><p>这里调整群聊接话。主人私聊另有开关和免打扰时段。</p></div>
+    <a href="#/persona#humanlike/c2cProactive" data-hljump="c2cProactive">私聊主动找我 ${ic("chev")}</a>
+  </div><div class="v4pa"></div><details class="v4ro card"><summary><b>网关当前心跳（只读）</b><span class="faint fs">网关检查、追问条件与媒体设置</span></summary><div class="v4rob"><div class="skel"></div></div></details>`;
   const ro = body.querySelector("details"); let done = false;
   ro.addEventListener("toggle", async () => { if (!ro.open || done) return; done = true; const host = ro.querySelector(".v4rob"); try { await OLDV.behavior(host); host.querySelectorAll("header.top").forEach(x => x.remove()); } catch (x) { if (x.status === 401) throw x; done = false; host.innerHTML = `<div class="faint">没读出来：${esc(scrub(x.message || ""))}</div>`; } });
   await OLDV.humanlike(body.querySelector(".v4pa"), "only:proactive");
 }
 // 分区：群 › 各群一览（只读，不发任何 POST）
 async function v4Overview(body) {
-  const [sp, hl, dg, ss] = await Promise.all([api.stickerParams().catch(() => ({})), api.hlGet().catch(() => ({})), api.digestSettings().catch(() => ({})), api.sessions().catch(() => ({ sessions: [] }))]); await loadAliases();
-  const P = sp.params || sp || {}, V = P.voice || null, H = hl.params || {};
-  const gid = k => { const m = /group:([0-9a-f]{32})/i.exec(String(k || "")); return m ? "group:" + m[1].toLowerCase() : null; };
+  const ticket = (body._groupRead || 0) + 1; body._groupRead = ticket;
+  const [sp, hl, dg, ss, lab] = await Promise.all([api.stickerParams().catch(()=>null),api.hlGet().catch(()=>null),api.digestSettings().catch(()=>null),api.sessions().catch(()=>null),rawReq("GET","/api/fun/conversation-lab").catch(()=>null)]);
+  await loadAliases();
+  if(body._groupRead!==ticket || !body.isConnected)return;
+  const P = sp?.params || sp, V = P?.voice, H = hl?.params;
+  const groupSettings = Array.isArray(dg?.sessions) && typeof dg.enabled==="boolean";
+  const status=xy.summarizePersona(hl,lab,null);
+  const missing = [
+    !P || typeof P.enabled!=="boolean" ? "表情" : "",
+    !P || (!Object.hasOwn(P,"voice") && typeof P.enabled!=="boolean") ? "语音" : "",
+    typeof H?.enabled!=="boolean" ? "常规拟人化" : "",
+    !status.scope ? "实验室" : "",
+    !groupSettings ? "群报" : "",
+    !Array.isArray(ss?.sessions) ? "群列表" : ""
+  ].filter(Boolean);
+  const gid = k => { const m = /^(?:(?:agent:[^:]+:)?qqbot:)?group:([0-9a-f]{32})$/i.exec(String(k || "")); return m ? "group:" + m[1].toLowerCase() : null; };
   const names = new Map();
-  for (const x of ss.sessions || []) { const t = qqTarget(x.key); if (t?.kind === "group") names.set("group:" + t.id.toLowerCase(), sessName(x)); }
-  for (const x of dg.sessions || []) { const k = gid(x.sessionKey); if (k && !names.has(k)) names.set(k, x.name || funGroupName(k, [])); }
-  for (const k of [...Object.keys(V?.perConversation || {}), ...Object.keys(P.sessions || {}), ...Object.keys(H.perGroup || {})]) { const g = gid(k); if (g && !names.has(g)) names.set(g, funGroupName(g, [])); }
-  const tag = (on, label, href, why) => `<a class="v4tag ${on ? "on" : ""}" href="${href}" data-v4tag title="${esc(why)}"><i aria-hidden="true"></i>${esc(label)}<span class="sr">${on ? "开" : "关"}</span></a>`;
-  const rows = [...names].map(([k, nm]) => {
-    const vc = V?.perConversation?.[k]; const vOn = !!V && V.enabled !== false && (vc ? vc.enabled !== false : V.defaultEnabled === true);
-    const sc = P.sessions?.[k]; const sOn = P.enabled !== false && (sc ? sc.enabled !== false : P.defaultEnabled === true);
-    const hOn = H.enabled === true && H.perGroup?.[k]?.enabled !== false;
-    const dc = (dg.sessions || []).find(x => gid(x.sessionKey) === k); const dOn = dg.enabled !== false && dc?.enabled === true;
-    return `<div class="v4grow"><div class="v4gn"><b>${esc(nm)}</b><span class="faint mono fs">${esc(shortId(k.slice(6)))}</span></div><div class="v4tags">${tag(vOn, "语音", "#/voice#rules", "发语音规则 › 按群")}${tag(sOn, "表情", "#/stickers#params", "发表情参数 › 按群")}${tag(hOn, "拟人化", "#/persona#humanlike", "性格 › 拟人化 › 各个群")}${tag(dOn, "群报", "#/groups#digest", "群报 › 按群开关")}</div></div>`; }).join("");
-  body.innerHTML = `<div class="view"><div class="faint fs v4note">这里只看不改。点标签会跳到那个功能自己的设置，改完点「‹ 回到 各群一览」回来。</div>${rows ? `<div class="card v4glist">${rows}</div>` : `<div class="card empty"><b>🫥</b>还没有群会话</div>`}</div>`;
+  for(const x of Array.isArray(ss?.sessions)?ss.sessions:[]){ const k=gid(x.key); if(k && !names.has(k))names.set(k,sessName(x)); }
+  const digestRows = new Map();
+  for(const x of groupSettings?dg.sessions:[]){
+    const k=gid(x.sessionKey);if(!k)continue;
+    if(!names.has(k))names.set(k,x.name || funGroupName(k,[]));
+    digestRows.set(k,digestRows.has(k)?null:x);
+  }
+  for(const k of [...Object.keys(V?.perConversation||{}),...Object.keys(P?.sessions||{}),...Object.keys(H?.perGroup||{})]){
+    const g=gid(k);if(g&&!names.has(g))names.set(g,funGroupName(g,[]));
+  }
+  for(const row of status.onFlags){
+    const k=gid("group:"+row.id);
+    if(k&&!names.has(k))names.set(k,row.name);
+  }
+  const rows=[...names].map(([k,nm])=>{
+    const tag=(on,label,href,why,mode="",labCard=false)=>{
+      const unknown=on==null, word=mode || (unknown?"未知":on?"已开":"已关");
+      return `<a class="v4tag ${labCard?"v4-lab ":""}${unknown?"dg-unknown":on?"on":""}" href="${href}" data-v4tag data-target-group="${k}" aria-label="${esc(nm)} · ${esc(label)} · ${esc(word)}" title="${esc(why)}"><b>${labCard?ic("sparkle"):""}${esc(label)}</b><span class="v4-state${unknown?" dg-q":""}">${esc(word)}${labCard?ic("chev"):""}</span></a>`;
+    };
+    const vc=V?.perConversation?.[k],sc=P?.sessions?.[k];
+    const vOn=missing.includes("语音")||!V?null:V.enabled!==false && (vc?vc.enabled!==false:V.defaultEnabled===true);
+    const sOn=missing.includes("表情")?null:P.enabled!==false && (sc?sc.enabled!==false:P.defaultEnabled===true);
+    const group=status.groupStatus(k);
+    const dc=digestRows.get(k),dOn=!groupSettings||typeof dc?.enabled!=="boolean"?null:dg.enabled && dc.enabled;
+    const delivery=!dOn?"":typeof dg.deliver?.enabled!=="boolean"||typeof dg.deliver?.dry!=="boolean"||typeof dc?.deliver!=="boolean"||typeof dc?.canDeliver!=="boolean"?"投递状态未知":
+      !dg.deliver.enabled||!dc.deliver||!dc.canDeliver?"仅生成，不自动投递":dg.deliver.dry?"仅模拟投递":"定时生成后自动发群";
+    const voiceMode = !V && !missing.includes("语音") ? "模型决定" : V?.enabled===false && (vc?vc.enabled!==false:V.defaultEnabled===true)?"已暂停":"";
+    const stickerMode = P?.enabled===false && (sc?sc.enabled!==false:P.defaultEnabled===true)?"已暂停":"";
+    const digestMode = !groupSettings?"":dc===null?"多个会话":!dc?"未列出":!dg.enabled&&dc.enabled?"已暂停":"";
+    return `<div class="v4grow" data-overview-group="${k}" tabindex="-1"><div class="v4gn"><b>${esc(nm)}</b><span class="faint mono fs">${esc(shortId(k.slice(6)))}</span></div><div class="v4tags">
+      ${tag(vOn,"语音","#/voice#rules","发语音规则 › 按群",voiceMode)}
+      ${tag(sOn,"表情","#/stickers#params","发表情参数 › 按群",stickerMode)}
+      ${tag(group.basicOn,"常规拟人化","#/persona#humanlike","常规拟人化 › 按群设置",group.basicWord)}
+      ${tag(dOn,"群报","#/groups#digest","群报 › 按群开关",digestMode)}
+      ${tag(group.labOn,"实验室","#/persona#conversation-lab/groups",group.labDetail+" · 查看实验室范围",group.labWord,true)}
+    </div>${delivery?`<div class="dg-last">群报 · ${delivery}</div>`:""}</div>`;
+  }).join("");
+  const message=missing.length?`<p class="dg-feedback" role="status">${esc(missing.join("、"))}暂时读不到，相关状态未知。${!Array.isArray(ss?.sessions)?"群列表可能不完整。":""}</p>`:"";
+  body.innerHTML=`<div class="view"><div class="dg-toolbar"><span class="faint fs v4note">点标签查看本群设置。实验室需单独选群，群报显示定时生成状态。</span><button type="button" class="btn sm" data-groups-refresh>刷新状态</button></div>${message}${rows?`<div class="card v4glist">${rows}</div>`:`<div class="card empty">${missing.length?"暂时读不到群列表":"还没有群会话"}</div>`}</div>`;
+  body.querySelector("[data-groups-refresh]").onclick=e=>{e.currentTarget.disabled=true;void v4Overview(body);};
 }
 // 分区：玩梗（只预留，不发任何新字段）
 async function v3Play(body) {
-  body.innerHTML = `<div class="view"><div class="card empty v3play"><b>🧪</b>黑客梗、简短回复、嘴硬这三个功能还在准备，管理员点头后才上线。<br><span class="faint fs">到时这里会有：总开关、概率、每日上限、按群开关、技术聊天里不玩梗的安全锁。</span></div></div>`;
+  /* HOSINO-HUMANLIKE-FUN7 v1：入口进拟人化对应分区；默认都关，不把关着的显示成已开 */
+  const d = await api.hlGet().catch(() => null);
+  const P = d?.params || {};
+  const row = (sec, title, blurb) => {
+    const on = P[sec]?.enabled === true;
+    return `<a class="mrow" href="#/persona#humanlike" data-hljump="${sec}"><span class="mic">🧪</span><span class="grow"><b>${esc(title)}</b><small>${esc(blurb)}</small></span><span class="pill${on ? " ac" : ""}">${!d ? "未读到" : on ? "开" : "关"}</span><span class="mchev">${ic("chev")}</span></a>`;
+  };
+  body.innerHTML = `<div class="view"><div class="faint fs" style="margin-bottom:8px">这里显示已保存的开关。前三项用于群聊，还要看拟人化总开关、各群设置和触发条件。开启「玩梗安全锁」后，聊技术时会暂停这三项。</div><div class="card mlist">${row("hackerBit", "假装黑客·V我50", "被叫着要权限/红包/查 IP 时玩一句梗，不真做")}${row("terseReply", "惜字如金", "纯笑声时偶尔只回一两个字")}${row("stubborn", "嘴硬三秒认错", "被纠正小事时先嘴硬一句再改对")}${row("playGuard", "玩梗安全锁", "技术聊天里三项都不触发（建议开着）")}</div></div>`;
 }
 // 分区：发语音规则（从表情参数里搬出来）
 async function v3VoiceRules(body) {
   const [d, ss] = await Promise.all([api.stickerParams(), api.sessions().catch(() => ({ sessions: [] }))]); await loadAliases();
-  const groups = (ss.sessions || []).map(x => ({ x, t: qqTarget(x.key) })).filter(o => o.t?.kind === "group").map(o => ({ k: "group:" + o.t.id.toLowerCase(), name: sessName(o.x) }));
+  const groups = [...new Map((ss.sessions || []).map(x => ({x,t:qqTarget(x.key)}))
+    .filter(o => o.t?.kind==="group" && /^[a-f0-9]{32}$/i.test(o.t.id))
+    .map(o => {const k="group:"+o.t.id.toLowerCase();return [k,{k,name:sessName(o.x)}]})).values()];
   body.innerHTML = `<div class="view"><div id="vf"></div></div>`; await voiceSection(body.querySelector("#vf"), d, groups);
 }
 
 // 「更多」：主题入口 + 刚才进去的那一行高亮
+function mountMoodCard(v,title,stats) {
+  if (!v.isConnected) return;
+  v._releaseMood?.();
+  const watcher=watchMood(v,api,state=>{
+    const el=v.querySelector(title), counts=v.querySelector(stats);
+    if (el) el.textContent=todayMoodLine(state);
+    if (counts) counts.textContent=state.loading?"":xy.moodStats(state.grudges,state.interactions,state.now);
+  });
+  v._releaseMood=watcher.stop; v._pauseMood=watcher.pause; v._resumeMood=watcher.resume;
+}
+VIEWS.hoshino = async v => {
+  const el = paint(v, xy.homeHeader(hidden));
+  document.title = "星野 · 星野控制台";
+  rd.paintArt(el);
+  void xy.loadLife(el,{read:rawReq,hidden,repaint:rd.paintArt});
+  mountMoodCard(v,"[data-rd-mood]","[data-home-stats]");
+};
 VIEWS.more = async v => {
   sessionStorage.removeItem("v4from");
-  const last = sessionStorage.getItem("v3last");
-  const row = (href, icon, t, d, extra = "", tag = "") => `<a class="mrow" href="${href}" ${extra}><span class="mic">${ic(icon)}</span><span class="grow"><b>${esc(t)}</b>${d ? `<small>${esc(d)}</small>` : ""}</span>${tag}<span class="mchev">${ic("chev")}</span></a>`;
-  const nookLink = hidden("nook") ? "" : `<a href="#/nook" class="nk-entry"><span>${ic("paw")}</span><div><b>星野の小窝</b><small>陪星野玩一会儿，翻翻她的日记</small></div>${ic("chev")}</a>`;
-  const body = nookLink + companionEntry() + (hidden("sky") ? "" : skyEntry()) + V3G.map(([g, ks]) => `<div class="section">${esc(g)}</div><div class="card mlist v4tiles">${ks.map(k => { const T = TOPIC[k]; return row(`#/${k}`, T.i, T.t, T.d, `data-v3t="${k}" style="--hue:${V4HUE[k]}"`, k === "system" ? `<span class="pill" id="v3tmtag" hidden></span>` : ""); }).join("")}</div>`).join("");
-  const root = paint(v, top("更多") + body + `<div class="section">外观与账号</div><div class="card mlist">${row("#", isDark() ? "sun" : "moon", isDark() ? "切换到浅色" : "切换到深色", "跟随你的选择保存在这台设备", 'data-mx="theme"')}${row("#", "out", "退出登录", "", 'data-mx="out"')}</div>`);
-  root.addEventListener("click", e => { const a = e.target.closest("[data-mx]"); if (!a) return; e.preventDefault(); if (a.dataset.mx === "theme") { toggleTheme(); route(); } else logout(); });
-  api.hlGet().then(d => { const t = root.querySelector("#v3tmtag"); if (!t) return; const on = d.params?.techMode?.enabled === true; t.hidden = false; t.className = "pill" + (on ? " ac" : ""); t.textContent = "技术模式 " + (on ? "开" : "关"); }).catch(() => {});
-  if (last) { const r = root.querySelector(`[data-v3t="${last}"]`); if (r) { setTimeout(() => { r.scrollIntoView({ block: "nearest" }); r.classList.add("v3hl"); setTimeout(() => r.classList.remove("v3hl"), 1600); }, 30); } sessionStorage.removeItem("v3last"); }
+  paint(v,top("更多","")+rd.morePage(hidden));
+  v.querySelector("header.top [data-act=search]")?.remove();
+};
+VIEWS.links = async v => {
+  const root = paint(v,top("渠道与线路","")+
+    `<div class="rd-columns rd-lines"><section><h2>双向延迟</h2><div id="rd-live-link">正在读取线路…</div></section>
+    <section><h2>QQ 与其他渠道</h2><div id="rd-channels"></div></section></div>
+    <div class="rd-heading"><h2>24 小时历史</h2></div><div class="card" id="rd-timeline">正在读取采样…</div>
+    <div class="rd-heading"><h2>线路详情</h2></div><div id="rd-full"></div>`);
+  const ch=$("#rd-channels",root);
+  OLDV.channels(ch).then(()=>ch.querySelector("header.top")?.remove()).catch(x=>{ch.innerHTML=`<div class="xy-fault">渠道信息暂时读不到，请稍后再试。${x?.message?`<details class="xy-raw-error"><summary>原始说明</summary><code>${esc(scrub(x.message))}</code></details>`:""}</div>`;});
+  let currentReport, historyReport, working=false, next=0;
+  const refresh=async()=>{
+    if(working || !root.isConnected)return;
+    working=true;
+    try {
+      const [l,h] = await Promise.all([api.link().catch(x=>({__fail:true,error:scrub(x.message)})),
+        Date.now()>=next ? api.linkHistory().catch(x=>({__error:notReady(x)?"未启用双向历史采样":"历史采样暂时不可用"})) : historyReport]);
+      if(!root.isConnected)return;
+      if(h !== historyReport)next=Date.now()+60000;
+      currentReport=l; historyReport=h;
+      latency($("#rd-live-link",root),l,h,esc,fmtTime);
+      $("#rd-full",root).innerHTML=linkCard(currentReport,false);
+      $("#rd-timeline",root).innerHTML=h?.__error?esc(h.__error):renderLinkHistory(h,{esc,fmtTime,dur});
+    } finally { working=false; }
+  };
+  const reveal=()=>$("#rd-timeline",root)?.scrollIntoView({block:"center",behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});
+  root.addEventListener("click",e=>{if(e.target.closest("[data-link-history]"))reveal();});
+  viewInterval(v,refresh,30000);
+  await refresh();
+  if(location.hash.endsWith("#history")&&v.isConnected)requestAnimationFrame(reveal);
+  if(location.hash.endsWith("#channels")&&v.isConnected)requestAnimationFrame(()=>ch.isConnected&&ch.closest("section")?.scrollIntoView({block:"start"}));
 };
 
 // ---------- 启动 ----------
@@ -4775,7 +6668,7 @@ async function boot() {
   await ensureFeatures().catch(() => {});
   const ownerChanged = CAN_COMPANION !== (me.isOwner === true);
   CAN_COMPANION = me.isOwner === true;
-  if (ownerChanged) searchIdx = null;
+  if (ownerChanged || cliAllowed(me)!==CAN_CLI) searchIdx = null;
   if (suspendedUi && suspendedUi.current !== "companion" && !ownerChanged && cliAllowed(me) === suspendedUi.canCli) { CAN_CLI = cliAllowed(me); restoreSuspendedUi(); return; }
   discardSuspendedUi();
   CAN_CLI = cliAllowed(me); if ($(".shell") && !CAN_CLI) app.innerHTML = "";

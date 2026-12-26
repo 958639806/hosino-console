@@ -1,7 +1,7 @@
 const unknown = "未知";
 const directions = [
-  ["beijingToLosAngeles", "北京 → 洛杉矶"],
-  ["losAngelesToBeijing", "洛杉矶 → 北京"],
+  ["beijingToLosAngeles", "探测端 → 本机"],
+  ["losAngelesToBeijing", "本机 → 探测端"],
 ];
 
 const pct = (used, total) => (Number.isFinite(used) && Number.isFinite(total) && total > 0)

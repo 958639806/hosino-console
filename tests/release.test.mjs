@@ -37,7 +37,7 @@ test('recursive runtime imports and production static references all resolve loc
  // Premise disproved: regex scanning "from" also matched a UI string literal.
  // Use the Node ECMAScript parser and an actual HTML DOM instead.
  const {execFileSync}=await import('node:child_process');const {parseHTML}=await import('linkedom');
- const files=[...fs.readdirSync(root).filter(f=>/\.[cm]js$/.test(f)).map(f=>path.join(root,f)),...fs.readdirSync(path.join(root,'public')).filter(f=>f.endsWith('.js')).map(f=>path.join(root,'public',f))];
+ const files=[...fs.readdirSync(root).filter(f=>/\.[cm]js$/.test(f)).map(f=>path.join(root,f)),...fs.readdirSync(path.join(root,'public'),{recursive:true}).filter(f=>f.endsWith('.js')).map(f=>path.join(root,'public',f))];
  const graph=JSON.parse(execFileSync(process.execPath,['--experimental-vm-modules',path.join(root,'tests/helpers/module-graph.mjs'),...files],{encoding:'utf8'}));
  const insidePackage=(target)=>{
   const relative=path.relative(root,target);

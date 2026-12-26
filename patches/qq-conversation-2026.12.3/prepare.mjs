@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { hash, MARK } from "../../conversation-lab.mjs";
+import { personaFiles, runtimeFile, gameFile, writeCandidate } from "./upgrade.mjs";
 const here=path.dirname(fileURLToPath(import.meta.url));
 const bases = {
   "index.js":"5c836084ef798ff4219087a9fee58408dfa316bfbf4c0d8df528a57161401b86",
@@ -110,35 +111,29 @@ ${send}`);
 export function build(input,output) {
   const source={};
   for (const [file,sha] of Object.entries(bases)) {
-    const b=fs.readFileSync(path.join(input,file));
+    const inputFile=path.join(input,file);
+    if (!fs.lstatSync(inputFile).isFile()) throw Error("Expected a regular input file: "+file);
+    const b=fs.readFileSync(inputFile);
     if (hash(b)!==sha) throw Error("Baseline changed, stop and review "+file);
     source[file]=b.toString();
   }
   const targets={
     "gate/index.js":gatePatch(source["index.js"]),
-    "gate/fun-context.mjs":personaPatch(source["fun-context.mjs"]),
+    ...personaFiles(personaPatch(source["fun-context.mjs"]),source["private-companion.mjs"]),
     "connector/dist/index.cjs":connectorPatch(source["index.cjs"]),
     "gate/conversation-lab.mjs":fs.readFileSync(path.join(here,"../../conversation-lab.mjs"),"utf8"),
-    "gate/conversation-rps.mjs":fs.readFileSync(path.join(here,"../../conversation-rps.mjs"),"utf8"),
+    "gate/conversation-rps.mjs":gameFile(),
     "gate/conversation-social.mjs":fs.readFileSync(path.join(here,"../../conversation-social.mjs"),"utf8"),
     "gate/conversation-etiquette.mjs":fs.readFileSync(path.join(here,"conversation-etiquette.mjs"),"utf8"),
     "gate/conversation-policy.mjs":fs.readFileSync(path.join(here,"conversation-policy.mjs"),"utf8"),
     "gate/conversation-opinions.mjs":fs.readFileSync(path.join(here,"../../conversation-opinions.mjs"),"utf8"),
     "gate/opinion-store.mjs":fs.readFileSync(path.join(here,"../../opinion-store.mjs"),"utf8"),
-    "gate/conversation-runtime.mjs":sub(sub(fs.readFileSync(path.join(here,"conversation-runtime.mjs"),"utf8"),
-      '"../../conversation-lab.mjs"','"./conversation-lab.mjs"'),'"../../opinion-store.mjs"','"./opinion-store.mjs"'),
+    "gate/conversation-runtime.mjs":runtimeFile(),
   };
-  // A dedicated, empty local output directory avoids clobbering a checker or an installation.
-  fs.mkdirSync(output,{recursive:false,mode:0o700});
-  const digests={};
-  for (const [file,text] of Object.entries(targets)) {
-    const dest=path.join(output,file);
-    fs.mkdirSync(path.dirname(dest),{recursive:true,mode:0o700});
-    fs.writeFileSync(dest,text,{flag:"wx",mode:0o600});
-    digests[file]=hash(text);
+  for (const [file,sha] of Object.entries(bases)) {
+    if (hash(fs.readFileSync(path.join(input,file)))!==sha) throw Error("Input changed during preparation: "+file);
   }
-  fs.writeFileSync(path.join(output,"manifest.json"),JSON.stringify({bases,digests},null,2)+"\n",{flag:"wx",mode:0o600});
-  return digests;
+  return writeCandidate(output,bases,targets);
 }
 if (process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
   if (process.argv.length!==4) throw Error("Usage: node prepare.mjs LOCAL_INPUT NEW_LOCAL_OUTPUT");

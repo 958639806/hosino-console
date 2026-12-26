@@ -21,6 +21,8 @@ async function req(method, path, body) {
   if (r.status === 401 && path !== "/api/login") notifyUnauthed(epoch);
   if (!r.ok) throw new ApiError(data?.error || `请求失败（${r.status}）`, r.status, data?.code, data?.detail, data);
   if (path === "/api/login" || path === "/api/logout") ++authEpoch;
+  if (method==="POST" && epoch===authEpoch && ["/api/fun/params/set","/api/fun/humanlike/set","/api/fun/conversation-lab/set","/api/fun/conversation-lab/person","/api/fun/humanlike/c2c/resume"].includes(path))
+    globalThis.document?.querySelector?.(".v3page[data-t=persona]")?.dispatchEvent(new Event("xy-settings-saved"));
   return data;
 }
 const get = (p, q) => req("GET", p + (q ? "?" + new URLSearchParams(Object.entries(q).filter(([, v]) => v != null && v !== "")) : ""));
@@ -28,18 +30,36 @@ const post = (p, b) => req("POST", p, b || {});
 // 给独立适配层（cred-adapter.js）用的原始请求：同样带 X-HS:1 和统一错误
 export const rawReq = (method, path, body) => req(method, path, body);
 
+const personaUpdate = (path, params, before) => post(path, {
+  params, confirm: true,
+  ...(before ? {expected: Object.fromEntries(Object.keys(params).map(k => [k, before[k] ?? null]))} : {}),
+});
 export const api = {
   // v2.12 小脾气参数（POST 全部带 confirm:true）
   funParams: () => get("/api/fun/params"),
-  funSet: params => post("/api/fun/params/set", { params, confirm: true }),
+  funSet: (params, before) => personaUpdate("/api/fun/params/set", params, before),
   funGrudges: () => get("/api/fun/grudges"),
   funGrudgeDel: (person, entryId) => post("/api/fun/grudges/delete", { person, entryId, confirm: true }),
   funGrudgeClear: person => post("/api/fun/grudges/clear", { person, confirm: true }),
   funGags: group => get("/api/fun/gags", group ? { group } : null),
   funGagDel: (group, id) => post("/api/fun/gags/delete", { group, id, confirm: true }),
+  // 群梗手工收录。keywords 为字符串数组。
+  funGagAdd: (group, quote, context, keywords) => post("/api/fun/gags/add", { group, quote, context, keywords, confirm: true }),
+  funGagCandidates: group => get("/api/fun/gags/candidates", group ? { group } : null),
+  funGagScan: group => post("/api/fun/gags/scan", { group, confirm: true }),
+  funGagConfirm: (group, candidateId) => post("/api/fun/gags/confirm", { group, candidateId, confirm: true }),
+  funGagCandidateReject: (group, candidateId) => post("/api/fun/gags/candidate/reject", { group, candidateId, confirm: true }),
+  funLexCandidates: group => get("/api/fun/lexicon/candidates", group ? { group } : null),
+  funLexScan: group => post("/api/fun/lexicon/scan", { group, confirm: true }),
+  funLexCandidateConfirm: (group, candidateId, meaning) => post("/api/fun/lexicon/candidate/confirm", { group, candidateId, meaning, confirm: true }),
+  funLexCandidateReject: (group, candidateId) => post("/api/fun/lexicon/candidate/reject", { group, candidateId, confirm: true }),
+  // 黑话词典。整份写回时保留原有样式和未编辑的条目。
+  funLexGet: group => get("/api/fun/lexicon", { group }),
+  funLexEntry: (group, kind, entry) => post("/api/fun/lexicon/entry", { group, kind, entry }),
+  funLexSet: (group, lexicon) => post("/api/fun/lexicon/set", { group, lexicon }),
   funTrash: () => get("/api/fun/trash"),
   hlGet: () => get("/api/fun/humanlike"),
-  hlSet: params => post("/api/fun/humanlike/set", { params, confirm: true }),
+  hlSet: (params, before) => personaUpdate("/api/fun/humanlike/set", params, before),
   vtGet: () => get("/api/fun/voice-tts"),
   vtOptions: () => get("/api/fun/voice-tts/options"),
   vtSet: params => post("/api/fun/voice-tts/set", { params, confirm: true }),
@@ -50,10 +70,10 @@ export const api = {
   vvDel: (alias, confirm) => post("/api/fun/voices/delete", confirm ? { alias, confirm: true } : { alias }),
   vvRegen: confirm => post("/api/fun/voices/regen-manual", confirm ? { confirm: true } : {}),
   // 试听（每次真合成都花 Fish 额度）：只在用户点击时调用；fetch 拿 blob，失败读 JSON 中文提示（429 rate_session/hour/day）
-  vvPreviewBlob: async (id, text) => {
+  vvPreviewBlob: async (id, text, signal) => {
     const epoch = authEpoch;
     const url = "/api/fun/voices/preview?" + new URLSearchParams(text ? { id, text } : { id });
-    let r; try { r = await fetch(url, { credentials: "include", cache: "no-store", headers: { ...CSRF } }); } catch { throw new ApiError("网络好像断开了，稍后再试试", 0); }
+    let r; try { r = await fetch(url, { credentials: "include", cache: "no-store", headers: { ...CSRF }, signal }); } catch { throw new ApiError("网络好像断开了，稍后再试试", 0); }
     if (r.status === 401) notifyUnauthed(epoch);
     if (!r.ok) { let d = null; try { d = await r.json(); } catch {} throw new ApiError(d?.error || `试听失败（${r.status}）`, r.status, d?.code); }
     return r.blob();
@@ -145,7 +165,7 @@ export const api = {
   grantRevoke: grantId => post("/api/approvals/revoke-grant", { grantId, confirm: true }),
   usageCost: (days = 30) => get("/api/usage/cost", { days }),
   modelAuth: () => get("/api/models/auth"),
-  modelProbe: (provider, profileId) => post("/api/models/probe", { provider, profileId, timeoutMs: 30000 }), // 慢：实测约 30+ 秒
+  modelProbe: (provider, profileRef) => post("/api/models/probe", { provider, ...(profileRef ? { profileRef } : {}), timeoutMs: 30000 }),
   skillDetail: slug => get("/api/skills/detail", { slug }),
   // skills install / update / pin：后台不开放（API.md「不开放的项目」），前端只读
   pairing: () => get("/api/pairing"),
@@ -164,7 +184,7 @@ export const api = {
 
   // ---------- v2.1（API.md v2.1） ----------
   features: () => get("/api/features"), // { qqSend, 媒体中转开关, mediaRemoteHosts }
-  // 以星野のねこ身份直发到 QQ（不触发 agent 回合）。危险操作，必须 confirm:true
+  // 以星野身份直发到 QQ（不触发 agent 回合）。危险操作，必须 confirm:true
   // chat-actions v1（staging/chat-actions/API.md）：撤回 / 重新生成，都带 confirm:true
   recallable: (key, id) => get("/api/chat/recallable", { key, id }),
   recall: (key, id, mode) => post("/api/chat/recall", { key, id, mode, confirm: true }),
@@ -224,7 +244,7 @@ export const api = {
   stickerParamsSet: params => post("/api/stickers/params/set", { params, confirm: true }),
   stickerManifest: () => get("/api/stickers/manifest"),
   stickerManifestSet: body => post("/api/stickers/manifest/set", { ...body, confirm: true }),
-  stickerGenerate: category => post("/api/stickers/generate", { category }), // 不要 confirm（管理员的要求）
+  stickerGenerate: category => post("/api/stickers/generate", { category }),
   stickerGenStatus: id => get("/api/stickers/generate/status", { id }),
   // 导入：原始字节，XHR 以便拿上传进度；onProgress(0..1)
   stickerImport: (blob, category, onProgress) => new Promise((resolve, reject) => {
@@ -240,12 +260,13 @@ export const api = {
   link: () => get("/api/link"), // 线路状态：只读，缓存 30s
   linkHistory: () => get("/api/link/history"),
   hostHealth: () => get("/api/host-health"),
+  qqReplyTiming: (key, id) => get("/api/qq/reply-timing", { key, id }),
   serverStatus: () => get("/api/server-status"), // 服务器产品状态：只读，后端 60s 缓存，无 force
   sub2apiStatus: () => get("/api/sub2api-status"), // sub2api 运行状态：只读，后端 30s 缓存
   setAlias: (key, alias) => post("/api/aliases/set", { key, alias: String(alias ?? "").slice(0, 40) }),
 };
 // ---------- 媒体：按 API.md v2.1「前端映射规则」从消息文本里提取 ----------
-const LOCAL = /\/home\/ubuntu\/\.openclaw\/media\/[^\s"'\\)\]]+\.(jpe?g|png|gif|webp|bmp|mp4|webm|mov|mp3|wav|ogg|m4a|amr|silk|txt|md|pdf|zip)/gi;
+const LOCAL = /(?:\/home\/[^\/\s"\\]+|\/root|\/Users\/[^\/\s"\\]+)\/\.openclaw\/media\/[^\s"'\\)\]]+\.(jpe?g|png|gif|webp|bmp|mp4|webm|mov|mp3|wav|ogg|m4a|amr|silk|txt|md|pdf|zip)/gi;
 const REMOTE = /https:\/\/qqbot\.ugcimg\.cn\/[^\s"'\\)\]]+/gi;
 export const mediaUrl = m => m.startsWith("http") ? `/api/media?url=${encodeURIComponent(m)}` : `/api/media?path=${encodeURIComponent(m)}`;
 const kindOf = p => { const e = (/\.(\w+)$/.exec(p.split("?")[0]) || [])[1]?.toLowerCase() || ""; return /^(jpe?g|png|gif|webp|bmp)$/.test(e) || p.startsWith("https://qqbot.ugcimg.cn") && !e ? "image" : /^(mp4|webm|mov)$/.test(e) ? "video" : /^(mp3|wav|ogg|m4a)$/.test(e) ? "audio" : "file"; };
@@ -259,10 +280,14 @@ function textsOf(m) {
   return out.join("\n");
 }
 // 返回 [{ kind:"image"|"audio"|"video"|"file", url, name, src }]
+function mediaDisplayName(src) {
+  const raw=src.split("/").pop().replace(/^[0-9A-F]{32}---/, "");
+  try { return decodeURIComponent(raw); } catch { return raw; }
+}
 export function mediaOf(m) {
   const t = textsOf(m), seen = new Set(), out = [];
   for (const re of [LOCAL, REMOTE]) for (const x of t.matchAll(re)) { const src = x[0]; if (seen.has(src)) continue; seen.add(src);
-    out.push({ kind: kindOf(src), url: mediaUrl(src), src, name: decodeURIComponent(src.split("/").pop().replace(/^[0-9A-F]{32}---/, "")) }); }
+    out.push({ kind: kindOf(src), url: mediaUrl(src), src, name: mediaDisplayName(src) }); }
   return out;
 }
 // 接口还没开放（404 / 501 且没有业务码）。带 code 的 404（not_found、message_not_found）按业务错误处理。

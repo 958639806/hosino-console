@@ -6,6 +6,7 @@ from contextlib import closing
 import http.client
 import json
 import math
+import os
 from pathlib import Path
 from queue import Empty, Queue
 import tempfile
@@ -51,6 +52,57 @@ def sample(target, timeout):
     }
 
 
+def cpu_ticks():
+    try:
+        with open("/proc/stat", encoding="ascii") as source:
+            fields = source.readline().split()
+        if fields[:1] != ["cpu"] or len(fields) < 5:
+            return None
+        ticks = [int(x) for x in fields[1:9]]
+        return sum(ticks), sum(ticks[3:5])
+    except (OSError, ValueError):
+        return None
+
+
+def host_metrics(previous, sampled_at):
+    """Only optional numeric resource counters. Do not include addresses or process names."""
+    result = {"sampledAt": sampled_at}
+    current = cpu_ticks()
+    if previous and current:
+        total, idle = current[0] - previous[0], current[1] - previous[1]
+        if total > 0 and 0 <= idle <= total:
+            result["cpuPercent"] = round(100 * (total - idle) / total, 1)
+    try:
+        with open("/proc/meminfo", encoding="ascii") as source:
+            fields = {}
+            for line in source:
+                key, _, value = line.partition(":")
+                if key in ("MemTotal", "MemAvailable", "SwapTotal", "SwapFree"):
+                    fields[key] = int(value.split()[0]) * 1024
+            result["memory"] = {"total": fields.get("MemTotal"), "available": fields.get("MemAvailable")}
+            result["swap"] = {"total": fields.get("SwapTotal"), "available": fields.get("SwapFree")}
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        result["load"] = os.getloadavg()
+        with open("/proc/uptime", encoding="ascii") as source:
+            result["uptimeSec"] = float(source.read().split()[0])
+    except (AttributeError, OSError, ValueError, IndexError):
+        pass
+    for key, directory in (("disk", "/"), ("tmp", "/tmp")):
+        try:
+            fs = os.statvfs(directory)
+            result[key] = {
+                "total": fs.f_blocks * fs.f_frsize,
+                "available": fs.f_bavail * fs.f_frsize,
+                "inodesTotal": fs.f_files or None,
+                "inodesAvailable": fs.f_favail if fs.f_files else None,
+            }
+        except (AttributeError, OSError):
+            pass
+    return result
+
+
 def publish(path, result):
     temporary = None
     try:
@@ -72,6 +124,7 @@ def main():
     parser.add_argument("target_https_url")
     parser.add_argument("output_json", type=Path)
     parser.add_argument("--timeout", type=float, default=5.0, help="maximum sample time in seconds")
+    parser.add_argument("--include-host", action="store_true", help="also publish numeric host metrics to a restricted reader")
     args = parser.parse_args()
 
     try:
@@ -85,7 +138,11 @@ def main():
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error("timeout must be a positive number of seconds")
 
-    publish(args.output_json, sample(target, args.timeout))
+    previous = cpu_ticks() if args.include_host else None
+    result = sample(target, args.timeout)
+    if args.include_host:
+        result["host"] = host_metrics(previous, result["sampledAt"])
+    publish(args.output_json, result)
 
 
 if __name__ == "__main__":

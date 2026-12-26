@@ -19,7 +19,7 @@ test("live bidirectional readings work without a history endpoint", async () => 
       throw new ApiError("接口不存在", status);
     } };
     const page = await mountOverview({}, {}, { api });
-    assert.match(page.root.querySelector("#linkst").textContent, /北京 → 洛杉矶.*可达/);
+    assert.match(page.root.querySelector("#linkst").textContent, /探测端 → 本机.*可达/);
     assert.equal(button(page.root), null);
     await page.pollLink();
     assert.equal(probes, 1);
@@ -41,6 +41,8 @@ test("temporary failure retries discovery, then the visible button reads fresh h
   } };
   const page = await mountOverview({}, {}, { api, renderers });
   assert.equal(button(page.root), null);
+  await page.pollLink();
+  assert.equal(requests, 1);
   await page.pollLink();
   assert.ok(button(page.root));
   await page.pollLink();

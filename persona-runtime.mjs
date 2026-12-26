@@ -40,6 +40,7 @@ export function classifyPc(msg) {
 export function classify(msg) {
   const m = String(msg || ""); if (m.startsWith(PC_TAG) && !m.startsWith(TAG)) return classifyPc(m); if (!m.startsWith(TAG)) return [];
   const r = m.slice(TAG.length).trimStart();
+  if (/^(dispatch|hint|tick|heartbeat hint) error/.test(r)) return ["error"];
   if (r.startsWith("hint ")) { const out = HINT_RULES.filter(([, re]) => re.test(r)).map(([k]) => "hint." + k); return out.length ? ["hint", ...out] : ["hint"]; }
   if (r.startsWith("heartbeat hint")) return ["proactive.hb.hinted"];
   if (r.startsWith("proactive-heartbeat failed")) return ["proactive.hb.failed"];
@@ -49,7 +50,6 @@ export function classify(msg) {
   if (r.startsWith("cap refunded")) return ["refunded"];
   if (r.startsWith("kill ")) return ["kill"];
   if (r.startsWith("-context load failed") || r.startsWith("context load failed")) return ["loadFailed"];
-  if (/(dispatch|hint|tick|heartbeat hint) error/.test(r)) return ["error"];
   return [];
 }
 const lineTime = line => { const t = /"time": *"([^"]+)"/.exec(line)?.[1] || /"date": *"([^"]+)"/.exec(line)?.[1]; const at = t ? Date.parse(t) : NaN; return Number.isFinite(at) ? at : null; };
@@ -81,7 +81,86 @@ export function morningStatus({ h, groups, gate, names = {}, today }) {
   if (!habit.length || habit.every((x) => x.days === 0)) return { code: "notWorking", label: "🔴 没生效", habit, notes, blockers: [`最近 ${win} 天${habit.length > 1 ? "所有群" : "群里"}一天都没记到有人在早上 ${morningWindow(M).join("–")} 点（新加坡时间）说早安。记录规则没问题，是群里早上没人说早安，攒不到 ${minD} 天，所以一次都不会抢`] };
   return { code: "collecting", label: `🟡 攒早安记录中：${list}`, habit, notes, blockers: [] };
 }
-export function makePersonaRuntime({ logDir = "/tmp/openclaw", funDir, pluginsDir, dataFile, aliasesFile, now = Date.now, keepDays = 30, minScanGapMs = 30e3, ownerId = process.env.HOSINO_OWNER_OPENID || "" } = {}) {
+// Resolve both plugins from the same configuration snapshot on every request.
+// A named override takes precedence even if the selected directory is unreadable.
+// The browser receives feature flags only, never paths or plugin source.
+const GATE_NAME = "qq-group-followup-gate", GUARD_NAME = "qq-group-owner-guard";
+const plainObject = v => !!v && typeof v === "object" && !Array.isArray(v);
+function pluginLocation(config, pluginsDir, id) {
+  const missing = { dir: null, state: "unknown" };
+  if (!plainObject(config)) return missing;
+  const p = config.plugins === undefined ? {} : config.plugins;
+  if (!plainObject(p) || (p.entries != null && !plainObject(p.entries)) || (p.load != null && !plainObject(p.load))) return missing;
+  for (const list of [p.allow, p.deny, p.load?.paths]) {
+    if (list != null && (!Array.isArray(list) || list.some(v => typeof v !== "string" || !v.trim()))) return missing;
+  }
+  if (p.enabled === false || p.entries?.[id]?.enabled === false ||
+      p.deny?.includes(id) || (p.allow?.length && !p.allow.includes(id))) return { dir: null, state: "disabled" };
+  const candidates = new Set();
+  for (const raw of p.load?.paths ?? []) {
+    const loc = path.normalize(raw.trim());
+    const dir = /^index\.[cm]?js$/i.test(path.basename(loc)) ? path.dirname(loc) : loc;
+    if (path.basename(dir) === id) {
+      if (!path.isAbsolute(dir)) return missing;
+      candidates.add(path.resolve(dir));
+    }
+  }
+  if (candidates.size > 1) return missing;
+  const dir = [...candidates][0] || (pluginsDir && path.join(pluginsDir, id));
+  return dir ? {dir, state:"selected"} : missing;
+}
+function pluginText(dir, name) {
+  if (!dir) return null;
+  try {
+    const file = path.join(dir, name);
+    const st = fs.statSync(file);
+    return st.isFile() && st.size > 0 && st.size <= 4 * 1024 * 1024 ? fs.readFileSync(file, "utf8") : null;
+  } catch { return null; }
+}
+export function personaPluginStatus({configFile, pluginsDir, detailed = false} = {}) {
+  let doc = {};
+  if (configFile) {
+    try { doc = JSON.parse(fs.readFileSync(configFile, "utf8")); }
+    catch { doc = null; }
+  }
+  const location = pluginLocation(doc, pluginsDir, GATE_NAME);
+  const dir = location.dir;
+  const gateIdx = pluginText(dir, "index.js") || "";
+  const gate = pluginText(dir, "fun-context.mjs") || "";
+  const gateInstalled = !!gate && gateIdx.includes("HOSINO-FUN-CONTEXT v");
+  const pcInstalled = gateIdx.includes("HOSINO-PRIVATE-COMPANION v1") &&
+    !!pluginText(dir, "private-companion.mjs")?.includes("HOSINO-PRIVATE-COMPANION v1");
+  const has = name => {
+    try { const stat = dir && fs.statSync(path.join(dir, name)); return !!stat && stat.isFile() && stat.size > 0; }
+    catch { return false; }
+  };
+  const labInstalled = gateIdx.includes("HOSINO-QQ-CONVERSATION v2") && [
+    "conversation-runtime.mjs", "conversation-policy.mjs", "conversation-lab.mjs", "conversation-rps.mjs",
+    "conversation-social.mjs", "conversation-etiquette.mjs"
+  ].every(has);
+  const opinionsInstalled = labInstalled && has("opinion-store.mjs") && has("conversation-opinions.mjs") &&
+    !!pluginText(dir, "conversation-runtime.mjs")?.includes("HOSINO-QQ-OPINIONS v1");
+  const flags = {
+    gateInstalled, pcInstalled, labInstalled, opinionsInstalled,
+    gateState: location.state !== "selected" ? location.state : gateInstalled ? "installed" : "missing",
+    fun7Installed: gateInstalled && gate.includes("HOSINO-HUMANLIKE-FUN7 v1")
+  };
+  if (!detailed) return flags;
+  const guard = pluginText(pluginLocation(doc, pluginsDir, GUARD_NAME).dir, "execution-policy.mjs");
+  return {
+    ...flags, guardKnown: guard != null,
+    followupScriptAllowed: guard == null ? null : guard.includes("fun_followup.py"),
+    mbtiScriptAllowed: guard == null ? null : guard.includes("fun_mbti.py"),
+    tildeScriptPath: gate.includes("python3 ~/.openclaw/workspace/scripts/fun_"),
+    mbtiTopicsHardcoded: !gate.includes("HOSINO-MBTI-CFG v1") && gate.includes("不涉及健康、性取向、宗教、政治、家庭、收入"),
+    dmCovered: gateInstalled && ((gate.includes("HOSINO-FUN-DM v") && gateIdx.includes("HOSINO-FUN-DM v")) ||
+      (gate.includes("function hintPrivate(") && gateIdx.includes("hsFun?.hintPrivate"))),
+    dmOnlyFixed: gate.includes("HOSINO-SENSITIVE-DMONLY v"),
+    morningRuleNew: gate.includes("export function isMorningGreeting")
+  };
+}
+
+export function makePersonaRuntime({ logDir = "/tmp/openclaw", funDir, pluginsDir, configFile, dataFile, aliasesFile, now = Date.now, keepDays = 30, minScanGapMs = 30e3, ownerId = process.env.HOSINO_OWNER_OPENID || "" } = {}) {
   let S = null, scannedAt = 0;
   function load() {
     if (S) return S;
@@ -125,44 +204,51 @@ export function makePersonaRuntime({ logDir = "/tmp/openclaw", funDir, pluginsDi
     scannedAt = now(); return S;
   }
   const rdJ = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return null; } };
-  const rdT = (f) => { try { return fs.readFileSync(f, "utf8"); } catch { return null; } };
-  // 已知卡点探测：插件源码改了（补丁上线）后自动消失
-  function probes() {
-    const gate = rdT(path.join(pluginsDir, "qq-group-followup-gate", "fun-context.mjs")) || "";
-    const gateIdx = rdT(path.join(pluginsDir, "qq-group-followup-gate", "index.js")) || "";
-    const guard = rdT(path.join(pluginsDir, "qq-group-owner-guard", "execution-policy.mjs"));
-    return {
-      gateInstalled: !!gate && gateIdx.includes("HOSINO-FUN-CONTEXT v"),
-      guardKnown: guard != null,
-      followupScriptAllowed: guard == null ? null : guard.includes("fun_followup.py"),
-      mbtiScriptAllowed: guard == null ? null : guard.includes("fun_mbti.py"),
-      tildeScriptPath: gate.includes("python3 ~/.openclaw/workspace/scripts/fun_"),
-      mbtiTopicsHardcoded: !gate.includes("HOSINO-MBTI-CFG v1") && gate.includes("不涉及健康、性取向、宗教、政治、家庭、收入"),
-      dmCovered: gate.includes("HOSINO-FUN-DM v") && gateIdx.includes("HOSINO-FUN-DM v"),
-      dmOnlyFixed: gate.includes("HOSINO-SENSITIVE-DMONLY v"),
-      morningRuleNew: gate.includes("export function isMorningGreeting"), /* HOSINO-MORNING-STATUS v1 */
-      pcInstalled: gateIdx.includes("HOSINO-PRIVATE-COMPANION v1") && (rdT(path.join(pluginsDir, "qq-group-followup-gate", "private-companion.mjs")) || "").includes("HOSINO-PRIVATE-COMPANION v1"),
-    };
+  // Absent state is normal before the first turn. Unreadable state is not evidence of a working feature.
+  function stateFile(name) {
+    try { const v = JSON.parse(fs.readFileSync(path.join(funDir, name), "utf8")); return plainObject(v) ? v : null; }
+    catch (e) { return e.code === "ENOENT" ? {} : null; }
   }
+  const fresh = (counter, after) => counter?.n7 > 0 && counter.last > after && counter.last <= now();
+  const probes = () => personaPluginStatus({ configFile, pluginsDir, detailed: true });
   function count(k, days = 7) { const c = S.c[k]; if (!c) return { n7: 0, total: 0, last: null }; const cut = sgDay(now() - (days - 1) * DAY); let n7 = 0; for (const [d, n] of Object.entries(c.days || {})) if (d >= cut) n7 += n; return { n7, total: c.n, last: c.last }; }
   const aliases = () => rdJ(aliasesFile || path.join(path.dirname(dataFile || "."), "aliases.json")) || {}; /* HOSINO-MORNING-STATUS v1：群名 */
   function view(H) {
     if (now() - scannedAt > minScanGapMs) scan(); else load();
-    const P = probes(); P.gateSrc = { morningRuleNew: P.morningRuleNew }; const st = rdJ(path.join(funDir, "gate-state.json")) || {}; const fu = rdJ(path.join(funDir, "followups.json")); const mu = rdJ(path.join(funDir, "mbti-usage.json"));
-    const h = H || {}; const on = f => h.enabled === true && (f === "proactive" ? h.proactive?.mode && h.proactive.mode !== "off" : f === "sensitive" || f === "techMode" ? true : h[f]?.enabled === true);
+    const P = probes(); P.gateSrc = { morningRuleNew: P.morningRuleNew }; const gateState = stateFile("gate-state.json"), st = gateState || {}; const fu = rdJ(path.join(funDir, "followups.json")); const mu = rdJ(path.join(funDir, "mbti-usage.json"));
+    const h = H || {};
+    // fun-context runs when either root is on. Tech detection has its own switch and defaults to on.
+    const params = stateFile("params.json");
+    const badState = !gateState || (st.selfOptOut != null && (!plainObject(st.selfOptOut) || !Object.values(st.selfOptOut).every(Array.isArray)));
+    const invalid = badState || !params || (params.enabled != null && typeof params.enabled !== "boolean");
+    const savedAt = Math.max(Number(h.updatedAt) || 0, Number(params?.updatedAt) || 0);
+    const any = h.enabled === true || params?.enabled === true;
+    const techConfigured = h.techMode?.enabled !== false;
+    const on = f => f === "techMode" ? any && techConfigured : h.enabled === true &&
+      (f === "proactive" ? h.proactive?.mode && h.proactive.mode !== "off" : f === "sensitive" || h[f]?.enabled === true);
     const hint = count("hint"), loadFailed = count("loadFailed");
-    const live = { gateInstalled: P.gateInstalled, lastHintAt: hint.last, lastHintText: sgText(hint.last), hints7d: hint.n7, loadFailed: loadFailed.n7 > 0, running: P.gateInstalled && !!hint.last && now() - hint.last < 3 * DAY, scope: P.dmCovered ? "群聊 + 私聊" : "只在群聊（私聊里这些都不生效）", countingSince: S.since || null };
+    const recentLoadFailure = loadFailed.n7 > 0 && (!hint.last || !loadFailed.last || loadFailed.last >= hint.last);
+    const dmConfigured = P.dmCovered && (h.applyToPrivate?.enabled === true || h.applyToMain?.enabled === true);
+    const live = { gateInstalled: P.gateInstalled, lastHintAt: hint.last, lastHintText: sgText(hint.last), hints7d: hint.n7, loadFailed: recentLoadFailure, stateUnknown: invalid, running: !invalid && any && P.gateInstalled && !recentLoadFailure && fresh(hint, savedAt) && now() - hint.last < 3 * DAY, scope: !P.gateInstalled ? "执行端未确认" : dmConfigured ? "群聊与已启用的私聊规则" : "群聊", countingSince: S.since || null };
     if (!S.since) { S.since = now(); save(); live.countingSince = S.since; }
     const groups = Object.entries(st.groups || {}).filter(([k]) => /^group:[0-9a-f]{32}$/.test(k));
     const people = Object.entries(st.people || {}).filter(([k]) => /^[0-9A-F]{32}$/.test(k));
     const F = {};
     const mk = (f, fired, extra = {}) => { const enabled = !!on(f); const blockers = (extra.blockers || []).filter(Boolean); const notes = (extra.notes || []).filter(Boolean);
-      const status = !P.gateInstalled ? "notInstalled" : h.enabled !== true && f !== "techMode" ? "off" : !enabled ? "off" : blockers.length ? (fired && fired.n7 ? "partial" : "blocked") : fired && fired.last ? "active" : "idle";
+      const observed = fresh(fired, f === "techMode" ? savedAt : Number(h.updatedAt) || 0);
+      const status = !P.gateInstalled ? "notInstalled" : !enabled ? "off" : blockers.length ? (observed ? "partial" : "blocked") : observed ? "active" : "idle";
       F[f] = { enabled, status, fired: fired ? { n7: fired.n7, total: fired.total, last: fired.last, lastText: sgText(fired.last) } : null, notes, blockers }; };
     const dmNote = P.dmCovered ? "" : "只在群聊里生效，私聊不读这项";
-    mk("techMode", count("hint.techMode"), { notes: [dmNote] });
+    mk("techMode", count("hint.techMode"), { notes: [
+      techConfigured && !any ? "技术模式已设置，拟人化和小脾气总开关均关闭，当前不触发。" :
+      techConfigured && h.enabled !== true ? "小脾气总开关已开，技术模式仍可触发。" : "",
+      dmNote,
+    ] });
+    F.techMode.configured = techConfigured;
+    if (techConfigured && !any && P.gateInstalled) F.techMode.statusText = "已设置，当前未启用";
     { const items = Array.isArray(fu?.items) ? fu.items : [];
       mk("followup", count("hint.followup"), { notes: [`待追问 ${items.length} 条`], blockers: [
+        h.followup?.perPersonDailyCap === 0 ? "每天的追问上限为 0" : "",
         P.followupScriptAllowed === false ? "记录脚本 fun_followup.py 不在群成员命令白名单里：群友提到的事记不下来，所以「待追问」一直是空的" : "",
         P.tildeScriptPath ? "提示里给的脚本路径带 ~，白名单按真实路径校验，会被拦" : ""] }); }
     mk("opinion", count("hint.opinion"), { notes: ["每轮常驻规则", dmNote] });
@@ -188,45 +274,81 @@ export function makePersonaRuntime({ logDir = "/tmp/openclaw", funDir, pluginsDi
       P.mbtiTopicsHardcoded ? "「绝不涉及的话题」没读你的设置：提示里写死了 7 个话题" : "",
       P.tildeScriptPath ? "提示里给的脚本路径带 ~，白名单按真实路径校验，会被拦" : ""] });
     const so = Object.values(st.selfOptOut || {}).filter(a => Array.isArray(a) && a.some(x => String(x).startsWith("hl:"))).length;
+    for (const feature of Object.values(F)) {
+      if (P.gateInstalled && feature.enabled && feature.status !== "off" && recentLoadFailure) {
+        feature.status = "blocked";
+        delete feature.code;
+        feature.statusText = "最近一次加载失败，尚未看到恢复记录";
+      }
+      if (invalid && P.gateInstalled && feature.status !== "blocked") {
+        feature.status = "unknown";
+        delete feature.code;
+        feature.statusText = "设置或退出记录读取异常，暂时无法验证";
+      } else if (feature.status === "idle" && feature.fired?.n7) feature.statusText = "已保存，尚无更新后的触发记录";
+      if (P.gateState === "disabled") feature.statusText = "QQ 插件已禁用";
+      if (P.gateState === "unknown") feature.statusText = "未能确认 QQ 插件配置";
+    }
     const top = { optOut: { status: P.gateInstalled ? "active" : "notInstalled", notes: [`自己用口令退出的人：${so}`] }, perGroup: { status: P.gateInstalled ? "active" : "notInstalled" } };
-    let c2c = null; try { c2c = c2cView(h, P); } catch { c2c = null; } /* HOSINO-PRIVATE-COMPANION v1 */
+    let c2c = null; try { c2c = c2cView(h, P, st, badState); } catch { c2c = null; } /* HOSINO-PRIVATE-COMPANION v1 */
     return { live, features: F, top, probes: P, c2c };
   }
   // HOSINO-PRIVATE-COMPANION v1：私聊各项的状态（字段见 FRONTEND-SPEC v1）
-  const PC_OWNER = /^[0-9a-f]{32}$/i.test(ownerId) ? ownerId.toLowerCase() : null;
+  const PC_OWNER = /^[0-9a-f]{32}$/i.test(ownerId) ? ownerId.toUpperCase() : null;
   const PC_FEATS = ["c2cMerge", "c2cClosing", "c2cTyping", "c2cContinuity", "c2cFollowup", "c2cProactive"];
   const PC_WHY = { off: "没开", circuit: "QQ 连续拒发，暂停中", unanswered: "连着没回，已暂停", tech: "技术模式中", console_active: "控制台 1 小时内用过，不打扰", typing: "管理员正在连发", quiet_hours: "免打扰时段", never_talked: "还没在私聊里聊过", recent_talk: "最近刚聊过", interval: "离上次主动还不够久", daily_cap: "今天的条数用完了", ran: "跑过一次" };
-  const TXT = { active: "在生效", idle: "开着，最近没触发", blocked: "卡住了", off: "没开", pending: "网关补丁没装，设置只保存" };
-  function c2cView(h, P) {
-    const g = (k) => ({ ...(h[k] || {}) }); const gs = rdJ(path.join(funDir, "gate-state.json")) || {};
-    const optedOut = (Array.isArray((h.optOut || {})[PC_OWNER]) && h.optOut[PC_OWNER].includes("all")) || (Array.isArray((gs.selfOptOut || {})[PC_OWNER]) && gs.selfOptOut[PC_OWNER].includes("hl:all"));
+  const TXT = { unknown: "状态未确认", active: "在生效", idle: "开着，最近没触发", blocked: "卡住了", off: "没开", pending: "执行端未就绪，设置仍可保存" };
+  function c2cView(h, P, gs, badState) {
+    const g = (k) => ({ ...(h[k] || {}) });
+    // Match pcConfig's union of explicit choices and hl: self-exclusions.
+    const choices = PC_OWNER ? [h.optOut?.[PC_OWNER], h.optOut?.[PC_OWNER.toLowerCase()]] : [];
+    const excluded = new Set(choices.filter(Array.isArray).flat());
+    const self = PC_OWNER ? gs.selfOptOut?.[PC_OWNER] : undefined;
+    if (Array.isArray(self)) for (const v of self) if (typeof v === "string" && v.startsWith("hl:")) excluded.add(v.slice(3));
+    const optedOut = excluded.has("all");
     const master = !!PC_OWNER && h.enabled === true && g("c2c").enabled === true && !optedOut;
-    const ps = rdJ(path.join(funDir, "c2c-state.json")) || {}; const pro = ps.pro && typeof ps.pro === "object" ? ps.pro : {}; const t = now();
+    const state = stateFile("c2c-state.json"), ps = state || {}, pro = ps.pro || {}, t = now();
+    const invalid = badState || !state || !plainObject(pro) || (pro.fails != null && !Array.isArray(pro.fails)) ||
+      choices.some(a => a != null && !Array.isArray(a));
+    const tech = !invalid && P.pcInstalled && master && g("c2c").respectTechMode !== false && h.techMode?.enabled !== false && h.techMode?.stickyMin !== 0 && Number(ps.techUntil) > t;
     const PP = { pauseAfterUnanswered: 2, checkEveryMin: 30, ...g("c2cProactive") };
     const day = sgDay(t); const paused = (pro.unanswered || 0) >= PP.pauseAfterUnanswered; const circuitOpen = Number(pro.circuitUntil) > t;
     const cnt = { c2cMerge: count("c2c.merge"), c2cClosing: count("c2c.closing"), c2cContinuity: count("c2c.continuity"), c2cFollowup: count("c2c.followup"), c2cProactive: count("c2c.proactive.sent") };
+    const pcFail = count("c2c.loadFailed");
+    const pcLast = Math.max(count("c2c.hint").last || 0, ...Object.values(cnt).map(c => c.last || 0));
+    const loadFailed = pcFail.n7 > 0 && (!pcLast || !pcFail.last || pcFail.last >= pcLast);
     const features = {};
     for (const f of PC_FEATS) {
       const on = master && g(f).enabled === true; const c = cnt[f]; let status, detail = "";
-      if (!PC_OWNER) { status = "pending"; detail = "未配置 HOSINO_OWNER_OPENID，无法核对私聊对象及退出状态"; } else if (!P.pcInstalled) status = "pending"; else if (!on) status = "off";
-      else if (f === "c2cTyping") status = "active";
+      if (!PC_OWNER) { status = "pending"; detail = "未配置 HOSINO_OWNER_OPENID，无法核对私聊对象及退出状态"; }
+      else if (!P.pcInstalled) status = "pending"; else if (!on) status = "off";
+      else if (loadFailed) { status = "blocked"; detail = "私聊模块最近一次加载失败，尚未看到恢复记录"; }
+      else if (invalid) { status = "unknown"; detail = "私聊状态或退出记录读取异常"; }
+      else if (f === "c2cTyping") { status = "active"; detail = "这项只有开关状态，网关没有单独的触发回执"; }
+      else if (f === "c2cProactive" && excluded.has("proactive")) { status = "blocked"; detail = "已经单独退出主动搭话"; }
+      else if (f === "c2cProactive" && PP.dailyCap === 0) { status = "blocked"; detail = "每日主动消息上限为 0"; }
       else if (f === "c2cProactive" && (paused || circuitOpen)) { status = "blocked"; detail = circuitOpen ? `QQ 连续拒发，${sgText(Number(pro.circuitUntil))}前暂停` : `连着 ${pro.unanswered} 次没回，已暂停`; }
+      else if (f === "c2cFollowup" && excluded.has("followup")) { status = "blocked"; detail = "已经单独退出追问，不会生成追问提示"; }
+      else if (f === "c2cFollowup" && h.followup?.perPersonDailyCap === 0) { status = "blocked"; detail = "每天的追问上限为 0"; }
       else if (f === "c2cFollowup" && h.followup?.enabled !== true) { status = "blocked"; detail = "上面的「追问近况」没开，私聊里没有可问的事"; }
-      else status = c && c.n7 ? "active" : "idle";
+      else if (tech && ["c2cContinuity", "c2cFollowup", "c2cProactive"].includes(f)) { status = "blocked"; detail = "技术模式期间暂停"; }
+      else status = fresh(c, Number(h.updatedAt) || 0) ? "active" : "idle";
+      if (status === "off" && !optedOut && g(f).enabled === true) detail = h.enabled !== true ? "拟人化总开关未开" : "私聊陪伴总开关未开";
       if (status === "off" && optedOut) detail = "管理员在退出名单里（「别拟人」或控制台退出），私聊各项都不跑";
       if (!detail && f === "c2cMerge" && c?.n7) detail = `近 7 天合并了 ${c.n7} 次`;
       if (!detail && f === "c2cClosing" && c?.n7) detail = `近 7 天少回了 ${c.n7} 句收尾`;
       if (!detail && f === "c2cProactive" && on && pro.lastCheck?.why) detail = `上次检查：${PC_WHY[pro.lastCheck.why] || pro.lastCheck.why}`;
-      features[f] = { status, text: PC_OWNER ? TXT[status] : "未配置私聊对象", n7d: c ? c.n7 : null, last: c ? sgText(c.last) : null, detail };
+      const text = f === "c2cTyping" && status === "active" ? "开关已开" :
+        status === "idle" && c?.n7 ? "保存后暂无触发记录" : TXT[status];
+      features[f] = { status, text: PC_OWNER ? text : "未配置私聊对象", n7d: c ? c.n7 : null, last: c ? sgText(c.last) : null, detail };
     }
     const rs = rdJ(path.join(funDir, "c2c-resume.json")); const resumePending = !!(rs && Number(rs.requestedAt) > (Number(pro.resumedAt) || 0));
     const fails = Array.isArray(pro.fails) ? pro.fails.filter((x) => t - x < 10 * 60e3).length : 0;
     return {
-      ownerConfigured: !!PC_OWNER, installed: !!P.pcInstalled, techUntil: Number(ps.techUntil) > t ? sgText(Number(ps.techUntil)) : null, features,
+      ownerConfigured: !!PC_OWNER, installed: !!P.pcInstalled, loadFailed, techUntil: tech && !loadFailed ? sgText(Number(ps.techUntil)) : null, features,
       optedOut: PC_OWNER ? !!optedOut : null,
       proactive: { unanswered: pro.unanswered || 0, paused, resumePending, lastSentAt: sgText(Number(pro.lastSentAt) || 0), todayCount: (pro.days || {})[day] || 0,
         circuit: { open: circuitOpen, until: circuitOpen ? sgText(Number(pro.circuitUntil)) : null, recentFailures: fails },
-        nextCheckAt: pro.lastCheck?.at && master && g("c2cProactive").enabled === true ? sgText(Number(pro.lastCheck.at) + PP.checkEveryMin * 60e3) : null },
+        nextCheckAt: pro.lastCheck?.at && P.pcInstalled && !invalid && !loadFailed && master && PP.dailyCap !== 0 && !excluded.has("proactive") && g("c2cProactive").enabled === true ? sgText(Number(pro.lastCheck.at) + PP.checkEveryMin * 60e3) : null },
       errors7d: count("c2c.error").n7 + count("c2c.loadFailed").n7,
     };
   }

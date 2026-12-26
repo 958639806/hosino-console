@@ -96,11 +96,14 @@ function originOK(req, sameOrigin) {
 export function createCompanionCall({
   dir, isOwner, sameOrigin, cookieSid, getVoice, getPersona = () => "", subscriptionReady, generate, asr,
   dailyLimitSeconds = 1800, normalSeconds = 1800, now = Date.now,
-  normalFactory = createNormalSpeech, lowFactory = createFishDuplex,
+  normalFactory = createNormalSpeech, lowFactory = createFishDuplex, normalTtsModel = "s3-pro-free",
   handshakeMs = 5000, connectMs = 16000, heartbeatMs = 7000,
 } = {}) {
   if (!dir || !boundedInt(dailyLimitSeconds, 1800) || !boundedInt(normalSeconds, 3600) || !normalSeconds)
     throw failure(500, "请检查通话目录和时长配置");
+  // Select the normal channel once per process. No body, WebSocket or chat text
+  // can override it. A typo disables only normal calls.
+  const normalTtsValid = normalTtsModel === "s3-pro-free" || normalTtsModel === "drama-3";
   const budget = timeBudget(dir, dailyLimitSeconds, now);
   const wss = new WebSocketServer({ noServer: true, clientTracking: false, perMessageDeflate: false, maxPayload: 3200 });
   const tickets = new Map(), calls = new Set(), attempts = [];
@@ -132,14 +135,14 @@ export function createCompanionCall({
     try { await config(); } catch (err) { reason = err.message; }
     if (closed) reason = "通话服务已关闭";
     else if (active) reason = BUSY;
-    const normalReason = reason || (await checkAsr() ? "" : "请先配置 MiMo 语音识别");
+    const normalReason = reason || (!normalTtsValid && "请核对普通通话语音模型配置") || (await checkAsr() ? "" : "请先配置 MiMo 语音识别");
     let q, lowReason = reason;
     try {
       q = budget.read();
       if (!q.maxSeconds && !lowReason) lowReason = EXHAUSTED;
     } catch { lowReason = LEDGER_ERROR; }
     return {
-      normal: { ready: !normalReason, reason: normalReason, maxSeconds: normalSeconds },
+      normal: { ready: !normalReason, reason: normalReason, maxSeconds: normalSeconds, ttsModel: normalTtsValid ? normalTtsModel : null },
       low: { ready: !lowReason, reason: lowReason, maxSeconds: q?.maxSeconds ?? 0, remainingSeconds: q?.remainingSeconds ?? 0 },
     };
   }
@@ -149,6 +152,12 @@ export function createCompanionCall({
     if (!originOK(req, sameOrigin)) throw failure(403, "拒绝跨站通话请求");
     const mode = body?.mode;
     if (body?.confirm !== true || !["normal", "low"].includes(mode)) throw failure(400, "请先选择通话模式并确认费用");
+    if (mode === "normal") {
+      if (Object.keys(body).some(k => !["mode", "confirm", "normalTtsFeeConfirmed"].includes(k))) throw failure(400, INVALID);
+      // An older tab promising free synthesis cannot grant paid consent.
+      if (normalTtsModel === "drama-3" && body.normalTtsFeeConfirmed !== true)
+        throw failure(428, "请刷新页面，确认普通通话的语音合成费用");
+    }
     if (active) throw failure(409, BUSY);
     const time = now();
     while (attempts.length && time - attempts[0] >= 60000) attempts.shift();
@@ -241,7 +250,8 @@ export function createCompanionCall({
       const maxSeconds = lease?.seconds ?? normalSeconds;
       duration = setTimeout(() => finish("已达到本次通话时限"), maxSeconds * 1000);
       const make = mode === "low" ? lowFactory : normalFactory;
-      provider = make({ ...voice, transcribe, reply, signal: ac.signal, emit, audio, fail });
+      provider = make({ ...voice, ...(mode === "normal" ? { ttsModel: normalTtsModel } : {}),
+        transcribe, reply, signal: ac.signal, emit, audio, fail });
       await provider.ready;
       if (!valid()) return fail(SID_ERROR);
       clearTimeout(timer);
@@ -270,7 +280,10 @@ export function createCompanionCall({
       if (raw.length > 512 || ++controls > 20) return fail(INVALID);
       const msg = JSON.parse(raw.toString("utf8"));
       if (msg?.type === "stop") return finish();
-      if (phase === "start" && msg?.type === "start") return void start(msg).catch(() => fail("无法接通，请检查订阅与语音设置"));
+      if (phase === "start" && msg?.type === "start") {
+        if (Object.keys(msg).some(k => !["type", "ticket", "mode"].includes(k))) return fail(INVALID);
+        return void start(msg).catch(() => fail("无法接通，请检查订阅与语音设置"));
+      }
       if (phase !== "live") return fail(INVALID);
       if (msg?.type === "mute" && typeof msg.value === "boolean") {
         muted = msg.value;

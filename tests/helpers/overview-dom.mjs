@@ -4,7 +4,7 @@ import vm from "node:vm";
 import { parseHTML } from "linkedom";
 import { notReady } from "../../public/api.js";
 import { renderHostHealth } from "../../public/monitoring.js";
-import { todayMoodLine } from "../../public/today-mood.js";
+import * as shell from "../../public/rd/shell.js";
 
 const app = readFileSync(new URL("../../public/app.js", import.meta.url), "utf8");
 const overview = app.slice(app.indexOf("VIEWS.overview = "), app.indexOf("let sessCache ="));
@@ -14,6 +14,7 @@ export async function mountOverview(mem, firstHealth, { api = {}, renderers = {}
   const { document } = parseHTML("<html><body><main></main></body></html>");
   const root = document.querySelector("main");
   const timers = new Map();
+  let now = Date.now();
   const views = {};
   let health = firstHealth;
   const fixtures = {
@@ -28,12 +29,13 @@ export async function mountOverview(mem, firstHealth, { api = {}, renderers = {}
   vm.runInNewContext(linkCards + "\n" + overview, {
     VIEWS: views, current: "overview", api: fixtures, notReady, renderHostHealth,
     $: (selector, parent = root) => parent.querySelector(selector),
-    paint: (parent, html) => { parent.innerHTML = html; },
+    paint: (parent, html) => { parent.innerHTML = html; return parent.firstElementChild; },
     viewInterval: (_parent, callback, interval) => timers.set(interval, [...(timers.get(interval) || []), callback]),
     bytes: n => n == null ? "—" : `${n} B`, fmtTime: n => n ? String(n) : "",
     dur: () => "", esc: String, pill: text => `<span>${text}</span>`,
     ic: () => "", top: () => "", renderServerStatusCard: () => "", renderSub2apiStatusCard: () => "",
-    todayMoodLine,
+    rd: { ...shell, paintArt: () => {}, gatewayHero: () => "" }, latency: () => {}, mountMoodCard: () => {},
+    Date: class extends Date { static now() { return now; } },
     pick: () => undefined, stateOf: () => ["未知", ""], barCls: () => "", scrub: String,
     ...renderers,
   });
@@ -46,7 +48,8 @@ export async function mountOverview(mem, firstHealth, { api = {}, renderers = {}
       for (const cb of timers.get(15_000) || []) await cb();
       await settle();
     },
-    async pollLink() {
+    async pollLink(elapsed = 30_000) {
+      now += elapsed;
       for (const cb of timers.get(30_000) || []) await cb();
       await settle();
     },

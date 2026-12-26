@@ -93,7 +93,7 @@ function sprite(size) {
   return { at, mirror, dot, box, path, poly, stamp, finish };
 }
 
-function face(p, outfit, action, blink, beat) {
+function face(p, outfit, action, blink, beat, shutL = false, shutR = false) {
   const { mirror, dot, box, path, poly, stamp } = p;
   const [main, fold, edge, tint] = colors[outfit];
   // Rounded crown underneath two tufted ears.
@@ -123,7 +123,8 @@ function face(p, outfit, action, blink, beat) {
   });
   const happy = action === "pet" || (action === "play" && beat % 2);
   mirror(sign => {
-    if (action === "sleep" || blink) {
+    const shut = sign === -1 ? shutL : shutR;
+    if (action === "sleep" || blink || shut) {
       path(ink,4,34, 6,35, 10,35, 13,33, 14,33);
       if (action === "sleep") path(line,5,35, 8,36, 11,35);
     } else if (happy) {
@@ -353,19 +354,19 @@ function asleep(p, outfit, beat, sway) {
 }
 
 function renderPose(ctx, options, portrait) {
-  const { frame = 0, action = "idle" } = options;
+  const { frame = 0, action = "idle", shutL = false, shutR = false } = options;
   const outfit = Object.hasOwn(colors,options.outfit) ? options.outfit : "pink";
   const t = Number.isFinite(frame) ? Math.max(0,frame) : 0;
   const beat = Math.floor(t * 3) % 8;
   const blink = action !== "sleep" && t % 4.1 > 3.85 && t % 4.1 < 4.03;
   const phase = portrait ? (action === "play" || action === "feed" ? beat % 2 : 0) : beat;
-  const key = [portrait,action,outfit,phase,blink].join("/");
+  const key = [portrait,action,outfit,phase,blink,shutL,shutR].join("/");
   if (sheet.has(key)) return sheet.get(key);
   const p = sprite(portrait ? 48 : 96);
   const sway = [0,1,2,1,0,-1,-2,-1][beat];
   const lift = action === "play" ? -(beat % 2) * 2 : +(beat > 3);
   if (portrait) {
-    face(p,outfit,action,blink,beat);
+    face(p,outfit,action,blink,beat,shutL,shutR);
   } else if (action === "sleep") {
     asleep(p,outfit,beat,sway);
   } else {

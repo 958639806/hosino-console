@@ -42,7 +42,7 @@ function parse(text,kind,addressed,playing) {
   if (turn) return {move:turn[1]};
 }
 
-export function planRps({text,now,state:previous,kind,addressed,enabled,tracking=enabled,random=Math.random}={}) {
+export function planRps({text,now,state:previous,kind,addressed,enabled,tracking=enabled,random=Math.random,admitStart}={}) {
   const state = snapshot(previous,now);
   const skip = () => ({state,hints:[],matched:false});
   if (!time(now) || !on(enabled) || !on(tracking) || (kind!=="group" && kind!=="private")) return skip();
@@ -56,6 +56,8 @@ export function planRps({text,now,state:previous,kind,addressed,enabled,tracking
     const facts = rpsFacts(state,now);
     return reply(state,4,facts.score ? `你的猜拳战绩是 ${facts.score}。` : "咱俩还没分过胜负。说「猜拳，我出石头」就能开局。");
   }
+  // Admit a match once. Follow-up moves have their own three-minute deadline.
+  if (!state.match && admitStart && !admitStart()) return skip();
   const m = state.match || {you:0,hoshino:0};
   if (intent.action==="start") {
     state.match = {...m,at:now};

@@ -86,8 +86,8 @@ systemctl --user restart openclaw-gateway
 装完以后：
 
 - 外部服务的 key 只从环境变量或 OpenClaw 自己的 secret store 读：`FISH_API_KEY`（Fish 语音）、`ARK_API_KEY`（豆包生图，`doubao_draw.py`）、`XIAOMI_MIMO_API_KEY`（MiMo 语音，存在 secret store 里）。生表情包用的 Grok 中转从 `openclaw.json` 的 `stringai_grok` provider 读。
-- 语音合成和音色库试听固定使用 Fish `s3-pro-free`。配置 `FISH_API_KEY` 和 `FISH_REFERENCE_ID`，或在语音合成页选择音色。限流和失败时不转到付费引擎。免费版有[公平使用限制](https://docs.fish.audio/developer-guide/models-pricing/pricing-and-rate-limits)，不提供低延迟模式。
-- 升级时到「语音 → 合成」检查模型，出现配置不一致提示时点「同步免费版设置」。启用受控媒体的部署需要同时更新脚本校验摘要。使用旧脚本时，配置缺失仍可能触发旧默认值。
+- 此目录的日常合成模板和控制台的音色库试听固定使用 Fish `s3-pro-free`。配置 `FISH_API_KEY` 和 `FISH_REFERENCE_ID`，或在语音合成页选择音色。限流和失败时停止。免费版有[公平使用限制](https://docs.fish.audio/developer-guide/models-pricing/pricing-and-rate-limits)。需要付费合成时，另见 [QQ 日常语音可选补丁](../qq-voice-2026.12.3/README.md)和[网页普通通话](../companion-2026.12.3/README.md)。
+- 升级时到「语音 → 合成」检查日常配置，并核对正在执行的脚本版本。网页不会替你切换模型或回退引擎。启用受控媒体时，同步核对工作区脚本的校验摘要。
 - `qq-group-followup-gate` 的 `controlledMediaJobs`（受控生图/语音任务）依赖核心补丁里的 `QQ-CONTROLLED-MEDIA-EXEC-BRIDGE`。没打核心全量补丁就别开这一项（示例配置里没有写）。
 - 以后升级 OpenClaw 或 qqbot，这些补丁会被覆盖（插件和脚本不会）。升级前先回滚，确认新版本有对应的补丁包再升。
 

@@ -1,7 +1,7 @@
-import { ic } from "./icons.js?v=2026.12.8.2-keyline";
-import { drawRoom } from "./nook-room.js?v=2026.12.13.1-nook";
-import { drawCat, drawPortrait } from "./nook-cat.js?v=2026.12.13.1-nook";
-import { pixel } from "./nook-pixels.js?v=2026.12.13.1-nook";
+import { ic } from "./icons.js?v=2026.12.26";
+import { drawRoom } from "./nook-room.js?v=2026.12.26";
+import { drawCat, drawPortrait } from "./nook-cat.js?v=2026.12.26";
+import { pixel } from "./nook-pixels.js?v=2026.12.26";
 
 const periods = { morning: "清晨", day: "白天", dusk: "黄昏", night: "夜晚" };
 const outfits = { pink: "樱花粉", blue: "晴空蓝", mint: "薄荷绿" };
@@ -41,7 +41,7 @@ const buttonFace = id => `${pixel(id)}<span>${labels[id]}</span>`;
 function layout(dark) {
   return `<div class="view nk">
     <header class="nk-head">
-      <a href="#/more" aria-label="返回更多" class="nk-back">${ic("back")}</a>
+      <a href="#/hoshino" aria-label="返回星野" class="nk-back">${ic("back")}</a>
       <h1>${pixel("house")}星野の小窝</h1>
       <time class="nk-clock" title="新加坡时间"></time>
       <button class="nk-theme" aria-label="切换深浅色" data-act="theme">${ic(dark ? "sun" : "moon")}</button>

@@ -2,7 +2,7 @@
 // Topic fences invalidate old evidence immediately, including in-flight turns.
 import fs from "node:fs";
 import path from "node:path";
-import { hash, readConfig, readFile, writeFile, privateEnabled } from "./conversation-lab.mjs";
+import { hash, readConfig, readFile, writeFile, privateEnabled, privateScopeStatus } from "./conversation-lab.mjs";
 import { TOPICS, topicsIn, observeOpinion, validOpinionState, opinionHint, listOpinions } from "./conversation-opinions.mjs";
 
 export const POLICY_FILE = "opinion-settings.json", RECORD_FILE = "opinion-evidence.json";
@@ -45,10 +45,30 @@ export function opinionsInstalled(configFile,fallback) {
 export function createOpinionService({dir,installed=()=>false,humanlike=()=>({}),now=Date.now}) {
   function view(cfg=policy(dir)) {
     const lab=readConfig(dir), h=humanlike(), state=evidence(dir,cfg,lab);
-    const enabledLab=lab.settings.enabled && lab.settings.private &&
-      Object.values(lab.settings.features).some(f=>f.enabled && f.probability>0);
-    return {revision:cfg.revision,enabled:cfg.enabled,paused:cfg.paused,installed:installed(),
-      lab:enabledLab,privateEnabled:h?.enabled===true && privateEnabled(h) && h.perGroup?.["private:owner"]?.enabled!==false,
+    const privateKeys=Object.entries(lab.settings.features)
+      .filter(([key,f])=>key!=="selective" && key!=="audience" && f.enabled && f.probability>0)
+      .map(([key])=>key);
+    let enabledLab=lab.settings.enabled && lab.settings.private && privateKeys.length>0;
+    const moduleReady=installed();
+    const common=h?.enabled===true && privateEnabled(h) && h.perGroup?.["private:owner"]?.enabled!==false;
+    // Report only a reason, never a sender ID, relationship record or opt-out list.
+    let reason=null;
+    if (!moduleReady) reason="module";
+    else if (!common) reason="private";
+    else if (!enabledLab) reason="lab";
+    else {
+      try {
+        const scope=privateScopeStatus(dir,h,lab);
+        enabledLab=privateKeys.some(k=>!scope.privateBlockedFeatures.includes(k));
+        if (scope.privateOptOut===true) reason="optOut";
+        else if (scope.privateBlocked || scope.privateBlockedFeatures?.includes("opinion")) reason="excluded";
+        else if (!enabledLab) reason="lab";
+        else if (cfg.paused.length===keys.size) reason="topics";
+        else if (scope.privateOptOut===null) reason="unknown";
+      } catch { reason="unknown"; }
+    }
+    return {revision:cfg.revision,enabled:cfg.enabled,paused:cfg.paused,installed:moduleReady,
+      lab:enabledLab,privateEnabled:common,reason,available:cfg.enabled && reason==="unknown" ? null : cfg.enabled && !reason,
       items:listOpinions(state,now()),topics:TOPICS};
   }
   function change(b) {

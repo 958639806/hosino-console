@@ -71,8 +71,11 @@ export function createConversationRuntime({dir,owner,getFun=()=>null,getPc=()=>n
   let stopped=false, observed, dirty=false, flushTimer;
   const local=name=>path.join(dir,name);
   const idFor=(a,sk,user)=>hash(tuple(a,sk,user));
-  const policy=(f,who,at)=>f.enabled && f.probability>0 && (!who.used?.[f.key] || at-who.used[f.key]>=f.cooldownMin*MIN) &&
-    (f.probability===100 || random()*100<f.probability);
+  function ready(scope,key) {
+    const f=scope.settings.features[key], p=history().people[scope.id];
+    const at=p?.epoch===scope.epoch ? p.used?.[key] : undefined;
+    return f.enabled && f.probability>0 && (at==null || now()-at>=f.cooldownMin*MIN);
+  }
   function flush() {
     clearTimeout(flushTimer); flushTimer=null;
     if (!dirty) return;
@@ -94,16 +97,17 @@ export function createConversationRuntime({dir,owner,getFun=()=>null,getPc=()=>n
     s.recent=s.recent.filter(e=>e.id!==id && !!s.people[e.id]);
     return s.people[id]={group,alias:hash(user),epoch,at:now(),state:{},inferred:"new",used:{}};
   }
-  function mark(scope,key,reason) {
+  function mark(scope,key,reason,startCooldown=true) {
     const p=profile(scope),at=now();
-    p.used ||= {}; p.used[key]=p.at=at;
+    p.at=at;
+    if (startCooldown) (p.used ||= {})[key]=at;
     observed.recent.unshift({id:scope.id,epoch:scope.epoch,key,at,reason});
     observed.recent.length=Math.min(observed.recent.length,32);
     modified();
   }
   function roll(scope,key) {
-    const p=history().people[scope.id];
-    return policy({...scope.settings.features[key],key},p?.epoch===scope.epoch?p:{},now());
+    const f=scope.settings.features[key];
+    return ready(scope,key) && (f.probability===100 || random()*100<f.probability);
   }
   function allowed(a,sk,sender,text) {
     if (stopped || !valid(a) || !hex(sender) || !hex(owner) || !fs.existsSync(local(LAB))) return;
@@ -111,8 +115,7 @@ export function createConversationRuntime({dir,owner,getFun=()=>null,getPc=()=>n
     const kind=group?"group":"private";
     if (!group && (sk!==MAIN || !isOwner)) return;
     const cfg=config(LAB,()=>readConfig(dir)), settings=cfg.settings;
-    if (!settings.enabled || !keys.some(k=>settings.features[k].enabled && settings.features[k].probability>0) ||
-        (group ? !settings.groups.includes(group) : !settings.private)) return;
+    if (!settings.enabled || (group ? !settings.groups.includes(group) : !settings.private)) return;
     const id=idFor(a,sk,user), custom=cfg.overrides[id];
     if (custom?.optOut) return;
     const h=config("humanlike.json",()=>readFile(local("humanlike.json"),{}));
@@ -120,8 +123,14 @@ export function createConversationRuntime({dir,owner,getFun=()=>null,getPc=()=>n
     if (h.enabled!==true || !group && !privateEnabled(h)) return;
     const gk=group?"group:"+group.toLowerCase():"private:owner";
     const control=h.perGroup?.[gk], mem=getFun()?._mem;
-    if (control?.enabled===false || mem?.kill?.get(gk)>now() || mem?.tech?.get(gk)>now() ||
-        !group && getPc()?._mem?.techUntil>now()) return;
+    // The lab dispatches before the other plugins can clear a previous technical window.
+    const techEnabled=h.techMode?.enabled!==false;
+    const privateTech=!group && h.c2c?.enabled===true && h.c2c?.respectTechMode!==false && getPc()?._mem;
+    if (control?.enabled===false || mem?.kill?.get(gk)>now() || techEnabled &&
+        (h.techMode?.stickyMin!==0 && (mem?.tech?.get(gk)>now() || privateTech?.techUntil>now()) ||
+         privateTech?.techOnce ||
+         // Group dispatch marks code-like text after lab.dispatch. Read that exact turn before fun.hint drains it.
+         group && h.techMode?.stickyMin===0 && mem?.recent?.get(sk)?.some(r=>r.tech===true && r.pid===user && r.text===text))) return;
     const self=getFun()?._state?.() || readFile(local("gate-state.json"),{});
     const out=self.selfOptOut?.[user] || [];
     if (out.includes("hl:all") || out.includes("fun:all") || [h,f].some(o=>[user,user.toLowerCase()].some(k=>o.optOut?.[k]?.includes("all"))) ||
@@ -132,10 +141,13 @@ export function createConversationRuntime({dir,owner,getFun=()=>null,getPc=()=>n
         h.techMode?.keywords?.some(k=>k && norm(text).includes(norm(k))) ||
         h.sensitive?.topics?.some(k=>k && norm(text).includes(norm(k)))) return;
     const blocked=new Set();
+    if (group) blocked.add("nook");
+    else { blocked.add("selective"); blocked.add("audience"); }
     if (control?.opinion===false || h.optOut?.[user]?.includes("opinion") || out.includes("hl:opinion")) blocked.add("opinion");
     for (const [key,legacy] of [["emotion","mood"],["recall","followup"],["story","followup"],["relationship","favourTone"],["nook","lifeDay"]]) {
       if (control?.[legacy]===false || h.optOut?.[user]?.includes(legacy) || out.includes("hl:"+legacy)) blocked.add(key);
     }
+    if (!keys.some(k=>!blocked.has(k) && settings.features[k].enabled && settings.features[k].probability>0)) return;
     return {id,user,group,kind,owner:isOwner,epoch:custom?.epoch||0,relationship:custom?.relationship||"auto",
       settings,blocked,revision:cfg.revision,lifeEpoch:cfg.lifeEpoch,merge:h.c2c?.enabled===true && h.c2cMerge?.enabled===true};
   }
@@ -150,13 +162,15 @@ export function createConversationRuntime({dir,owner,getFun=()=>null,getPc=()=>n
     if (seen.some(x=>x.id===fingerprint)) return {handled:true};
     // A deliberate score reset is never a game of chance. The parser still requires the entire command.
     const reset=text.includes("清空猜拳战绩");
+    let opening=false;
     const result=planRps({text,now:stamp,state:p?.rps,kind:scope.kind,addressed:target==="self",
-      enabled:reset || roll(scope,"rps"),tracking:true,random});
+      enabled:reset || scope.settings.features.rps.probability>0,tracking:true,random,
+      admitStart:()=>{opening=roll(scope,"rps");return opening;}});
     if (!result.matched || !result.reply) return;
     const person=profile(scope);
     person.rps=result.state;
     person.rounds=[{at:stamp,id:fingerprint},...seen].slice(0,8);
-    mark(scope,"rps",result.hints[0].reason);
+    mark(scope,"rps",result.hints[0].reason,opening);
     // Only an inbound command produces a reply. Retries of the same transport ID cannot score again.
     safely(flush);
     return {handled:true,text:result.reply};
@@ -382,7 +396,15 @@ export function createConversationRuntime({dir,owner,getFun=()=>null,getPc=()=>n
     }
     row.delivered=true;
     if (row.style && eligible(row) && !outputStarted.get(row.k)) {
-      if (cleaned!==b.text && cleaned && /[。！!~～…]$/.test(cleaned)) return {payload:{...b,text:cleaned}};
+      if (cleaned!==b.text && cleaned && /[。！!~～…]$/.test(cleaned)) {
+        // A higher-priority hint can displace style at prompt time. Only consume
+        // its cooldown here if this final response actually needs the cleanup.
+        if (!row.picked?.includes("style")) {
+          if (!ready(row.scope,"style")) return;
+          mark(row.scope,"style","日常闲聊");
+        }
+        return {payload:{...b,text:cleaned}};
+      }
     }
   }
   function sent(e,c) {

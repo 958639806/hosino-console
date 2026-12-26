@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import { parseHTML } from "linkedom";
+import { sessionBrowser } from "./helpers/session-browser.mjs";
 
 const source = name => readFileSync(new URL("../" + name, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const app = source("public/app.js"), server = source("server.mjs");
@@ -18,11 +19,12 @@ const setup = between(app, "const cxDrafts =", "VIEWS.sessions =") +
   "function attach(key, v, root, ta, form, loadHist) {\n" +
   'const asbot = $("#asbot", root), deliverC = $("#deliver", root), msgs = $("#msgs", root), abortB = $("#abort", root), wide = true, sess = {key}; let lastSig = "";\n' +
   'const draft = cxComposer(key, v, root, ta, form), tray = draft.tray;\n' +
-  between(app, "  draft.ready = true;", '  root.addEventListener("click", e => { const b = e.target.closest("[data-x]"); if (!b) return; if (b.dataset.x === "menu")') +
+  between(app, "  const composing=guardComposition(ta,form);", '  root.addEventListener("click", e => { const b = e.target.closest("[data-x]"); if (!b) return; if (b.dataset.x === "menu")') +
   "\nreturn draft; }\n({attach, cxDrafts, cxSessionList})";
 
-function fixture() {
-  const { document, Event } = parseHTML("<html><body></body></html>");
+function fixture(storage) {
+  const { document, Event, window } = parseHTML("<html><body></body></html>");
+  const browser = sessionBrowser(window, { storage, wide: true });
   const notices = [], calls = [], uploads = [];
   const api = {
     send: async (...args) => calls.push(args), qqSend: async (...args) => calls.push(args),
@@ -34,6 +36,7 @@ function fixture() {
     abort: async () => ({ aborted: false }),
   };
   const ctx = vm.createContext({
+    ...browser.globals, chatDesktop: browser.media,
     api, document, crypto, toast: t => notices.push(t), $: (s, root) => root.querySelector(s),
     ic: () => "", fileIcon: () => "", bytes: String, esc: String, notReady: () => false,
     qqDestResolved: () => true, qqDest: () => "fixture", confirmDialog: async () => true,
@@ -53,14 +56,16 @@ function fixture() {
     return {
       draft, q, ta, submit,
       type: text => { ta.value = text; ta.dispatchEvent(new Event("input")); },
-      enter: () => ta.dispatchEvent(Object.assign(new Event("keydown"), { key: "Enter" })),
+      enter: init => ta.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Enter", ...init })),
+      emit: type => ta.dispatchEvent(new Event(type)),
       add: async name => {
         await draft.tray.add([{ name, size: 18, type: "text/plain" }]);
         await new Promise(resolve => setImmediate(resolve));
       },
     };
   }
-  return { open, api, notices, calls, uploads, ctx, ...handlers };
+  return { open, api, notices, calls, uploads, ctx, ...handlers, storage: browser.storage,
+    pagehide: () => window.dispatchEvent(new Event("pagehide")), setWide: browser.setWide };
 }
 
 test("an outstanding send blocks keyboard and form repeats, but not a newer draft or attachment", async () => {
@@ -151,6 +156,87 @@ test("QQ direct delivery remains a separate confirmation, with a single submit a
   assert.equal(calls.length, 1); assert.ok(calls[0][2]);
   c.type("unsent"); ack.resolve({}); await first;
   assert.equal(c.ta.value, "unsent"); assert.equal(c.q("#asbot").checked, false);
+});
+
+test("IME confirmation, Shift+Enter, repeat and narrow-screen Enter never send the draft", async () => {
+  const { open, calls, setWide } = fixture();
+  const c = open();
+  c.emit("compositionstart");
+  c.type("候选");
+  c.enter();
+  await c.submit();
+  c.emit("compositionend");
+  c.enter();
+  await c.submit();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  c.enter({ isComposing: true });
+  c.enter({ keyCode: 229 });
+  c.enter({ repeat: true });
+  c.enter({ shiftKey: true });
+  setWide(false);
+  c.enter();
+  assert.equal(calls.length, 0);
+  assert.equal(c.ta.value, "候选");
+  setWide(true);
+  c.enter();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].slice(0, 2), ["A", "候选"]);
+  assert.equal(c.ta.value, "");
+});
+
+test("pagehide flushes distinct session drafts; reload restores only text and successful send erases only its own key", async () => {
+  const first = fixture();
+  first.storage.set("other-view", "keep");
+  const a = first.open("A");
+  a.type("message A");
+  await a.add("pending.txt");
+  a.q("#deliver").checked = true;
+  const b = first.open("B");
+  b.type("message B");
+  b.q("#asbot").checked = true;
+  first.pagehide();
+  assert.equal(first.ctx.hasDrafts(), true);
+
+  // A fresh document shares only sessionStorage with the original tab.
+  const next = fixture(first.storage);
+  const again = next.open("B");
+  assert.equal(again.ta.value, "message B");
+  assert.ok(!again.q("#asbot").checked && !again.q("#deliver").checked);
+  const restored = next.open("A");
+  assert.equal(restored.ta.value, "message A");
+  assert.equal(restored.draft.tray.count(), 0);
+  assert.ok(!restored.q("#deliver").checked);
+  assert.deepEqual(next.uploads, []);
+  await restored.submit();
+  assert.equal(next.calls.length, 1);
+  assert.equal(next.ctx.readDraft("A"), "");
+  assert.equal(next.ctx.readDraft("B"), "message B");
+  again.type("detached form");
+  await again.submit();
+  assert.equal(next.calls.length, 1);
+  next.ctx.clearDrafts();
+  next.pagehide();
+  assert.equal(next.ctx.hasDrafts(), false);
+  assert.equal(next.storage.get("other-view"), "keep");
+});
+
+test("a delayed direct-send confirmation is cancelled when the active session changes", async () => {
+  const { open, ctx, calls, pagehide } = fixture();
+  const decision = Promise.withResolvers();
+  ctx.confirmDialog = () => decision.promise;
+  const a = open("A");
+  a.type("do not send"); a.q("#asbot").checked = true;
+  const pending = a.submit();
+  const b = open("B");
+  b.type("keep this");
+  decision.resolve(true);
+  await pending;
+  assert.equal(calls.length, 0);
+  assert.equal(b.ta.value, "keep this");
+  assert.equal(open("A").ta.value, "do not send");
+  pagehide();
+  assert.equal(ctx.readDraft("B"), "keep this");
 });
 
 test("gateway delivery IDs separate destinations and batches, with legacy requests still accepted", () => {

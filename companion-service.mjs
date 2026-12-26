@@ -44,6 +44,7 @@ export function createCompanionService({
     getPersona: () => env.HS_COMPANION_PERSONA?.trim().slice(0, 1500) ||
       "你是星野，正在和主人一对一通话。说话亲近，偶尔俏皮，有自己的主见。认真听对方说什么，不捏造线下经历或没听过的往事。",
     subscriptionReady: subscription.available, generate: subscription.text,
+    normalTtsModel: env.HS_CALL_TTS_MODEL?.trim() || "s3-pro-free",
     dailyLimitSeconds: count(env.HS_LIVE_DAILY_SECONDS, 1800, 1800),
   });
   async function handle(req, url, body) {

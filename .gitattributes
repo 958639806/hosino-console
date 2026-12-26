@@ -1,9 +1,9 @@
-# Preserve historical research/fixtures in git, but exclude them from source exports.
+# Local diagnostic artifacts must stay out of release archives.
 staging/ export-ignore
 mock/ export-ignore
 screens/ export-ignore
 # Historical shape probes/research can contain old private fixture identities.
-# Keep them browsable in existing git history/tree, not in newly downloaded exports.
+# Also exclude older paths if they reappear.
 REAL_SHAPES.md export-ignore
 API.md export-ignore
 toolfp/ export-ignore
@@ -14,3 +14,10 @@ docs/USAGE-DETAIL-CONTRACT.md -export-ignore
 docs/ICONS.md -export-ignore
 docs/icons/ -export-ignore
 docs/companion/ -export-ignore
+docs/tour/ -export-ignore
+docs/UPGRADE-2026.12.26.md -export-ignore
+# Patch manifests are verified against the shipped LF files, including on Windows.
+patches/qq-conversation-2026.12.3/** text eol=lf
+patches/qq-voice-2026.12.3/** text eol=lf
+patches/companion-2026.12.3/** text eol=lf
+bump-version.sh text eol=lf

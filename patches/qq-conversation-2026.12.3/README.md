@@ -1,10 +1,26 @@
 # QQ 拟人化实验室 · OpenClaw 2026.12.3
 
-本目录是特定 QQ 连接器与跟进插件的增量适配。控制台和网关分别加载代码，单独更新网页不会使 QQ 端生效。默认关闭，不启动心跳、不主动发消息、不增加模型调用。没有用户会话、网关配置或完整第三方安装包。
+本目录适配特定版本的 QQ 连接器和跟进插件。控制台和网关分别加载代码，单独更新网页不会使 QQ 端的修复生效。实验室默认关闭。准备工具只处理本机文件，不启动心跳、不发送 QQ 消息或调用模型。包内不含用户会话、网关配置或完整的第三方安装包。
+
+## 本次升级
+
+| 当前环境 | 操作 | 输出 |
+| --- | --- | --- |
+| 已装 2026.12.3 版实验室、16 项行为及独立观点，符合上版模块摘要 | [更新已安装的插件](#更新已安装的插件) | 4 个插件模块，不替换连接器或插件入口 |
+| 具备原先指定的 2026.12.3 跟进插件和 QQ 连接器基线，还没有实验室 | [首次生成网关文件](#首次生成网关文件) | 11 份插件文件及 1 份连接器文件 |
+| 只使用本仓库附带的 2026.9.8 公开模板 | [更新旧版模板](#更新旧版模板) | 仅常规拟人化及私聊陪伴两个模板 |
+
+新版按配置文件变化重新读取开关、词典和追问记录。技术模式设为 0 分钟只影响当轮。关闭私聊陪伴或退出相应功能后，不会用旧的待办继续追问。群聊主动搭话概率、每群每日上限或私聊主动每日上限设为 0，会拦下已排队但尚未取走的提示。已经发出的消息或已经交给模型的请求不在撤销范围内。
+
+本目录的 `SHA256SUMS` 按 LF 换行计算。下载发布包后可在本目录执行 `sha256sum -c SHA256SUMS`。Windows 工作树可能自动转换换行，从仓库根目录运行 `node --test tests/qq-persona-patch.test.mjs` 可以按相同规则核对模块和测试模板。候选目录中的 `manifest.json` 另按实际输入和输出文件的原始字节计算。
+
+实验室区分私聊和群聊行为，概率和冷却按实际触发判断。猜拳仅在开局时抽样，局内出拳沿用原有的三分钟时限。旧版的运行模块和猜拳模块需一并更新。
 
 ## 如何使用
 
-在「性格 → 拟人化实验室」选择主人私聊和需要参加的群。群聊白名单为空时没有群会参加。原拟人化总开关要打开，主人私聊还需要原设置中的私聊陪伴或私聊拟人化。网关读取配置后才会处理符合条件的用户消息。每一项都可独立设置开关、触发概率、冷却时间。已安装、最近观察到事件、功能判断和 QQ 实际送达是不同状态。
+在「性格与对话 → 拟人化实验室」选择主人私聊和需要参加的群。确认选群后，还要在主面板点击「保存设置」。群聊白名单为空时没有群会参加。原拟人化总开关要打开，主人私聊还需开启私聊陪伴或私聊拟人化。网关读取配置后才会处理符合条件的用户消息。每一项都可独立设置开关、触发概率、冷却时间。已安装、最近观察到事件、功能判断和 QQ 实际送达是不同状态。
+
+「少插话」和「围观接梗」仅适用于群聊，「小窝联动」仅适用于主人私聊。因此，16 项全选时，主人私聊最多可用 14 项，任一群最多可用 15 项。退出、单群暂停、概率为零及上级开关还会进一步缩小范围。
 
 | 行为 | 生效条件 |
 | --- | --- |
@@ -41,9 +57,36 @@
 
 控制台写入 `opinion-settings.json`，网关单独写入 `opinion-evidence.json`。每话题最多保留 12 个有记录的日子，仅含时间、倾向、预定义的原因类别和去重摘要，另有会话摘要及重置版本。暂停只停止学习和引用。忘记会立即使对应旧记录失效，网关下次接受新记录时清理旧数据，不会删除聊天或修改记忆库。没有开关文件时不会自动启用。
 
-已装 16 项版的环境只需同步跟进插件中的 `conversation-runtime.mjs`、`conversation-opinions.mjs`、`opinion-store.mjs` 及对应网页更新。确认实际加载路径，避免用旧版整包覆盖现有连接器。若当前环境对插件做完整性核验，要更新受影响文件清单并验收新进程。控制台上的安装检测只能证明文件存在。
+确认实际加载路径，避免用旧版整包覆盖现有连接器。若当前环境对插件做完整性核验，要更新受影响文件清单并验收新进程。控制台上的安装检测只能证明文件存在。
 
-### 本机生成网关文件
+### 更新已安装的插件
+
+从仓库根目录执行。所有命令中的 `LOCAL_GATE`、`LOCAL_INPUT` 等均指开发机上的本地文件路径。输出目录必须不存在，父目录需已存在且仅供维护者使用。不要在运行中的网关目录运行准备工具。下面三条路线只能按适用版本选择，不能叠加。
+
+```sh
+node --test tests/qq-persona-patch.test.mjs tests/qq-conversation*.test.mjs
+node patches/qq-conversation-2026.12.3/upgrade.mjs --installed LOCAL_GATE NEW_LOCAL_OUTPUT
+```
+
+将已安装插件的 10 个原模块直接放在 `LOCAL_GATE` 下。需要 `fun-context.mjs`、`private-companion.mjs`、`opinion-store.mjs`，以及 `conversation-` 开头的 `runtime`、`rps`、`policy`、`etiquette`、`lab`、`social`、`opinions` 七个 `.mjs` 文件。
+
+工具核对原模块 SHA-256，仅在通过后生成 `gate/fun-context.mjs`、`gate/private-companion.mjs`、`gate/conversation-runtime.mjs` 和 `gate/conversation-rps.mjs`。输入摘要按 LF 换行核对，`manifest.json` 另记原始字节与实际输出的摘要。不会改动原件、用户偏好、插件入口或连接器。此前已启用的心跳仍沿用安装者的设置。
+
+未修改的 npm 发行版、只有前 8 项行为的旧版以及自行改动过的安装，均不保证匹配这些摘要。若校验失败，停止替换并对照 [逐段修改](persona-hunks.mjs) 和 [运行模块](conversation-runtime.mjs) 在本机适配，保留自己的权限、身份映射和入口。不要直接把本机个性化文件或输出目录提交到仓库。
+
+### 更新旧版模板
+
+此路线只针对仓库内尚未填入身份信息的 2026.9.8 模板，方便在独立开发机验证常规拟人化、私聊陪伴及待执行心跳修复。它不安装 2026.12.3 的实验室、独立观点或连接器钩子。
+
+```sh
+node patches/qq-conversation-2026.12.3/upgrade.mjs --legacy-templates patches/openclaw/plugins/qq-group-followup-gate NEW_TEMPLATE_OUTPUT
+node --check NEW_TEMPLATE_OUTPUT/gate/fun-context.mjs
+node --check NEW_TEMPLATE_OUTPUT/gate/private-companion.mjs
+```
+
+输出仍是包含 `__HS_*__` 占位符的两个模板。按 [旧版基础配套](../openclaw/README.md) 准备私有身份文件。在本机对候选文件运行 `python3 patches/openclaw/tools/configure.py --ids LOCAL_IDS.json NEW_TEMPLATE_OUTPUT/gate`，核对替换后的内容及摘要，再由维护者按旧版插件位置更新对应两份文件。旧版标准安装器本身仍使用原模板，重新运行它时须复核这两份增量。切勿把尚未替换的占位符部署到服务中。
+
+### 首次生成网关文件
 
 只在独立开发环境操作。先核对正在使用的版本和实际插件目录。将本机已授权的原始文件按下表放到一个受保护的本机目录，禁止把含私有配置的原件、合成后的个性化文件或运行数据提交到公开仓库。
 
@@ -55,7 +98,7 @@
 `prepare.mjs` 先校验关键文件内容哈希，遇到不同基线就停止。它只在一个新本机目录生成候选文件，不更改输入或安装服务。从仓库根目录运行以下命令，替换最后两个参数为本机路径。
 
 ```sh
-node --test tests/*conversation*.test.mjs tests/opinion-store.test.mjs tests/memory*.test.mjs
+node --test tests/*conversation*.test.mjs tests/qq-persona-patch.test.mjs tests/opinion-store.test.mjs tests/memory*.test.mjs
 node patches/qq-conversation-2026.12.3/prepare.mjs LOCAL_INPUT NEW_LOCAL_OUTPUT
 node --import ./tests/helpers/network-guard.mjs patches/qq-conversation-2026.12.3/verify-local.mjs LOCAL_INPUT NEW_LOCAL_OUTPUT
 ```

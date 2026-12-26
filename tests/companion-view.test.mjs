@@ -206,3 +206,20 @@ test("unavailable services, quota, untrusted photo IDs and arbitrary avatar URLs
   assert.equal(f.q("[onerror]"),null);
   assert.doesNotMatch(f.root.innerHTML,/\/priv/);
 });
+
+test("paid disclosure, shared voice shortcut and consent track the actual normal channel", async t => {
+  for (const [ttsModel,paid] of [["drama-3",true],["s3-pro-free",false]]) {
+    const args=[];
+    const f=demo(t,{canAdjustVoice:true,makeCall:()=>({start:async(...a)=>{args.push(a);return true;},stop(){}})});
+    f.status.normal.ttsModel=ttsModel;
+    await f.mount();
+    assert.equal(f.act("voice-settings").getAttribute("href"),"#/voice#tts/voice");
+    assert.match(f.q(".cp-billing b").textContent,paid?/Drama 3.*计费/:/免费/);
+    await f.click("dial");
+    assert.match(f.prompts[0].body,paid?/Drama 3.*按量计费/:/合成免费/);
+    assert.deepEqual(args,[["normal",paid?{normalTtsFeeConfirmed:true}:undefined]]);
+    assert.equal(f.act("voice-settings").getAttribute("href"),null);
+  }
+  const guest=demo(t);
+  await guest.mount();assert.equal(guest.act("voice-settings"),null);
+});

@@ -6,7 +6,8 @@ export async function startHarness({rootDir,stateDir,load}){
  const{makeSameOrigin}=await import(pathToFileURL(path.join(rootDir,'five-features.mjs')));
  const service=createUsageService({load:load||(()=>loadUsageEstimate({stateDir,days:30}))});
  const sessions=new Map(),sid='1'.repeat(64);sessions.set(sid,Date.now()+60000);
- const context=vm.createContext({URL,fs,path,PUB:path.join(rootDir,'public'),sessions,usageEstimateService:service,sameOrigin:makeSameOrigin(),modelAuthRoute:()=>null,redactText:s=>s});
+ const {serveStatic}=await import(pathToFileURL(path.join(rootDir,'http-delivery.mjs')));
+ const context=vm.createContext({URL,fs,path,serveStatic,PUB:path.join(rootDir,'public'),sessions,usageEstimateService:service,sameOrigin:makeSameOrigin(),modelAuthRoute:()=>null,redactText:s=>s});
  const line=needle=>src.split('\n').find(l=>l.startsWith(needle));
  vm.runInContext([line('const cookieSid ='),line('const authed ='),line('const qi ='),line('const MIME ='),line('const SEC ='),line('function send(')].join('\n'),context);
  const route=src.split('\n').find(l=>l.includes('"GET /api/usage/cost":')).split('"GET /api/usage/cost":')[1].trim().replace(/,$/,'');

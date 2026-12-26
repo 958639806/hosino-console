@@ -112,6 +112,54 @@ export function observations(dir) {
       !idOK(p.alias) || !roles.includes(p.inferred))) throw error(503,"聊天行为记录格式异常，已保留原文件");
   return s;
 }
+// Match only confirmed owner observations. A private profile is produced exclusively for
+// the owner on the gateway's main session. A group alias, display name or latest timestamp
+// is never sufficient evidence of a private identity.
+const controlledKeys = [
+  ["emotion", "mood"], ["recall", "followup"], ["story", "followup"],
+  ["relationship", "favourTone"], ["nook", "lifeDay"], ["opinion", "opinion"],
+];
+function blockedKeys(control, excluded = new Set()) {
+  return controlledKeys.filter(([, legacy])=>control?.[legacy]===false || excluded.has(legacy)).map(([key])=>key);
+}
+function optionalState(dir, file) {
+  try { return readFile(path.join(dir,file),{}); } catch { return null; }
+}
+export function privateScopeStatus(dir,h,config=readConfig(dir),seen) {
+  const control=h?.perGroup?.["private:owner"];
+  const status={ privateBlocked:control?.enabled===false, privateOptOut:null,
+    privateBlockedFeatures:blockedKeys(control) };
+  if (!seen) { try { seen=observations(dir); } catch { return status; } }
+  const profiles=Object.entries(seen.people).filter(([,p])=>p.group===null);
+  if (!profiles.length) return status;
+  const choices=new Set(profiles.map(([id])=>config.overrides?.[id]?.optOut===true));
+  const aliases=new Set(profiles.map(([,p])=>p.alias));
+  if (aliases.size!==1) return status;
+  if (choices.size===1 && choices.has(true)) status.privateOptOut=true;
+  const fun=optionalState(dir,"params.json"), state=optionalState(dir,"gate-state.json");
+  const alias=profiles[0][1].alias, excluded=new Set();
+  const matches=key=>hex.test(key) && hash(key.toUpperCase())===alias;
+  for (const [map,kind] of [[h?.optOut,"hl"],[fun?.optOut,"fun"],[state?.selfOptOut,"self"]]) {
+    for (const [id,flags] of Object.entries(map||{})) {
+      if (!Array.isArray(flags) || !matches(id)) continue;
+      // The gateway checks lowercase keys only for legacy full opt-outs.
+      const canonical=id===id.toUpperCase();
+      if (kind==="self") {
+        if (!canonical) continue;
+        if (flags.includes("hl:all") || flags.includes("fun:all")) status.privateOptOut=true;
+        for (const tag of flags) if (typeof tag==="string" && tag.startsWith("hl:")) excluded.add(tag.slice(3));
+      } else {
+        if ((canonical || id===id.toLowerCase()) && flags.includes("all")) status.privateOptOut=true;
+        if (canonical && kind==="hl") for (const tag of flags) excluded.add(tag);
+      }
+    }
+  }
+  if (Array.isArray(fun?.jealousy?.otherBots) && fun.jealousy.otherBots.some(b=>typeof b?.id==="string" && matches(b.id))) status.privateBlocked=true;
+  if (choices.size===1 && fun && state && status.privateOptOut===null) status.privateOptOut=false;
+  status.privateBlockedFeatures=blockedKeys(control,excluded);
+  return status;
+}
+
 export function gateInstalled(configFile,defaultGate) {
   try {
     const p=JSON.parse(fs.readFileSync(configFile,"utf8"))?.plugins?.load?.paths;
@@ -157,8 +205,12 @@ export function createConversationLab({dir,humanlike,aliases=()=>({}),groups=()=
       r.epoch===o.people[r.id].epoch && !c.overrides[r.id]?.optOut && r.epoch===(c.overrides[r.id]?.epoch || 0) &&
       Number.isSafeInteger(r.at) && typeof r.reason==="string" && (safeReason.test(r.reason) || extraReasons.has(r.reason)))
       .slice(0,32).map(r=>({at:r.at,key:r.key,scope:scope(o.people[r.id].group),reason:r.reason.slice(0,64)}));
-    return {revision:c.revision,settings:c.settings,groups:[...names].map(([id,name])=>({id,name})),people,recent,
-      status:{installed:installed(),observedAt:Number.isSafeInteger(o.at)?o.at:null,humanlike:h?.enabled===true,privateEnabled:privateEnabled(h)}};
+    return {revision:c.revision,settings:c.settings,groups:[...names].map(([id,name])=>{
+      const control=h?.perGroup?.["group:"+id.toLowerCase()];
+      return {id,name,blocked:control?.enabled===false,blockedFeatures:blockedKeys(control)};
+    }),people,recent,
+      status:{installed:installed(),observedAt:Number.isSafeInteger(o.at)?o.at:null,humanlike:h?.enabled===true,
+        privateEnabled:privateEnabled(h),...privateScopeStatus(dir,h,c,o)}};
   }
   function change(body,person=false) {
     if (!record(body) || body.confirm!==true) throw error(400,"需要确认后再保存");

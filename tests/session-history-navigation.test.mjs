@@ -12,6 +12,10 @@ const between = (file, from, to) => {
   return file.slice(a, b);
 };
 const chat = between(app, "  let lastMs = []", "  viewInterval(v, () => poll(), 4000);") + "  viewInterval(v, () => poll(), 4000);";
+const renderChat = between(app, "function sessionActivity(", "async function cxSessionList(");
+const renderAvatar = between(app, "function qqFace(", "function avatarRefOf(");
+const senderHelpers = between(app, "const senderId =", "const isOpenId =") + app.match(/^const isOpenId = .+$/m)[0];
+const navigate = between(app, "function routeToPage(", "const v3parse =") + app.match(/^const v3parse = .+$/m)[0];
 const route = between(server, '  "GET /api/history":', "\n  },") + "\n  },";
 const adapter = between(client, "  history: (key,", "\n  send:");
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -23,7 +27,8 @@ function fixture(count = 240) {
   const getHistory = vm.runInNewContext("({" + route + "})['GET /api/history']", {
     need() {}, qi: (_, k, fallback, max) => Math.min(+_.searchParams.get(k) || fallback, max),
     cached: (_k, _ttl, fn) => fn(),
-    call: async method => method === "chat.history" ? { messages: structuredClone(messages) } : { sessions: [] },
+    call: async method => method === "chat.history" ? { messages: structuredClone(messages) } : { sessions: [{ key: "demo" }] },
+    qqAvatars: { sender: (sess, m) => sess.key === "demo" && m.role === "user" ? "a".repeat(24) : null },
     buildHistory: x => x, chatAttIdx: { merge: (_k, page) => page },
     httpErr: (status, message) => Object.assign(Error(message), { status }),
   });
@@ -39,7 +44,7 @@ function fixture(count = 240) {
 }
 
 async function mount(mid) {
-  const { document, Event } = parseHTML('<html><body><div id="msgs"></div></body></html>');
+  const { document, Event } = parseHTML('<html><body><div class="cxrow" data-skey="demo"><span class="r"></span></div><div id="msgs"></div></body></html>');
   const msgs = document.querySelector("#msgs"), notices = [], abortB = { hidden: true };
   const fake = fixture();
   let now = 0, poll, sessionCalls = 0;
@@ -52,10 +57,15 @@ async function mount(mid) {
     },
     viewInterval: (_v, fn, ms) => { assert.equal(ms, 4000); poll = fn; },
     esc: String, toast: x => notices.push(x), wrapCode: noop, ic: noop,
+    aliasFor: () => "", shortId: id => id.slice(0,4), fmtTime: String, pill: label => label,
     // Simulate hidden/internal rows. DOM ordinals don't correspond to message indices.
-    renderList: rows => rows.map(m => m.id === "m74" ? "" :
-      '<div class="msg" data-mi="' + m._i + '">' + m.content + '</div>').join(""),
+    renderList: rows => rows.map(m => {
+      if (m.id === "m74") return "";
+      const row = '<div class="msg" data-mi="' + m._i + '">' + m.content + '</div>';
+      return m.role === "user" ? '<section class="mg">' + row + '</section>' : row;
+    }).join(""),
   });
+  vm.runInContext([renderChat, renderAvatar, senderHelpers].join("\n"), context);
   const controls = await vm.runInContext("(async () => {" + chat + "\nreturn { loadHist, ids: () => lastMs.map(m => m.id) };})()", context);
   const click = async selector => {
     const b = msgs.querySelector(selector);
@@ -109,8 +119,9 @@ test("unavailable search ID shows the latest page with a notice and no false hig
 
 test("a second search in the open conversation jumps without waiting for a hash change", async () => {
   const h = await mount("m90"), location = { hash: "#/sessions/demo" }, pending = new Map();
-  const go = vm.runInNewContext(between(app, "    const go = x => {", "    q.oninput =") + "\ngo;", {
-    close() {}, location, $: () => h.msgs, sessionStorage: { setItem: (k, v) => pending.set(k, v) },
+  const go = vm.runInNewContext(navigate + "\n" + between(app, "    const go = async x => {", "    q.oninput =") + "\ngo;", {
+    close: async () => true, clearTimeout, tmr: null, seq: 0, V3: null,
+    location, $: () => h.msgs, sessionStorage: { setItem: (k, v) => pending.set(k, v) },
   });
   await go({ href: location.hash, mid: "m120" });
   assert.equal(h.msgs.querySelector(".flash").textContent, "message-120");
@@ -169,4 +180,22 @@ test("idle polling slows down, hidden polling stops and absent status never hide
   await tick();
   assert.equal(h.requests.length, 4);
   assert.equal(h.sessionCalls(), 3);
+});
+
+test("the same QQ avatar stays connected across pages and session activity follows the latest poll", async () => {
+  const h = await mount();
+  h.messages.push({ ...msg(241), role:"user", sender:{ id:"b".repeat(32), name:"示例成员" } });
+  h.api.sessions = async () => ({sessions:[{key:"demo",updatedAt:7,hasActiveRun:true}]});
+  await h.poll(16000);
+  const face = h.msgs.querySelector(".qq-face-chat img");
+  assert.equal(face.getAttribute("src"), "/api/qq/avatar?ref=" + "a".repeat(24));
+  assert.match(h.document.querySelector(".cxrow .r").textContent, /思考中/);
+  assert.equal(h.abortB.hidden, false);
+  await h.click("[data-older]");
+  assert.equal(h.msgs.querySelector(".qq-face-chat img"), face);
+  assert.ok(face.isConnected);
+  h.api.sessions = async () => ({sessions:[{key:"demo",updatedAt:8,hasActiveRun:false}]});
+  await h.poll(4000);
+  assert.doesNotMatch(h.document.querySelector(".cxrow .r").textContent, /思考中/);
+  assert.equal(h.abortB.hidden, true);
 });

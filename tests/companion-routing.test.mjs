@@ -45,7 +45,7 @@ function fixture(owner = true) {
 
 test("only the owner gets the navigation entry and private assets", async () => {
   const f = fixture(false);
-  assert.equal(f.ctx.companionEntry(), "");
+  assert.doesNotMatch(f.ctx.companionEntry(),/href="#\/companion/);
   await f.ctx.route("album");
   assert.match(f.ctx.document.querySelector("main").textContent, /只有主人/);
   assert.equal(f.loads.length + f.requests.length + f.mounts.length, 0);
@@ -60,6 +60,7 @@ test("direct URLs select call, selfie or album, with same-origin avatar and one 
     await ctx.route(sub);
     const [view] = mounts;
     assert.equal(view.initialTab, tab);
+    assert.equal(view.canAdjustVoice, true);
     assert.equal(view.avatarUrl, "/api/companion/avatar");
     view.makeCall({});
     assert.equal(calls[0].request, view.request);

@@ -1,22 +1,24 @@
 #!/usr/bin/python3
 # HOSINO-STICKER-PATCH v1 — 可重复执行、幂等。用法: hosino_sticker_patch.py [--dry-run]
-import sys, os, re, json, hashlib, shutil, time, pwd
+import sys, os, re, json, hashlib, shutil, time
 DRY = "--dry-run" in sys.argv
-H = "/home/ubuntu/.openclaw"
-W = H + "/workspace"
-QQ = open(H + "/backups/pre-opt-batch-20261006-181708/QQBOT_DIR.txt").read().strip() + "/dist/index.cjs"
+H = os.path.abspath(os.path.expanduser(os.environ.get("OPENCLAW_HOME") or "~/.openclaw"))
+W = os.path.abspath(os.path.expanduser(os.environ.get("OPENCLAW_WORKSPACE") or os.path.join(H, "workspace")))
+connector = os.environ.get("QQBOT_DIR")
+if not connector or not os.path.isabs(connector):
+    raise SystemExit("Set QQBOT_DIR to the absolute QQ connector directory before running this patch.")
+QQ = os.path.join(connector, "dist", "index.cjs")
 GATE = H + "/plugins/qq-group-followup-gate/index.js"
 SM = W + "/scripts/sticker_manager.py"
 SKILL = H + "/agents/main/agent/workshop-skills/qq-group-sticker/SKILL.md"
 AGENTS = W + "/AGENTS.md"
 PLAY = W + "/docs/STICKER_PLAYBOOK.md"
-BK = "/root/hosino-backup-20261020-sticker"
+BK = os.path.abspath(os.path.expanduser(os.environ.get("HOSINO_STICKER_BACKUP") or os.path.join(H, "backups", "sticker-patch")))
 MARK = "HOSINO-STICKER-PATCH v1"
-U = pwd.getpwnam("ubuntu")
 sha = lambda b: hashlib.sha256(b).hexdigest()
 
 def backup(f):
-    os.makedirs(BK, exist_ok=True)
+    os.makedirs(BK, mode=0o700, exist_ok=True)
     dst = BK + "/" + f.replace("/", "__")
     if not os.path.exists(dst):
         shutil.copy2(f, dst)
@@ -302,7 +304,7 @@ if MARK not in s:
 - 上文“冷却 2 / 约 6 条提示”已过时：现在冷却看 params.cooldownReplies，nudge 提示不再使用（有 params 时）。
 - `sticker_manager.py add` 按 sha256 去重，命名 `<分类>-手动入库[<n>]`，不再覆盖；`get` 生成的新图会自动登记进清单；外观提示词从清单的 look/style 读取（环境变量 STICKER_LOOK 仍优先）。
 - 潜水表情（lurkSticker）行为不变。
-- 补丁脚本：服务器 `/root/hosino-patches/hosino_sticker_patch.py`（幂等，qqbot 升级后重跑即可）。
+- 补丁脚本位于控制台仓库的 `patches/hosino_sticker_patch.py`。升级 QQ 连接器后先检查版本并使用 `--dry-run`。
 '''
     write(PLAY, s)
 else: print("playbook already patched")

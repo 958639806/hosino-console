@@ -1,6 +1,6 @@
-import { mountConstellation } from "./memory-constellation.js?v=2026.12.15.1-sky";
-import { skyEdges } from "./sky-edges.js?v=2026.12.15.1-sky";
-import { ic } from "./icons.js?v=2026.12.8.1-keyline";
+import { mountConstellation } from "./memory-constellation.js?v=2026.12.26";
+import { skyEdges } from "./sky-edges.js?v=2026.12.26";
+import { ic } from "./icons.js?v=2026.12.26";
 
 const symbols={memory:"记忆",opinion:"观点",diary:"小窝"};
 const stages={forming:"初步印象",settled:"已形成",shifting:"在动摇",fading:"已淡化"};
@@ -115,14 +115,17 @@ function mountOpinions(host,initial,{sub,request,toast,confirmDialog}) {
     const selected=topics.find(o=>o.id===active) || topics[0];active=selected.id;
     const item=items.find(o=>o.id===active), off=paused.includes(active);
     const ordered=[...items,...topics.filter(t=>!items.some(o=>o.id===t.id))];
-    const warning=!installed?"网关还没安装观点模块，设置可以先保存。":!privateEnabled?"私聊拟人尚未开启。":!lab?"拟人化实验室的主人私聊尚未启用，或没有可用行为。":"";
+    const why={optOut:"主人已退出私聊实验，本次设置不会恢复追踪或引用。",excluded:"主人私聊的例外规则阻止了观点积累与引用。",unknown:"暂时无法核实主人私聊的生效范围，请稍后刷新。",topics:"全部话题都已暂停，可在下方恢复需要的话题。"};
+    const warning=why[data.reason]||(!installed?"网关还没安装观点模块，设置可以先保存。":!privateEnabled?"私聊拟人尚未开启。":!lab?"拟人化实验室的主人私聊尚未启用，或没有可用行为。":"");
+    const destination=(data.reason==="topics"||!installed)?"":data.reason==="private"||data.reason==="excluded"||!privateEnabled?"humanlike":"conversation-lab";
+    const follow=destination?` <a href="#/persona#${destination}">${destination==="humanlike"?"查看拟人化":"查看实验室"} ↗</a>`:"";
     host.innerHTML=`<section class="ms-pref"><div><div class="ms-origin">${dot("opinion")}主人 QQ 私聊</div><h2>让星野慢慢形成自己的喜好</h2>
       <p>只看她成功发出的明确表态。同一天只记一次，不同日子说过两次相同的看法，才会在聊天时参考。</p></div>
-      <button data-enable role="switch" aria-checked="${enabled}" aria-label="启用独立观点">${enabled?"已开启":"已关闭"}<i></i></button></section>
-      ${warning?`<div class="ms-notice">${warning} <a href="#/persona#conversation-lab">查看实验室 ↗</a></div>`:""}
+      <button data-enable role="switch" aria-checked="${enabled}" aria-label="启用独立观点">${!enabled?"已关闭":data.reason==="unknown"?"已开 · 待核实":warning?"已开 · 未生效":"已开启"}<i></i></button></section>
+      ${warning?`<div class="ms-notice">${warning}${follow}</div>`:""}
       <div class="ms-line"><h2>她的看法</h2><span>${items.length} / ${topics.length} 个话题有记录</span></div>
       <div class="ms-book"><div class="ms-topics" role="group" aria-label="选择话题">${ordered.map(o=>`<button data-topic="${esc(o.id)}" aria-pressed="${active===o.id}"><span>${esc(o.label)}</span><small>${paused.includes(o.id)?"已暂停":stages[o.stage]||"暂无表态"}</small></button>`).join("")}</div>
-      <div class="ms-paper">${item?story(item,off):`<div class="ms-empty">${orbit}<h2>关于${esc(selected.label)}，还没留下看法</h2><p>${off?"这个话题已暂停。":enabled?"可以在 QQ 私聊里问她喜不喜欢"+esc(selected.label)+"。":"开启后，从下一次私聊慢慢积累。"}</p></div>`}
+      <div class="ms-paper">${item?story(item,off):`<div class="ms-empty">${orbit}<h2>关于${esc(selected.label)}，还没留下看法</h2><p>${off?"这个话题已暂停。":enabled&&data.reason==="unknown"?"积累条件待核实，可稍后刷新。":enabled&&warning?"当前暂不能积累新看法。":enabled?"可以在 QQ 私聊里问她喜不喜欢"+esc(selected.label)+"。":"开启后，从下一次私聊慢慢积累。"}</p></div>`}
       <div class="ms-actions"><button data-pause>${off?"恢复这个话题":"暂停这个话题"}</button>${item?'<button data-forget>忘记这条观点</button>':""}</div></div></div>
       <details class="ms-notes"><summary>观点会怎么改变？</summary><p>她表达相反看法后，旧观点会先停止影响回复。另一天再次表达相同的新看法，才会转向。重复系统刚提示的偏好不会续期。30 天没有新表态就淡化，90 天前的记录不再展示。</p><p>这里只保留话题、倾向、原因类别、日期和去重标记。不会把你的偏好或群聊当作她的观点。暂停会保留已有记录，忘记会让这个话题从头开始，原始聊天和记忆库不受影响。</p></details>`;
     const tab=host.querySelector("[data-topic][aria-pressed=true]"), group=host.querySelector(".ms-topics");
@@ -156,7 +159,7 @@ function mountOpinions(host,initial,{sub,request,toast,confirmDialog}) {
       b.disabled=true;
       data=await request("POST","/api/fun/opinions/set",{...change,revision:data.revision,confirm:true});
       if (disposed) return;
-      render();toast(change.action==="forget"?"已忘记这条观点":"设置已保存");
+      render();toast(change.action==="forget"?"已忘记这条观点":data.enabled&&data.reason?"已保存，请核对生效条件":"设置已保存");
     } catch (error) {
       if (disposed || error.status===401) return;
       if (error.status===409) {
@@ -172,7 +175,7 @@ function mountOpinions(host,initial,{sub,request,toast,confirmDialog}) {
 
 export async function mountMemorySky(v,ctx) {
   const opinions=ctx.sub?.split("/")[0]==="opinions";
-  v.innerHTML=`<div class="view ms-view"><header class="ms-header"><a href="#/more" class="ms-back" aria-label="返回更多">${ic("back")}</a>
+  v.innerHTML=`<div class="view ms-view"><header class="ms-header"><a href="#/hoshino" class="ms-back" aria-label="返回星野">${ic("back")}</a>
     <div class="ms-brand">${orbit}<h1>星野的记忆</h1></div>
     <nav aria-label="记忆视图"><a href="#/sky" ${!opinions?'aria-current="page"':""}>记忆星空</a><a href="#/sky/opinions" ${opinions?'aria-current="page"':""}>独立观点</a></nav>
     <button data-reload aria-label="刷新" title="刷新">${ic("refresh")}</button></header><div class="ms-host"></div></div>`;

@@ -257,3 +257,17 @@ test("deferred acknowledgements preserve turn order and playback cap even when r
   assert.deepEqual(requests[2].messages.slice(1).map(x => x.content), ["第一", "一", "第二", "二", "第三"]);
   reply.close();
 });
+
+test("ordinary calls can opt into Drama 3 without changing the voice or accepting unknown models",async()=>{
+  for (const name of [null,"","s3-pro","drama3","DRAMA-3"]) assert.throws(()=>exercise({ttsModel:name}),/模型/);
+  const f=exercise({ttsModel:"drama-3"});f.speak();await tick();
+  assert.equal(f.requests.length,1);
+  assert.equal(f.requests[0][1].headers.model,"drama-3");
+  assert.equal(JSON.parse(f.requests[0][1].body).reference_id,referenceId);
+  f.call.close();
+  const attempted=[];
+  const g=exercise({ttsModel:"drama-3",fetchImpl:async(_,init)=>{attempted.push(init.headers.model);return new Response("oops",{status:429});}});
+  g.speak();await tick();g.speak();
+  assert.deepEqual(attempted,["drama-3"]);assert.match(g.failed[0],/Drama 3/);assert.doesNotMatch(g.failed[0],/oops/);
+  g.call.close();
+});

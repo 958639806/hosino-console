@@ -154,8 +154,9 @@ function energy(frame) {
 
 export function createNormalSpeech({
   transcribe, reply, key, referenceId, emit, audio, fail, signal, fetchImpl = fetch,
-  asrTimeoutMs = 22000, replyTimeoutMs = 24000, ttsTimeoutMs = 30000,
+  asrTimeoutMs = 22000, replyTimeoutMs = 24000, ttsTimeoutMs = 30000, ttsModel = "s3-pro-free",
 } = {}) {
+  if (ttsModel !== "s3-pro-free" && ttsModel !== "drama-3") throw new Error("普通通话语音模型配置无效");
   if (typeof key !== "string" || !key.trim() || !/^[0-9a-f]{32}$/.test(referenceId)) {
     throw new Error("请先设置 Fish 密钥和音色");
   }
@@ -192,7 +193,7 @@ export function createNormalSpeech({
   async function synth(text, s) {
     const r = await fetchImpl("https://api.fish.audio/v1/tts", {
       method: "POST", signal: s, redirect: "error",
-      headers: { authorization: "Bearer " + key.trim(), "content-type": "application/json", model: "s3-pro-free" },
+      headers: { authorization: "Bearer " + key.trim(), "content-type": "application/json", model: ttsModel },
       body: JSON.stringify({ text, reference_id: referenceId, format: "mp3", temperature: 0.5, top_p: 0.6 }),
     });
     const parts = [];
@@ -220,7 +221,8 @@ export function createNormalSpeech({
       })), 220);
       if (s.aborted) return;
       if (!turn.answer) throw new Error("没有收到回复");
-      error = "免费语音合成暂时不可用，已结束通话，未切换付费语音";
+      error = ttsModel === "drama-3" ? "Fish Drama 3 语音合成失败，通话已结束，未自动重试。" :
+        "免费语音合成暂时不可用，已结束通话，未切换付费语音";
       const { buf, durationMs } = await bounded(s, ttsTimeoutMs, signal => synth(turn.answer, signal));
       if (s.aborted) return;
       caption("assistant", turn.answer);

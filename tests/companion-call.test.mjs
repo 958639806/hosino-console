@@ -298,3 +298,24 @@ test("a failed provider startup hides internal errors, closes exactly once and n
   assert.equal(f.calls.length, 0);
   assert.equal((await f.api.status()).normal.ready, true);
 });
+
+test("only the operator can set the normal model; old normal tickets cannot authorize Drama 3", async t => {
+  const paid=await fixture(t,{normalTtsModel:"drama-3"});
+  assert.equal((await paid.api.status()).normal.ttsModel,"drama-3");
+  await assert.rejects(paid.issue(),{http:428});
+  const confirm={mode:"normal",confirm:true,normalTtsFeeConfirmed:true};
+  await assert.rejects(paid.api.ticket(paid.req(),{...confirm,model:"drama-3"}),{http:400});
+  const bad=await paid.open(),one=await paid.api.ticket(paid.req(),confirm);
+  bad.send({type:"start",mode:"normal",ticket:one.ticket,ttsModel:"s3-pro"});
+  assert.equal((await bad.next()).type,"error");assert.equal(paid.calls.length,0);
+  const client=await paid.open(),two=await paid.api.ticket(paid.req(),confirm);
+  client.start(two.ticket);assert.equal((await client.next()).type,"ready");
+  assert.equal(paid.calls[0].ttsModel,"drama-3");
+  assert.equal(paid.calls[0].referenceId,voice.referenceId);
+  const invalid=await fixture(t,{normalTtsModel:"typo"});
+  const state=await invalid.api.status();
+  assert.equal(state.normal.ready,false);assert.equal(state.normal.ttsModel,null);
+  await assert.rejects(invalid.issue(),{http:503});
+  assert.equal(state.low.ready,true);
+  await invalid.dial("low");assert.equal(invalid.calls[0].ttsModel,undefined);
+});

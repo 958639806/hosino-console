@@ -107,8 +107,9 @@ test('chrome emoji in navigation chrome is replaced, user session emoji is left 
   assert.match(app, /\$\{ic\("more"\)\}/);
   assert.match(app, /\$\{ic\("pencil"\)\}/);
   assert.match(app, /ic\("pin"\)/);
-  assert.match(app, /\["voice", "语音", "voice"/);
-  assert.match(app, /\["groups", "群", "group"/);
+  const shell = read("rd/shell.js");
+  assert.match(shell, /\["voice",\s*"语音与音色",\s*"voice"/);
+  assert.match(shell, /\["groups",\s*"群聊",\s*"group"/);
   assert.doesNotMatch(app, /<div class="avatar">🛡️<\/div>/);
   assert.doesNotMatch(app, /title="图片">🖼️<\/button>/);
   assert.doesNotMatch(app, /aria-label="下载">⤓<\/a>/);

@@ -285,3 +285,15 @@ test("malformed audio, network congestion, tab hide and device failure all end e
     assert.equal(ctx.state, "closed");
   }
 });
+
+test("only an explicit paid normal consent reaches the ticket endpoint", async t => {
+  for (const mode of ["normal","low"]) {
+    const f=setup(t);
+    const started=f.call.start(mode,{normalTtsFeeConfirmed:true});await tick();
+    f.sockets[0].open();f.sockets[0].receive({type:"ready",maxSeconds:60,mode});
+    assert.equal(await started,true);
+    assert.deepEqual(f.requests[0].body,mode==="normal"?{mode,confirm:true,normalTtsFeeConfirmed:true}:{mode,confirm:true});
+    assert.deepEqual(f.sockets[0].sent[0],{type:"start",ticket:"test-only",mode});
+    f.call.stop();
+  }
+});

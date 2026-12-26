@@ -1,3 +1,4 @@
+import { streamFile, serveStatic } from "./http-delivery.mjs";
 // 星野控制台 hosino-console — 轻量后端：密码登录 + 网关 WS 代理（令牌只在服务端）
 import http from "node:http";
 import fs from "node:fs";
@@ -7,8 +8,8 @@ import os from "node:os";
 import { loadUsageEstimate } from "./usage-estimate.mjs";
 import { createUsageService } from "./usage-service.mjs";
 import { createNookService, createNookSignals } from "./nook-state.mjs";
-import { createConversationLab, gateInstalled } from "./conversation-lab.mjs";
-import { createOpinionService, opinionsInstalled } from "./opinion-store.mjs";
+import { createConversationLab } from "./conversation-lab.mjs";
+import { createOpinionService } from "./opinion-store.mjs";
 import { readSkyMemories, composeSky } from "./memory-sky.mjs";
 import { execFile } from "node:child_process";
 import { createRequire } from "node:module";
@@ -22,18 +23,24 @@ import { makeModelAuth } from "./model-auth.mjs";
 import { providerIds, credentialOf, modelRefs, readModelCatalog, chatRouteSelector } from "./model-status.mjs";
 import { makeOpenaiApiModels, oaProviderEntry, OA_PROVIDER } from "./openai-api-models.mjs";
 import { makePluginCenter } from "./plugin-center.mjs";
-import { registerFiveFeatureRoutes, makeSameOrigin } from "./five-features.mjs"; // HOSINO-CONSOLE-5FEATURES v2
+import { checkModelProbe, probeAuditLabel } from "./model-probe.mjs";
+import { registerFiveFeatureRoutes, makeSameOrigin, profileRef } from "./five-features.mjs"; // HOSINO-CONSOLE-5FEATURES v2
 const sameOrigin = makeSameOrigin();
 import { makeOpenAIApiUsage } from "./openai-api-usage.mjs"; // HOSINO-OPENAI-API-USAGE v1
-import { makePersonaRuntime } from "./persona-runtime.mjs"; // HOSINO-PERSONA-RUNTIME v1
+import { makePersonaRuntime, personaPluginStatus } from "./persona-runtime.mjs"; // HOSINO-PERSONA-RUNTIME v1
+import { installCandidateRoutes } from "./meme-candidates.mjs"; // HOSINO-CANDIDATE-REVIEW v1
 import { resolveXrayPort, listenEntries, countEstablished, xrayListenPorts } from "./xray-port.mjs"; // HOSINO-LINKPORT v1
 import { assembleLinkStatus, resolveHy2Port } from "./link-status.mjs"; // HOSINO-LINK-REAL-STATUS v1
 import { readProbeConfig, planProbeRun, knownLinkPorts, unconfiguredProbeResult } from "./link-probe.mjs";
 import { createLinkReachability } from "./link-reachability.mjs";
+import { createHostHealthSampler } from "./host-health.mjs";
 import { createServerStatusService } from "./server-status.mjs"; // HOSINO-SERVER-STATUS v1
 import { createSub2apiStatusService } from "./sub2api-status.mjs"; // HOSINO-SUB2API-STATUS v1
 import { createCompanionService } from "./companion-service.mjs";
 import { makeAsr } from "./asr-mimo.mjs"; // HOSINO-ASR-MIMO v2
+import { createQqAvatars } from "./qq-avatar.mjs";
+import { createQqReplyTiming } from "./qq-reply-timing.mjs";
+import { messageUsage } from "./message-usage.mjs";
 import { resolveQqSendTo, publicSessionDelivery } from "./qq-target-normalize.mjs"; // QQ-TARGET-NORMALIZE v1
 const bcrypt = require("bcryptjs");
 
@@ -44,6 +51,7 @@ const sub2apiStatusService = createSub2apiStatusService(); // HOSINO-SUB2API-STA
 
 const CFG = process.env.OPENCLAW_CONFIG || path.join(os.homedir(), ".openclaw", "openclaw.json");
 const STATE_DIR = process.env.OPENCLAW_HOME || path.dirname(CFG);
+const qqAvatars = createQqAvatars({ configPath: CFG });
 const usageEstimateService = createUsageService({ load: p => loadUsageEstimate({ ...p, stateDir: process.env.HOSINO_USAGE_STATE_DIR || path.dirname(CFG), priceFile: process.env.HOSINO_USAGE_PRICE_FILE, ledgerDir: process.env.HOSINO_USAGE_LEDGER_DIR || "/var/lib/hosino-usage" }) });
 const GW = process.env.GATEWAY_URL || "wss://127.0.0.1:18789";
 const QDRANT = process.env.QDRANT_URL || "http://127.0.0.1:6333";
@@ -134,8 +142,6 @@ async function cached(key, ttl, fn) {
     throw error;
   }
 }
-const checkLinkReachability = createLinkReachability({ sampleUrl: process.env.HOSINO_BEIJING_SAMPLE_URL });
-const linkReachability = () => cached("linkReachability", 30e3, checkLinkReachability);
 
 // ---------- 脱敏 ----------
 // HOSINO-REDACT v2（console-5features）：一套字段名规则，redact()（对象）和 redactText()（文本）共用。
@@ -205,6 +211,7 @@ function buildHistory(raw, sess) {
     if (m.role === "user" || m.role === "system") newTurn(m);
     if (!turn) newTurn(null);
     const e = { id: o.id, ...(m.role === "user" && (o.idempotencyKey || m.idempotencyKey) ? { idempotencyKey: o.idempotencyKey || m.idempotencyKey } : {}), ...(m.role === "user" && o.runId ? { runId: o.runId } : {}), role: m.role, content: m.content, ts: m.timestamp, model: m.model, provider: m.provider, toolName: m.toolName, isError: m.isError, owner: o.senderIsOwner, sender: m.role === "user" ? senderOf(o) : undefined, senderId: o.senderId, senderName: o.senderName, kind: o.kind || m.customType, turnId: turn.id };
+    if (m.role === "assistant") e.tokenUsage=messageUsage(m);
     if (m.role === "assistant" && blocks) {
       e.content = blocks.filter(b => !isToolBlock(b) && !isResBlock(b));
       e.tools = [];
@@ -412,13 +419,7 @@ async function serveMedia(req, res, u) {
     const st = fs.statSync(real); if (!st.isFile()) return send(res, 404, { error: "不是文件" });
     const ct = MEDIA_MIME[path.extname(real).toLowerCase()] || "application/octet-stream";
     const h = mediaHeaders(ct, path.basename(real)); h["accept-ranges"] = "bytes";
-    const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || "");
-    if (m && (m[1] || m[2])) {
-      let a = m[1] ? +m[1] : st.size - +m[2], b = m[1] && m[2] ? Math.min(+m[2], st.size - 1) : st.size - 1;
-      if (a < 0) a = 0; if (a > b || a >= st.size) { res.writeHead(416, { "content-range": `bytes */${st.size}` }); return res.end(); }
-      res.writeHead(206, { ...h, "content-range": `bytes ${a}-${b}/${st.size}`, "content-length": String(b - a + 1) }); return fs.createReadStream(real, { start: a, end: b }).pipe(res);
-    }
-    res.writeHead(200, { ...h, "content-length": String(st.size) }); return fs.createReadStream(real).pipe(res);
+    return streamFile(res, real, h, req.headers.range);
   }
   if (url) {
     let t; try { t = new URL(url); } catch { return send(res, 400, { error: "url 无效" }); }
@@ -450,6 +451,19 @@ const normAliasKey = k => { k = String(k || "").trim(); return /^[0-9a-f]{32}$/i
 
 // ---------- v2.4：控制台自有 JSON 存储（data/*.json，600，原子写 + .bak） ----------
 const DATA = path.join(ROOT, "data");
+const sampleHostHealth = createHostHealthSampler();
+const checkLinkReachability = createLinkReachability({
+  sampleUrl: process.env.HOSINO_BEIJING_SAMPLE_URL,
+  historyPath: path.join(DATA, "link-history.jsonl"),
+});
+const linkReachability = () => cached("linkReachability", 30e3, checkLinkReachability);
+// Continuous polling is opt-in. Otherwise reuse only the existing authenticated link reads.
+if (process.env.HOSINO_LINK_HISTORY_POLL === "1" && checkLinkReachability.configured) {
+  const refreshLinkReachability = () => linkReachability().catch(() => {});
+  refreshLinkReachability();
+  setInterval(refreshLinkReachability, 60e3).unref();
+}
+
 const nookSignals = createNookSignals();
 const nook = createNookService({ file: path.join(DATA, "nook.json"), signals: nookSignals });
 function jsonStore(file, init) {
@@ -1049,7 +1063,8 @@ const R = {
 
   // ===== v2.4 个人档案 / 搜索 / 分组 =====
   "GET /api/profiles": async () => { const p = profiles.load(); return { profiles: Object.entries(p).map(([id, v]) => ({ id, ...v, alias: loadAliases()[id] || null, lastSeenName: seenNames.get(id) || null })).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)) }; },
-  "GET /api/profiles/:id": async (u, id) => { if (!isOpenId(id)) throw httpErr(400, "id 应为 32 位十六进制 QQ openid"); id = id.toLowerCase(); const p = profiles.load()[id]; return { id, profile: p || null, alias: loadAliases()[id] || null, lastSeenName: seenNames.get(id) || null }; },
+  "GET /api/qq/avatar": async u => ({ __raw: await qqAvatars.image(u.searchParams.get("ref")) }),
+  "GET /api/profiles/:id": async (u, id) => { if (!isOpenId(id)) throw httpErr(400, "id 应为 32 位十六进制 QQ openid"); id = id.toLowerCase(); const p = profiles.load()[id]; return { id, qqAvatarRef: qqAvatars.known(id), profile: p || null, alias: loadAliases()[id] || null, lastSeenName: seenNames.get(id) || null }; },
   "POST /api/profiles/set": W("profiles.set", b => `${String(b.id || "").slice(0, 40)} name=${strLen(b.name)} note=${strLen(b.note)}`, async b => {
     need(b, "id"); if (!isOpenId(b.id)) throw httpErr(400, "id 应为 32 位十六进制 QQ openid");
     if (b.name != null && typeof b.name !== "string" || b.note != null && typeof b.note !== "string") throw httpErr(400, "name/note 必须是字符串");
@@ -1198,7 +1213,10 @@ const R = {
   "POST /api/approvals/revoke-grant": W("exec.approval.grants.revoke", b => b.grantId, async b => { need(b, "grantId"); return call("exec.approval.grants.revoke", { grantId: b.grantId }); }, { confirm: true }),
   "GET /api/usage/cost": async u => { const sd = u.searchParams.get("startDate"), ed = u.searchParams.get("endDate"); const p = sd || ed ? { startDate: sd, endDate: ed } : { days: qi(u, "days", 30, 366) }; return usageEstimateService.get(p, { refresh: u.searchParams.get("refresh") === "1" }); },
   "GET /api/models/auth": async () => cached("mauth", 60e3, () => call("models.authStatus", {}, 20000).then(redact)),
-  "POST /api/models/probe": W("models.probe", b => `${b.provider}${b.profileId ? "/" + b.profileId : ""}`, async b => { need(b, "provider"); const p = { provider: b.provider }; if (b.profileId) p.profileId = b.profileId; p.timeoutMs = Number.isInteger(b.timeoutMs) ? Math.min(30000, b.timeoutMs) : 20000; return redact(await call("models.probe", p, 45000)); }, { drop: ["mauth"] }),
+  "POST /api/models/probe": W("models.probe", probeAuditLabel, async b => {
+    try { return await checkModelProbe(b, { call, profileRef }); }
+    finally { dropCache("mauth"); }
+  }),
   "POST /api/models/ping": W("models.ping", b => String(b.modelRef ?? "").slice(0, 200), b => modelPing(b)),
   "GET /api/ops-log": async u => { let t = ""; try { t = fs.readFileSync(OPSLOG, "utf8"); } catch {} const lines = t.trim().split("\n").filter(Boolean).slice(-qi(u, "limit", 200, 2000)).reverse().map(l => { try { return JSON.parse(l); } catch { return { raw: l }; } }); return { lines }; },
 
@@ -1210,7 +1228,7 @@ const R = {
   "GET /api/sessions": async u => { const r = await R["__sessionsRaw"](u); const q = (u.searchParams.get("q") || "").trim().toLowerCase(); const ss = r.sessions.map(x => { const alias = aliasFor(x.key); return { ...x, alias, groupId: groupOf(x.key), gatewayDisplayName: x.displayName, displayName: alias || qqIdOf(x.key) || x.displayName || x.key }; }); return { ...r, sessions: q ? ss.filter(x => [x.alias, x.displayName, x.label, x.key].some(v => String(v || "").toLowerCase().includes(q))) : ss }; },
   "__sessionsRaw": async u => cached("ss:" + u.searchParams.get("offset"), 4000, async () => {
     const r = await call("sessions.list", { limit: 200, offset: +u.searchParams.get("offset") || 0 });
-    return { totalCount: r.totalCount, defaults: r.defaults, sessions: r.sessions.map(s => ({ key: s.key, displayName: s.displayName, label: s.label, kind: s.kind, chatType: s.chatType, channel: s.channel, updatedAt: s.updatedAt, pinned: s.pinned, unread: s.unread, archived: s.archived, status: s.status, hasActiveRun: s.hasActiveRun, model: s.model, modelProvider: s.modelProvider, modelOverrideSource: s.modelOverrideSource, activeModelProvider: publicModelId(s.activeModelProvider), activeModel: publicModelId(s.activeModel), modelSelectionLocked: s.modelSelectionLocked === true, runtimeSelectionLocked: s.runtimeSelectionLocked === true, agentRuntime: s.agentRuntime?.id, thinkingLevel: s.thinkingLevel, thinkingDefault: s.thinkingDefault, thinkingLevels: s.thinkingLevels, thinkingOptions: s.thinkingOptions, totalTokens: s.totalTokens, contextTokens: s.contextTokens, participantCount: s.participantCount, isMain: s.isMain, sessionId: s.sessionId, runtimeMs: s.runtimeMs, ...publicSessionDelivery(s) })) };
+    return { totalCount: r.totalCount, defaults: r.defaults, sessions: r.sessions.map(s => ({ key: s.key, qqAvatarRef: qqAvatars.direct(s), displayName: s.displayName, label: s.label, kind: s.kind, chatType: s.chatType, channel: s.channel, updatedAt: s.updatedAt, pinned: s.pinned, unread: s.unread, archived: s.archived, status: s.status, hasActiveRun: s.hasActiveRun, model: s.model, modelProvider: s.modelProvider, modelOverrideSource: s.modelOverrideSource, activeModelProvider: publicModelId(s.activeModelProvider), activeModel: publicModelId(s.activeModel), modelSelectionLocked: s.modelSelectionLocked === true, runtimeSelectionLocked: s.runtimeSelectionLocked === true, agentRuntime: s.agentRuntime?.id, thinkingLevel: s.thinkingLevel, thinkingDefault: s.thinkingDefault, thinkingLevels: s.thinkingLevels, thinkingOptions: s.thinkingOptions, totalTokens: s.totalTokens, contextTokens: s.contextTokens, participantCount: s.participantCount, isMain: s.isMain, sessionId: s.sessionId, runtimeMs: s.runtimeMs, ...publicSessionDelivery(s) })) };
   }),
   "GET /api/history": async u => {
     const key = u.searchParams.get("key"); need({ key }, "key"); const limit = qi(u, "limit", 60, 200); const bf = u.searchParams.get("before");
@@ -1237,10 +1255,24 @@ const R = {
       end = Math.min(all.length, start + limit);
     }
     const page = chatAttIdx.merge(key, all.slice(start, end).map((m, k) => ({ ...m, index: start + k })));
+    // Mint opaque references from actual QQ sender metadata only for the requested page.
+    if (sess && (!raw.sessionKey || raw.sessionKey === key)) for (const m of page) {
+      const ref = qqAvatars.sender(sess, m);
+      if (ref) m.qqAvatarRef = ref;
+    }
     const cursor = i => String(all[i]?.id ?? i);
     return { ...h, messages: page, windowCount: all.length, gatewayHasMore: !!raw.hasMore,
       hasMore: start > 0 || !!raw.hasMore, nextBefore: start > 0 ? cursor(start) : null,
       nextAfter: end < all.length ? cursor(end - 1) : null };
+  },
+  "GET /api/qq/reply-timing": async u => {
+    const key = u.searchParams.get("key"), id = u.searchParams.get("id");
+    need({ key, id }, "key", "id");
+    if (!/:qqbot:/i.test(key) || key.length > 512 || id.length > 256) throw httpErr(400, "会话或消息标识无效");
+    const raw = await cached("hist:" + key, 3000, () => call("chat.history", { sessionKey: key, limit: 1000 }, 20000));
+    let session;
+    try { session = (await cached("hist-sess", 30e3, () => call("sessions.list", { limit: 500 }))).sessions?.find(x => x.key === key); } catch {}
+    return qqReplyTiming({ sessionKey: key, messageId: id, raw, session });
   },
   "POST /api/send": async (u, b, req) => {
     const ups = upResolve(b.attachments, "chat"); if (!b.key || (!b.message?.trim() && !ups.length)) throw httpErr(400, "缺少会话或内容");
@@ -1271,6 +1303,14 @@ const R = {
   "GET /api/link": async () => vpnStatus(), // 线路状态（与旧接口同一份数据；HOSINO-LINK-REAL-STATUS v1）
   "GET /api/server-status": async () => serverStatusService.getStatus(), // HOSINO-SERVER-STATUS v1 只读，忽略 force/refresh
   "GET /api/sub2api-status": async () => sub2apiStatusService.getStatus(), // HOSINO-SUB2API-STATUS v1 只读，后端 30s 缓存
+  "GET /api/host-health": async () => {
+    const local = await cached("hostHealth", 8e3, async () => sampleHostHealth());
+    return {
+      losAngeles: { status: local ? "sampled" : "error", metrics: local },
+      beijing: checkLinkReachability.getRemoteHealth(),
+    };
+  },
+  "GET /api/link/history": async () => checkLinkReachability.getHistory(),
   "GET /api/link/reachability": async () => linkReachability(),
   "POST /api/link/reachability/run": W("link.reachability.run", b => `${String(b?.host || "").slice(0, 64)} ${(Array.isArray(b?.protos) ? b.protos : []).join(",")}`.slice(0, 200), async b => {
     const cfg = readProbeConfig(process.env);
@@ -1345,6 +1385,41 @@ const sgParts = (ms = Date.now()) => { const p = Object.fromEntries(new Intl.Dat
 const sgDayOf = ms => sgParts(ms).day;
 const atomicWrite = (f, data) => { fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 }); const tmp = f + ".tmp-" + process.pid; fs.writeFileSync(tmp, data, { mode: 0o600 }); fs.renameSync(tmp, f); fs.chmodSync(f, 0o600); };
 const digestSettings = jsonStore("digest-settings.json", () => ({ enabled: true, time: "22:00", sessions: {}, lastRun: {}, deliver: { enabled: true, sessions: {} } }));
+// Enabling a schedule never authorizes an old report or a previously blocked retry.
+function digestSettingsRevision(s) {
+  return crypto.createHash("sha256").update(JSON.stringify([s.enabled, s.time, s.sessions, s.deliver, s.scheduleSince, s.scheduleSinceBySession, DIGEST_DELIVER_DRY])).digest("hex");
+}
+function saveDigestSettings(next, key, revision, now = Date.now()) {
+  const prior = digestSettings.load();
+  const enable = !prior.enabled && next.enabled;
+  const addGroup = key && !prior.sessions?.[key] && next.sessions?.[key];
+  const allow = prior.deliver?.enabled === false && next.deliver?.enabled !== false;
+  const allowGroup = key && prior.deliver?.sessions?.[key] === false && next.deliver?.sessions?.[key] !== false;
+  // Older clients lack the affected-group confirmation. They can still pause a schedule.
+  if (revision == null && (enable || addGroup || allow || allowGroup || next.time !== prior.time)) throw httpErr(409, "请刷新群报页面，核对定时时间和投递范围后再开启。");
+  if (enable || next.time !== prior.time) next.scheduleSince = now;
+  if (addGroup) next.scheduleSinceBySession = { ...prior.scheduleSinceBySession, [key]: now };
+  if (allow || allowGroup) {
+    next.deliver = { ...next.deliver };
+    if (allow) next.deliver.enabledSince = now;
+    if (allowGroup) next.deliver.enabledSinceBySession = { ...prior.deliver?.enabledSinceBySession, [key]: now };
+  }
+  digestSettings.save(next);
+}
+function digestWindowOpen(s, key, day, d) {
+  if (!s.enabled || !s.sessions?.[key]) return false;
+  const scheduled = Date.parse(day + "T" + s.time + ":00+08:00");
+  if (!Number.isFinite(scheduled) || day !== sgParts().day || scheduled > Date.now()) return false;
+  if (d && (!Number.isSafeInteger(d.startedAt) || d.startedAt < scheduled || d.startedAt > Date.now())) return false;
+  let since = Math.max(s.scheduleSince || 0, s.scheduleSinceBySession?.[key] || 0);
+  if (d) {
+    if (s.deliver?.enabled === false || s.deliver?.sessions?.[key] === false || !digestScheduled(d, s)) return false;
+    since = Math.max(since, s.deliver?.enabledSince || 0, s.deliver?.enabledSinceBySession?.[key] || 0);
+    if (since && !(Number(d.startedAt) > since)) return false;
+  }
+  // Same clock as sgParts. A change after today's slot applies to the next scheduled day.
+  return scheduled > since;
+}
 const isHM = s => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(s || ""));
 const runCli = (args, t) => new Promise(r => execFile(OPENCLAW_BIN, args, { timeout: t, maxBuffer: 8 << 20, env: { ...process.env, NO_COLOR: "1" } }, (e, o, er) => r({ e: e ? String(er || e.message).trim().slice(-400) : null, o: o || "" })));
 const lastJson = s => { const i = s.indexOf("{"); if (i < 0) return null; try { return JSON.parse(s.slice(i)); } catch { for (const l of s.trim().split("\n").reverse()) { try { return JSON.parse(l); } catch {} } return null; } };
@@ -1414,7 +1489,7 @@ async function digestGenerateTick() {
     const s = digestSettings.load(); if (!s.enabled) return; const { day, hm } = sgParts(); if (hm < s.time) return;
     for (const [key, on] of Object.entries(s.sessions || {})) {
       const cur = digestSettings.load();
-      if (!on || !cur.enabled || !cur.sessions?.[key] || digestRunning.has(key + day)) continue;
+      if (!on || !digestWindowOpen(cur, key, day) || digestRunning.has(key + day)) continue;
       const id = digestIdFor(key, day), delivery = digestDelivery.load().records?.[id];
       if (digestActive.has(id)) continue;
       if (delivery?.status === "delivered" || delivery?.image === "sent" || delivery?.text === "sent") continue;
@@ -1490,6 +1565,8 @@ async function digestDeliverOnce(d, opt = {}) {
   d = { ...d }; // Keep text and image bytes from the same report before the first await.
   const plan = digestPlan(d); let imageBuffer = null, imageError = null;
   if (plan.file) try { imageBuffer = fs.readFileSync(plan.file); } catch (e) { imageError = e; }
+  const mayContinue = () => !opt.automatic || digestWindowOpen(digestSettings.load(), d.sessionKey, d.day, d);
+  if (!mayContinue()) return { done: true, rec: { status: "skipped", reason: "settings-changed" } };
   const callFn = opt.call || call; const store = digestDelivery.load(); const recs = (store.records ||= {});
   let r = recs[d.id];
   if (r?.status === "delivered" && !opt.restart) return { done: true, rec: r };
@@ -1502,10 +1579,19 @@ async function digestDeliverOnce(d, opt = {}) {
   const last = r.attempts + 1 >= DIGEST_DELIVER_MAX || opt.force === true;
   if (!plan.to) { r.status = "skipped"; r.reason = "not-qq-group"; digestDelivery.save(store); return { done: true, rec: r }; }
   r.attempts += 1; r.lastAttemptAt = Date.now(); r.errors = r.errors || [];
-  let to = plan.to, accountId = "default", sessionKey;
-  try { const ss = (await callFn("sessions.list", { limit: 500 }, 15000)).sessions || []; const s = ss.find(x => x.key === d.sessionKey); const dc = s?.deliveryContext || {}; if (s && (dc.channel || s.channel) === "qqbot" && dc.to && /^qqbot:group:[A-Za-z0-9_-]{6,80}$/.test(dc.to)) { to = dc.to; accountId = dc.accountId || "default"; sessionKey = s.key; } } catch {}
+  let to = plan.to, accountId = "default", sessionKey, targetMismatch = false;
+  try { const ss = (await callFn("sessions.list", { limit: 500 }, 15000)).sessions || []; const s = ss.find(x => x.key === d.sessionKey); const dc = s?.deliveryContext || {}; if (s && (dc.channel || s.channel) === "qqbot" && dc.to) {
+    if (String(dc.to).trim().replace(/^group:/i, "qqbot:group:").toLowerCase() !== plan.to.toLowerCase()) targetMismatch = true;
+    else { to = plan.to; accountId = dc.accountId || "default"; sessionKey = s.key; }
+  } } catch {}
+  if (targetMismatch) {
+    r.status = "skipped"; r.reason = "target-mismatch"; r.lastError = "QQ 投递目标与群报会话不符，已停止发送。";
+    delete r.nextAt; digestDelivery.save(store); return { done: true, rec: r };
+  }
   const fail = (step, e) => { const m = `${step}: ${String(e?.message || e).slice(0, 200)}`; r.errors.push(m); if (r.errors.length > 8) r.errors.shift(); r.lastError = m; };
+  let stopped = false;
   try {
+    if (!mayContinue()) { stopped = true; return { done:true, rec:r }; }
     if (r.image === "pending") {
       if (!plan.file) { r.image = "none"; r.errors.push("image: 文件缺失或过大，仅发文字"); }
       else {
@@ -1514,12 +1600,14 @@ async function digestDeliverOnce(d, opt = {}) {
       }
     }
     if (r.text === "pending") {
+      if (!mayContinue()) { stopped = true; return { done:true, rec:r }; }
       try { await callFn("send", { to, channel: "qqbot", accountId, message: plan.text, ...(sessionKey ? { sessionKey } : {}), idempotencyKey: `digest-${batchKey}-text` }, 30000); r.text = "sent"; r.textAt = Date.now(); }
       catch (e) { fail("text", e); }
     }
   } finally {
     const ok = r.text === "sent" && (r.image === "sent" || r.image === "none");
-    if (ok) { r.status = "delivered"; r.deliveredAt = Date.now(); delete r.nextAt; delete r.lastError; }
+    if (stopped) { r.status = "skipped"; r.reason = "settings-changed"; delete r.nextAt; }
+    else if (ok) { r.status = "delivered"; r.deliveredAt = Date.now(); delete r.nextAt; delete r.lastError; }
     else if (r.attempts >= DIGEST_DELIVER_MAX || opt.force === true) { r.status = "failed"; delete r.nextAt; }
     else { r.status = "retry"; r.nextAt = Date.now() + DIGEST_DELIVER_BACKOFF[Math.min(r.attempts - 1, DIGEST_DELIVER_BACKOFF.length - 1)]; }
     try { digestDelivery.save(store); } catch (e) { console.error("digest-delivery save", e.message); }
@@ -1540,11 +1628,16 @@ async function digestDeliverTick() {
     if (digestActive.has(d.id)) continue;
     // Earlier reports may await the gateway while this queued report is regenerated.
     try { d = JSON.parse(fs.readFileSync(path.join(DIGEST_DIR, d.id + ".json"), "utf8")); } catch { continue; }
-    if (!digestDeliverable(d) || !digestScheduled(d, s) || cfg.sessions[d.sessionKey] === false || !s.sessions?.[d.sessionKey]) continue;
-    const r = store.records?.[d.id]; if (r && (r.status === "delivered" || r.status === "failed" || r.status === "skipped")) continue; if (r?.nextAt && r.nextAt > Date.now()) continue;
+    if (!digestDeliverable(d) || !digestWindowOpen(digestSettings.load(), d.sessionKey, d.day, d)) continue;
+    const r = store.records?.[d.id]; if (r && (r.status === "delivered" || r.status === "failed" || r.status === "skipped" || r.status === "dry-run")) continue; if (!DIGEST_DELIVER_DRY && r?.nextAt && r.nextAt > Date.now()) continue;
     if (digestDelivering.has(d.id)) continue;
-    if (DIGEST_DELIVER_DRY) { if (!r) { digestDryRun(d); store.records[d.id] = { id: d.id, day: d.day, sessionKey: d.sessionKey, status: "dry-run", attempts: 0, image: "none", text: "pending", createdAt: Date.now() }; digestDelivery.save(store); } continue; }
-    try { await digestDeliverOnce(d); } catch (e) { console.error("digest deliver", e.message); opLog(null, "digest.deliver", d.id, false, e.message); }
+    if (DIGEST_DELIVER_DRY) {
+      digestDryRun(d);
+      const rec = r || { id: d.id, day: d.day, sessionKey: d.sessionKey, attempts: 0, image: d.image ? "pending" : "none", text: "pending", createdAt: Date.now() };
+      rec.status = "dry-run"; delete rec.nextAt; store.records[d.id] = rec;
+      digestDelivery.save(store); continue;
+    }
+    try { await digestDeliverOnce(d, { automatic: true }); } catch (e) { console.error("digest deliver", e.message); opLog(null, "digest.deliver", d.id, false, e.message); }
   }
 }
 let digestDeliverBusy = false;
@@ -1594,28 +1687,33 @@ async function interactions(key) {
 
 // 主动行为参数（只读 openclaw.json，敏感字段打码）
 const maskCfg = o => Array.isArray(o) ? o.map(maskCfg) : o && typeof o === "object" ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, /key|token|secret|password|hash/i.test(k) ? (v ? "已设置" : "未设置") : maskCfg(v)])) : o;
-const serveFile = (res, f, ct, cache = "private, max-age=3600") => { const st = fs.statSync(f); res.writeHead(200, { "content-type": ct, "content-length": String(st.size), "cache-control": cache, "x-content-type-options": "nosniff" }); fs.createReadStream(f).pipe(res); };
+const serveFile = (res, f, ct, cache = "private, max-age=3600") => streamFile(res, f, {
+  "content-type":ct, "cache-control":cache, "x-content-type-options":"nosniff"
+});
 
 Object.assign(R, {
   "GET /api/digest/settings": async () => {
-    const s = digestSettings.load(); let ss = []; try { ss = (await cached("hist-sess", 30e3, () => call("sessions.list", { limit: 500 }))).sessions || []; } catch {}
+    let ss = []; try { ss = (await cached("hist-sess", 30e3, () => call("sessions.list", { limit: 500 }))).sessions || []; } catch {}
+    const s = digestSettings.load();
     const keys = new Set([...ss.map(x => x.key), ...Object.keys(s.sessions || {})]);
-    const dc = digestDeliverCfg(s), dl = digestDelivery.load().records || {}; return { enabled: !!s.enabled, time: s.time, timeZone: TZ, imageModel: DIGEST_IMAGE_MODEL, deliver: { enabled: dc.enabled, dry: DIGEST_DELIVER_DRY, maxAttempts: DIGEST_DELIVER_MAX }, sessions: [...keys].map(k => { const last = Object.values(dl).filter(x => x.sessionKey === k).sort((a, b) => b.day.localeCompare(a.day))[0]; return { sessionKey: k, name: aliasFor(k) || ss.find(x => x.key === k)?.displayName || k, kind: /:group:/.test(k) && !/:c2c:/.test(k) ? "group" : "other", enabled: !!s.sessions?.[k], lastRunDay: s.lastRun?.[k] || null, deliver: dc.sessions[k] !== false, canDeliver: !!digestTargetOf(k), lastDelivery: last ? { day: last.day, status: last.status, image: last.image, text: last.text, attempts: last.attempts, at: last.deliveredAt || last.lastAttemptAt || null } : null }; }) };
+    const dc = digestDeliverCfg(s), dl = digestDelivery.load().records || {}; return { revision: digestSettingsRevision(s), enabled: !!s.enabled, time: s.time, timeZone: TZ, imageModel: DIGEST_IMAGE_MODEL, deliver: { enabled: dc.enabled, dry: DIGEST_DELIVER_DRY, maxAttempts: DIGEST_DELIVER_MAX }, sessions: [...keys].map(k => { const last = Object.values(dl).filter(x => x.sessionKey === k).sort((a, b) => b.day.localeCompare(a.day))[0]; return { sessionKey: k, name: aliasFor(k) || ss.find(x => x.key === k)?.displayName || k, kind: /:group:/.test(k) && !/:c2c:/.test(k) ? "group" : "other", enabled: !!s.sessions?.[k], lastRunDay: s.lastRun?.[k] || null, deliver: dc.sessions[k] !== false, canDeliver: !!digestTargetOf(k), lastDelivery: last ? { day: last.day, status: last.status, reason: last.reason, image: last.image, text: last.text, attempts: last.attempts, at: last.deliveredAt || last.lastAttemptAt || null } : null }; }) };
   },
   "POST /api/digest/settings/set": W("digest.settings.set", b => `${b.sessionKey || "global"} enabled=${b.enabled} time=${b.time ?? ""} global=${b.globalEnabled ?? ""} deliver=${b.deliverEnabled ?? ""}`, async b => {
-    const s = { ...digestSettings.load() }; s.sessions = { ...(s.sessions || {}) };
+    const s = { ...digestSettings.load() };
+    if (b.revision != null && b.revision !== digestSettingsRevision(s)) throw httpErr(409, "群报设置已在别处修改，请按最新状态重新核对。");
+    s.sessions = { ...(s.sessions || {}) };
     if (b.deliverEnabled != null) { /* HS-DIGEST-DELIVER v1 */
       if (typeof b.deliverEnabled !== "boolean") throw httpErr(400, "deliverEnabled 必须是布尔值");
       s.deliver = { enabled: s.deliver?.enabled !== false, ...(s.deliver || {}), sessions: { ...(s.deliver?.sessions || {}) } };
       if (b.sessionKey != null) { if (typeof b.sessionKey !== "string" || !b.sessionKey || b.sessionKey.length > 300) throw httpErr(400, "sessionKey 无效"); if (b.deliverEnabled) delete s.deliver.sessions[b.sessionKey]; else s.deliver.sessions[b.sessionKey] = false; }
       else s.deliver.enabled = b.deliverEnabled;
-      digestSettings.save(s); return { ok: true, deliver: digestDeliverCfg(s) };
+      saveDigestSettings(s, b.sessionKey, b.revision); return { ok: true, deliver: digestDeliverCfg(s) };
     }
     if (b.time != null) { if (!isHM(b.time)) throw httpErr(400, "time 格式应为 HH:MM（24 小时制）"); s.time = b.time; }
     if (b.globalEnabled != null) { if (typeof b.globalEnabled !== "boolean") throw httpErr(400, "globalEnabled 必须是布尔值"); s.enabled = b.globalEnabled; }
     if (b.sessionKey != null) { if (typeof b.sessionKey !== "string" || !b.sessionKey || b.sessionKey.length > 300) throw httpErr(400, "sessionKey 无效"); if (typeof b.enabled !== "boolean") throw httpErr(400, "enabled 必须是布尔值"); if (b.enabled) s.sessions[b.sessionKey] = true; else delete s.sessions[b.sessionKey]; }
     if (b.sessionKey == null && b.time == null && b.globalEnabled == null) throw httpErr(400, "没有要修改的项");
-    digestSettings.save(s); return { ok: true, enabled: s.enabled, time: s.time, sessions: s.sessions };
+    saveDigestSettings(s, b.sessionKey, b.revision); return { ok: true, enabled: s.enabled, time: s.time, sessions: s.sessions };
   }, { confirm: true }),
   "GET /api/digests": async u => { const k = u.searchParams.get("key"); const all = listDigests().filter(d => !k || d.sessionKey === k); const lim = qi(u, "limit", 30, 200); const dl = digestDelivery.load().records || {}; return { digests: all.slice(0, lim).map(({ text, ...d }) => ({ ...d, delivery: dl[d.id] ? { status: dl[d.id].status, image: dl[d.id].image, text: dl[d.id].text, attempts: dl[d.id].attempts, at: dl[d.id].deliveredAt || dl[d.id].lastAttemptAt || null, error: dl[d.id].lastError || null } : null, preview: String(text || "").slice(0, 120) })), total: all.length }; },
   "POST /api/digests/run-now": W("digest.run-now", b => b.sessionKey, async b => { need(b, "sessionKey"); if (!digestSettings.load().sessions?.[b.sessionKey]) throw httpErr(400, "该会话没有开启群报"); const day = sgParts().day, id = digestIdFor(b.sessionKey, day); if (digestActive.has(id)) throw httpErr(409, "该群报正在生成或投递中"); const delivered = digestDelivery.load().records?.[id]; if (delivered?.status === "delivered" || delivered?.image === "sent" || delivered?.text === "sent") throw httpErr(409, "该群报已有内容发出，不能覆盖；请继续投递或重发原群报"); runDigest(b.sessionKey, day).catch(() => {}); return { ok: true, started: true, day }; }, { confirm: true }),
@@ -2273,7 +2371,7 @@ async function upRoute(req, res, u) {
   if (u.pathname === "/api/uploads" && req.method === "POST") { try { const r = await upReceive(req, u); opLog(req, "uploads.put", `${r.id} ${u.searchParams.get("scope")}:${u.searchParams.get("session")} ${r.name} ${r.size}B ${r.mime}`, true); return send(res, 200, r); } catch (e) { opLog(req, "uploads.put", `${u.searchParams.get("scope")}:${u.searchParams.get("session")} ${u.searchParams.get("name")}`, false, e.message); return send(res, e.http || 500, { error: e.message, code: e.http === 413 ? "too_large" : undefined }); } }
   if (u.pathname === "/api/uploads/limits" && req.method === "GET") { try { await connect(); } catch {} const p = gwHello?.policy || {}; return send(res, 200, { maxBytes: UP_MAX, maxPerMessage: UP_MAX_PER_MSG, ttlDays: UP_TTL / 864e5, chat: { maxBytes: Math.min(UP_MAX, +p.attachments?.maxBytes || 20971520), maxImageBytes: +p.attachments?.maxImageBytes || CHAT_IMG_MAX, maxPayload: +p.maxPayload || 26214400, fromGateway: !!p.attachments }, cli: { maxBytes: UP_MAX, claudeInlineImageMax: 5242880 } }); }
   const mt = /^\/api\/uploads\/([a-f0-9]{24})$/.exec(u.pathname); const m = mt && upMeta(mt[1]); if (!m) return send(res, 404, { error: "上传不存在或已过期" });
-  if (req.method === "GET") { if (upExpired(m, Date.now())) return send(res, 404, { error: "上传不存在或已过期" }); const f = upFile(m); const inl = u.searchParams.get("download") !== "1"; return fs.createReadStream(f).on("error", () => send(res, 404, {})).once("open", function () { res.writeHead(200, mediaHeaders(inl ? m.mime : "application/octet-stream", m.name, m.size)); this.pipe(res); }); }
+  if (req.method === "GET") { if (upExpired(m, Date.now())) return send(res, 404, { error: "上传不存在或已过期" }); const f = upFile(m); const inl = u.searchParams.get("download") !== "1"; return streamFile(res, f, mediaHeaders(inl ? m.mime : "application/octet-stream", m.name)); }
   if (req.method === "DELETE") { req.resume(); fs.rmSync(path.join(UP_DIR, m.id), { recursive: true, force: true }); opLog(req, "uploads.delete", m.id, true); return send(res, 200, { ok: true }); }
   return send(res, 404, { error: "接口不存在" });
 }
@@ -2340,13 +2438,38 @@ function funMergeFeat(f, cur, v) {
       }
       o.perGroup = pg;
     } else if (f === "jealousy" && k === "otherBots") {
-      if (x === null) { delete o.otherBots; continue; } // 回到默认（芙宁娜）
+      if (x === null) { delete o.otherBots; continue; } // 清空额外机器人
       if (!Array.isArray(x) || x.length > 20) throw httpErr(400, "jealousy.otherBots 应为最多 20 项的数组 [{id,name}]，或 null");
       const seen = new Set(); o.otherBots = x.map((b, i) => { const id = String(b?.id || "").toUpperCase(); if (!FUN_PID.test(id)) throw httpErr(400, `jealousy.otherBots[${i}].id 应为 32 位 QQ openid`); if (seen.has(id)) throw httpErr(400, `jealousy.otherBots 里 id 重复：${id}`); seen.add(id); return { id, name: funVal(`jealousy.otherBots[${i}].name`, "s:20", b?.name) }; });
     } else if (FUN_SPEC[f][k]) { if (x === null) delete o[k]; else o[k] = funVal(`${f}.${k}`, FUN_SPEC[f][k], x); }
     else throw httpErr(400, `不支持的 ${f} 参数：${k}`);
   }
   return o;
+}
+function funPhrases(p) {
+  return [p.killPhrase, p.optOutAllPhrase, p.grudge.optOutPhrase, p.grudge.clearPhrase, p.gag.optOutPhrase, p.gag.deletePhrase, p.jealousy.optOutPhrase];
+}
+function hlPhrases(p) {
+  return [p.optOutPhrase, p.techMode.ownerPhraseOn, p.techMode.ownerPhraseOff];
+}
+// 只检查本次改变了实际值的口令，旧配置重名时仍能改别的设置、逐个解除冲突。重置也检查恢复后的默认口令。
+function checkChangedPhrases(before, after, readOther) {
+  const old = before.map(hlNorm), next = after.map(hlNorm);
+  const changed = next.filter((value, index) => value !== old[index]);
+  if (!changed.length) return;
+  if (changed.some(value => next.indexOf(value) !== next.lastIndexOf(value))) throw httpErr(400, "各口令不能重复（忽略空白和大小写）");
+  const other = readOther().map(hlNorm);
+  if (changed.some(value => other.includes(value))) throw httpErr(400, "拟人化口令不能和小脾气口令重复（忽略空白和大小写）");
+}
+// Read and compare inside the same synchronous turn as the atomic write.
+// Older clients can still save. New forms include their original changed sections only.
+function checkPersonaSave(expected, current) {
+  if (expected === undefined) return;
+  if (!expected || typeof expected !== "object" || Array.isArray(expected)) throw httpErr(400, "设置基线无效");
+  for (const [key, before] of Object.entries(expected)) {
+    if (JSON.stringify(current[key] ?? null) !== JSON.stringify(before))
+      throw httpErr(409, "这部分设置已在别处修改。本页草稿已保留，请核对最新设置后再编辑。");
+  }
 }
 function funMerge(stored, inP) {
   if (!inP || typeof inP !== "object" || Array.isArray(inP)) throw httpErr(400, "需要 params 对象");
@@ -2356,7 +2479,7 @@ function funMerge(stored, inP) {
     else if (k === "enabled" || k === "killOwnerOnly") { if (v === null) delete s[k]; else s[k] = funVal(k, "b", v); }
     else if (k === "killPhrase" || k === "optOutAllPhrase") { if (v === null) delete s[k]; else s[k] = funVal(k, "s:20", v); }
     else if (k === "optOut") {
-      if (!v || typeof v !== "object" || Array.isArray(v)) throw httpErr(400, "optOut 必须是对象 {<openid>: [\"all\"|\"grudge\"|\"gag\"|\"jealousy\"] | null}");
+      if (!v || typeof v !== "object" || Array.isArray(v)) throw httpErr(400, "optOut 必须是对象 {<openid>: [\"all\"|\"grudge\"|\"gag\"|\"jealousy\"|\"lexicon\"] | null}");
       const oo = { ...(s.optOut || {}) };
       for (const [pid0, list] of Object.entries(v)) {
         const pid = pid0.toUpperCase(); if (!FUN_PID.test(pid)) throw httpErr(400, `optOut 的键应为 32 位 QQ openid：${pid0}`);
@@ -2367,28 +2490,42 @@ function funMerge(stored, inP) {
       s.optOut = oo;
     } else throw httpErr(400, "不支持的参数：" + k);
   }
-  // 交叉检查：同一功能里的各口令不能重复
-  const e = funEffective(s); const ph = [e.killPhrase, e.optOutAllPhrase, e.grudge.optOutPhrase, e.grudge.clearPhrase, e.gag.optOutPhrase, e.gag.deletePhrase, e.jealousy.optOutPhrase];
-  const phn = ph.map(x => String(x).replace(/\s+/g, "").toLowerCase()); if (new Set(phn).size !== phn.length) throw httpErr(400, "各口令不能重复");
+  checkChangedPhrases(funPhrases(funEffective(stored)), funPhrases(funEffective(s)), () => hlPhrases(hlEffective(hlStored())));
   return s;
 }
 const funGrudges = () => funReadJ("grudges.json", () => ({ version: 1, people: {} }));
 const funGags = () => funReadJ("gags.json", () => ({ version: 1, groups: {} }));
+function funLine(where, x, min, max) {
+  if (typeof x !== "string") throw httpErr(400, `${where} 应为 ${min}–${max} 字的单行文本`);
+  const t = x.trim();
+  if (t.length < min || t.length > max || /[\r\n]/.test(x)) throw httpErr(400, `${where} 应为 ${min}–${max} 字的单行文本`);
+  return t;
+}
 // gate 补丁已装（fun-context.mjs 存在且 index.js 带标记）→ consumers:true；网关重启后才真正生效
-function funConsumers() { try { const d = path.join(WORKSPACE, "..", "plugins", "qq-group-followup-gate"); return fs.existsSync(path.join(d, "fun-context.mjs")) && fs.readFileSync(path.join(d, "index.js"), "utf8").includes("HOSINO-FUN-CONTEXT v"); } catch { return false; } }
+const personaPluginRoot = path.join(WORKSPACE, "..", "plugins");
+const personaConsumers = () => personaPluginStatus({ configFile: CFG, pluginsDir: personaPluginRoot });
+const funConsumers = (info = personaConsumers()) => info.gateInstalled;
+const personaConsumerNote = info => info.gateState === "disabled" ? "QQ 跟进插件已禁用。设置仍可保存。" :
+  info.gateState === "unknown" ? "未能确认 QQ 插件配置。已保存的设置是否生效仍需核对。" :
+  info.gateInstalled ? "已检测到配置目录中的插件，实际触发以运行记录为准。" :
+  "当前插件目录缺少拟人化模块，设置仍可保存。";
 // 未安装 gate 补丁时：说明什么都还不生效；已安装：只保留纯信息（候选统计这类还没做的周边），不写“不生效”
-const FUN_REQUIRES_PENDING = { "all": "gate 补丁 HOSINO-FUN-CONTEXT 还没安装，这里的设置暂时只保存" };
+const FUN_REQUIRES_PENDING = { all: "需要启用并加载 QQ 跟进插件才能执行。" };
 const FUN_INFO = {
-  "gag": "提示：梗的候选统计（ref-index 扫描）还没做，回旋镖只会用 gags.json 里已有的条目",
-  "lexicon": "提示：黑话和称呼的候选统计页尚未完成。gate 从控制台数据目录的 lexicon 子目录读取各群文件。",
+  "gag": "候选梗在群梗页里点「找出候选」才统计。你点头之前不会写进 gags.json。",
+  "lexicon": "候选黑话在黑话词典页里点「找出候选」才统计，含义要你填，确认后才写进词典。黑话不是违禁词。请确保 QQ 插件与网页使用相同的词典目录。",
 };
-const funRequires = () => (funConsumers() ? FUN_INFO : FUN_REQUIRES_PENDING);
+const funRequires = info => (funConsumers(info) ? FUN_INFO : FUN_REQUIRES_PENDING);
 function funPidArg(b) { const p = String(b?.person || "").toUpperCase(); if (!FUN_PID.test(p)) throw httpErr(400, "person 应为 32 位 QQ openid"); return p; }
 
 Object.assign(R, {
-  "GET /api/fun/params": async () => { const s = funStored(); return { params: funEffective(s), stored: s, defaults: FUN_DEFAULTS, requires: funRequires(), ...(funConsumers() ? { consumers: true, note: "gate 补丁已安装，改参数约 5 秒内生效" } : { consumers: false, note: "技能、脚本和 gate 补丁还没上线，这里的设置暂时只存不生效" }) }; },
+  "GET /api/fun/params": async () => {
+    const s = funStored(), info = personaConsumers();
+    return { params: funEffective(s), stored: s, defaults: FUN_DEFAULTS, requires: funRequires(info), consumers: funConsumers(info), note: personaConsumerNote(info) };
+  },
   "POST /api/fun/params/set": W("fun.params.set", b => Object.keys(b.params || {}).join(","), async b => {
-    const s = funMerge(funStored(), b.params); s.version = 1; const backup = funWriteJ("params.json", s);
+    const saved = funStored(); checkPersonaSave(b.expected, funEffective(saved));
+    const s = funMerge(saved, b.params); s.version = 1; const backup = funWriteJ("params.json", s);
     return { ok: true, params: funEffective(s), requires: funRequires(), backup };
   }, { confirm: true }),
   "GET /api/fun/grudges": async () => {
@@ -2412,6 +2549,27 @@ Object.assign(R, {
     const gg = funGags().groups || {}; const keys = grp ? [grp] : Object.keys(gg);
     return { groups: keys.map(k => ({ group: k, items: (gg[k]?.items || []).map(x => ({ id: x.id, quote: x.quote, context: x.context, keywords: x.keywords || [], score: x.score, addedAt: x.addedAt, uses: x.uses || 0, lastUsedAt: x.lastUsedAt || null, retired: !!x.retired, promotedToSlang: !!x.promotedToSlang })) })) };
   },
+  "POST /api/fun/gags/add": W("fun.gags.add", b => String(b.group || ""), async b => {
+    if (!FUN_GK.test(String(b.group || ""))) throw httpErr(400, "group 应为 group:<32位小写hex>");
+    const quote = funLine("quote", b.quote, 1, 40);
+    const context = b.context == null || b.context === "" ? "" : funLine("context", b.context, 0, 40);
+    let keywords = b.keywords == null ? [] : b.keywords;
+    if (!Array.isArray(keywords) || keywords.length > 8) throw httpErr(400, "keywords 应为最多 8 个的数组");
+    keywords = keywords.map((k, i) => funLine(`keywords[${i}]`, k, 1, 20));
+    if (!keywords.length) keywords = [quote.slice(0, 20)]; // 回旋镖只在消息包含 keyword 时接旧梗；空关键词永远接不上
+    const kn = keywords.map(x => String(x).replace(/\s+/g, "").toLowerCase());
+    if (new Set(kn).size !== kn.length) throw httpErr(400, "keywords 有重复项");
+    const g = funGags();
+    if (!g.groups || typeof g.groups !== "object" || Array.isArray(g.groups)) g.groups = {};
+    const bucket = g.groups[b.group] && typeof g.groups[b.group] === "object" ? g.groups[b.group] : (g.groups[b.group] = { items: [] });
+    if (!Array.isArray(bucket.items)) bucket.items = [];
+    if (bucket.items.some(x => String(x.quote || "") === quote)) throw httpErr(409, "这个群已经有同一句梗");
+    const item = { id: "gag-" + Date.now().toString(36) + "-" + crypto.randomBytes(3).toString("hex"), quote, context, keywords, addedAt: Date.now(), uses: 0, retired: false, promotedToSlang: false };
+    bucket.items.push(item);
+    g.version = 1;
+    const backup = funWriteJ("gags.json", g, "add");
+    return { ok: true, group: b.group, item, backup };
+  }, { confirm: true }),
   "POST /api/fun/gags/delete": W("fun.gags.delete", b => `${b.group} ${b.id}`, async b => {
     if (!FUN_GK.test(String(b.group || ""))) throw httpErr(400, "group 应为 group:<32位小写hex>"); if (typeof b.id !== "string" || !b.id) throw httpErr(400, "需要 id");
     const g = funGags(); const arr = g.groups?.[b.group]?.items || []; const i = arr.findIndex(x => x.id === b.id); if (i < 0) throw httpErr(404, "梗不存在");
@@ -2420,9 +2578,141 @@ Object.assign(R, {
   "GET /api/fun/trash": async () => { let fs_ = []; try { fs_ = fs.readdirSync(FUN_TRASH).filter(f => !f.startsWith(".")).sort().reverse(); } catch {} return { items: fs_.map(f => { let s = null; try { s = fs.statSync(path.join(FUN_TRASH, f)); } catch {} return { file: f, size: s?.size ?? null, mtime: s?.mtimeMs ?? null }; }) }; },
 });
 
-// ---------- v2.12：拟人化参数（写 workspace/fun/humanlike.json；和小脾气共用 .trash/ 与 40-fun-rw.conf） ----------
+// ---------- 黑话词典录入 ----------
+// 黑话只解释词义，不是违禁词拦截，不拦消息。
+const LEX_DIR = process.env.HS_LEXICON_DIR || path.join(DATA, "lexicon");
+function lexPath(groupKey) {
+  const m = String(groupKey || "").match(/^group:([0-9a-f]{32})$/);
+  if (!m) throw httpErr(400, "group 应为 group:<32位小写hex>");
+  return path.join(LEX_DIR, m[1] + ".json");
+}
+function lexEmpty() { return { version: 1, slang: [], names: [], style: { general: [], triggered: [] } }; }
+function lexRead(groupKey) {
+  const fp = lexPath(groupKey);
+  try { return { path: fp, data: JSON.parse(fs.readFileSync(fp, "utf8")), exists: true }; }
+  catch (e) { if (e.code === "ENOENT") return { path: fp, data: lexEmpty(), exists: false }; throw httpErr(500, "无法读取本群词典，请检查文件格式和读写权限。"); }
+}
+function lexTrashCopy(fp, tag) {
+  if (!fs.existsSync(fp)) return null;
+  const trash = path.join(LEX_DIR, ".trash");
+  fs.mkdirSync(trash, { recursive: true, mode: 0o700 });
+  const ts = new Date().toISOString().replace(/[:.]/g, "-");
+  const base = path.basename(fp);
+  for (let n = 0; ; n++) {
+    const dst = path.join(trash, `${ts}${n ? "-" + n : ""}-${tag ? tag + "-" : ""}${base}`);
+    try { fs.copyFileSync(fp, dst, fs.constants.COPYFILE_EXCL); return path.basename(dst); } catch (e) { if (e.code !== "EEXIST" || n >= 50) throw e; }
+  }
+}
+function lexWrite(groupKey, data) {
+  fs.mkdirSync(LEX_DIR, { recursive: true, mode: 0o700 });
+  const fp = lexPath(groupKey);
+  const backup = lexTrashCopy(fp, "write");
+  const out = { ...data, version: 1, updatedAt: new Date().toISOString() };
+  const tmp = fp + ".tmp-" + crypto.randomUUID();
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(out, null, 1), { mode: 0o600, flag: "wx" });
+    fs.renameSync(tmp, fp);
+  } finally { fs.rmSync(tmp, { force:true }); }
+  return { data: out, backup };
+}
+function lexValidate(data) {
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw httpErr(400, "需要对象");
+  const slang = Array.isArray(data.slang) ? data.slang : [];
+  const names = Array.isArray(data.names) ? data.names : [];
+  for (const x of slang) {
+    if (!x || typeof x.term !== "string" || !x.term.trim() || x.term.length > 40 || /[\r\n]/.test(x.term)) throw httpErr(400, "slang.term 必填且 ≤40 字的单行文本");
+    if (x.meaning != null && (typeof x.meaning !== "string" || x.meaning.length > 80)) throw httpErr(400, "slang.meaning ≤80 字");
+  }
+  for (const x of names) {
+    const id = String(x?.id || "").toUpperCase();
+    if (!/^[0-9A-F]{32}$/.test(id)) throw httpErr(400, "names.id 应为 32 位 openid");
+    x.id = id;
+  }
+  const style = data.style && typeof data.style === "object" && !Array.isArray(data.style) ? data.style : { general: [], triggered: [] };
+  return { ...data, version: 1, slang, names, style };
+}
+Object.assign(R, {
+  "GET /api/fun/lexicon": async u => {
+    const group = u.searchParams.get("group");
+    const { data, exists } = lexRead(group);
+    return { group, lexicon: data, exists };
+  },
+  "POST /api/fun/lexicon/set": W("fun.lexicon.set", b => String(b.group || ""), async b => {
+    const src = b.lexicon && typeof b.lexicon === "object" ? { ...b.lexicon } : { ...b };
+    delete src.group; delete src.confirm;
+    const data = lexValidate(src);
+    const w = lexWrite(b.group, data);
+    return { ok: true, ...w };
+  }),
+  "POST /api/fun/lexicon/entry": W("fun.lexicon.entry", b => `${b.group || ""} ${b.kind || "slang"}`, async b => {
+    const kind = (b.kind === "name" || b.kind === "names") ? "names" : "slang";
+    const { data } = lexRead(b.group);
+    const list = Array.isArray(data[kind]) ? data[kind] : [];
+    const entry = b.entry;
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw httpErr(400, "需要 entry");
+    if (b.delete === true) {
+      const i = list.findIndex(x => (entry.id && String(x.id) === String(entry.id)) || (kind === "slang" && entry.term && x.term === entry.term) || (kind === "names" && entry.id && String(x.id).toUpperCase() === String(entry.id).toUpperCase()));
+      if (i < 0) throw httpErr(404, "词条不存在");
+      list.splice(i, 1);
+      data[kind] = list;
+      const w = lexWrite(b.group, lexValidate(data));
+      return { ok: true, removed: 1, ...w };
+    }
+    const id = entry.id || (kind === "slang" ? `e-${Date.now()}` : entry.id);
+    if (kind === "names" && !id) throw httpErr(400, "names.id 应为 32 位 openid");
+    const i = list.findIndex(x => String(x.id) === String(id) || (kind === "slang" && entry.term && x.term === entry.term));
+    const next = { ...entry, id };
+    if (i >= 0) list[i] = { ...list[i], ...next }; else list.push(next);
+    data[kind] = list;
+    const w = lexWrite(b.group, lexValidate(data));
+    return { ok: true, ...w };
+  }),
+});
+
+// HOSINO-CANDIDATE-REVIEW v1：点了才扫描，不新增定时器。确认前不写 gags.json / 词典。
+async function loadGagHistory(group) {
+  const ss = (await call("sessions.list", { limit: 500 })).sessions || [];
+  const want = group ? group.slice("group:".length) : "";
+  const picked = ss.filter((x) => {
+    const m = /:group:([0-9a-f]{32})$/i.exec(String(x.key || ""));
+    if (!m || /:c2c:/i.test(String(x.key || ""))) return false;
+    return !want || m[1].toLowerCase() === want;
+  });
+  const groups = {};
+  for (const sess of picked) {
+    const m = /:group:([0-9a-f]{32})$/i.exec(String(sess.key || ""));
+    const gk = "group:" + m[1].toLowerCase();
+    const raw = await call("chat.history", { sessionKey: sess.key, limit: 1000 }, 20000);
+    const h = buildHistory(raw, sess);
+    const arr = groups[gk] || (groups[gk] = []);
+    for (const msg of h.messages || []) {
+      if (msg.role !== "user" && msg.role !== "assistant") continue;
+      const text = textOf(msg).trim();
+      const image = /\[CQ:image|\[图片\]|\[Image/i.test(text) || (Array.isArray(msg.content) && msg.content.some((b) => b?.type === "image"));
+      if (!text && !image) continue;
+      const ts = typeof msg.ts === "number" ? msg.ts : Date.parse(msg.ts); arr.push({ at: Number.isFinite(ts) ? ts : 0, pid: String(msg.senderId || "").toUpperCase(), text, isBot: msg.role === "assistant", image });
+    }
+  }
+  return { source: "chat.history", groups };
+}
+
+installCandidateRoutes(R, {
+  W, httpErr, FUN_GK,
+  funDir: FUN_DIR,
+  lexDir: LEX_DIR,
+  funGags,
+  funWriteJ,
+  lexRead,
+  lexWrite,
+  lexValidate,
+  loadHistory: loadGagHistory,
+  params: () => funEffective(funStored()),
+});
+
+// ---------- v2.12：拟人化参数（写 workspace/fun/humanlike.json；和小脾气共用 .trash/） ----------
 const HL_FEATS = ["techMode", "followup", "opinion", "dontKnow", "proactive", "quirk", "mood", "sensitive", "protect", "morning", "robotBit", "mbti",
-  "c2c", "c2cMerge", "c2cClosing", "c2cTyping", "c2cContinuity", "c2cFollowup", "c2cProactive"]; // HOSINO-PRIVATE-COMPANION v1：私聊各项（只对管理员的 QQ 私聊）
+  "c2c", "c2cMerge", "c2cClosing", "c2cTyping", "c2cContinuity", "c2cFollowup", "c2cProactive",
+  "applyToPrivate", "applyToMain", "lifeDay", "favourTone", "sulk", "lexiconStyle", "hackerBit", "terseReply", "stubborn", "playGuard"]; // HOSINO-PRIVATE-COMPANION + HOSINO-HUMANLIKE-FUN7 v1 v1：私聊各项（只对管理员的 QQ 私聊）；补上网关已有、默认关的六键
 const HL_QUIRK_SUGGESTIONS = ["嗯……怎么说呢", "算了不说了", "就那种感觉你懂吧"];
 const HL_DEFAULTS = {
   enabled: false, optOutPhrase: "别拟人", optOut: {}, perGroup: {},
@@ -2446,7 +2736,20 @@ const HL_DEFAULTS = {
   c2cContinuity: { enabled: false, lookbackMin: 30, maxLines: 3 },
   c2cFollowup: { enabled: false },
   c2cProactive: { enabled: false, quietThresholdMin: 240, minIntervalMin: 360, dailyCap: 1, quietHoursStart: 0, quietHoursEnd: 9, checkEveryMin: 30, pauseAfterUnanswered: 2, requireReason: true },
+  /* 网关已有、控制台原先不能保存；默认全关，不新增心跳 */
+  applyToPrivate: { enabled: false },
+  applyToMain: { enabled: false },
+  lifeDay: { enabled: false },
+  favourTone: { enabled: false, knowAt: 5, familiarAt: 30, closeAt: 100 },
+  sulk: { enabled: false, minEntries: 5, ignoreTurns: 2, probability: 0.35, cooldownMin: 180 },
+  lexiconStyle: { enabled: false, maxGeneral: 3 },
+  /* HOSINO-HUMANLIKE-FUN7 v1 */
+  hackerBit: { enabled: false, payLine: "缺少支付权限，建议 V 我 50", keywords: ["管理员","群主","管理权限","红包","转账","查IP","查我ip","ip地址","定位","人肉","黑进","入侵","提权","黑客","破解","开挂"], ownerExempt: true, alwaysClarify: false, perPersonDailyCap: 1, perGroupDailyCap: 3, cooldownMin: 10 },
+  terseReply: { enabled: false, probability: 0.15, triggerWords: ["哈","嘿","嘻","hhh","233","草","笑死","绷不住","蚌埠住了","666"], maxLen: 8, maxChars: 2, includeAddressed: false, allowSticker: false, perGroupDailyCap: 3, cooldownMin: 20 },
+  stubborn: { enabled: false, probability: 0.5, correctionKeywords: ["说错了","你错了","不对","搞错了","弄错了","记错了","算错了","你说反了","不是这样","应该是","更正"], applyToOwner: false, perPersonDailyCap: 2, perGroupDailyCap: 3, cooldownMin: 30 },
+  playGuard: { enabled: true, windowMin: 10 },
 };
+
 // 类型：b p i:min:max s:max e:a|b l:最多条数:每条最长（字符串数组，去重忽略空白/大小写）
 const HL_SPEC = {
   techMode: { enabled: "b", stickyMin: "i:0:240", keywords: "l:50:40", ownerPhraseOn: "s:20", ownerPhraseOff: "s:20", allowPersonaLine: "b" },
@@ -2468,8 +2771,20 @@ const HL_SPEC = {
   c2cContinuity: { enabled: "b", lookbackMin: "i:5:180", maxLines: "i:1:6" },
   c2cFollowup: { enabled: "b" },
   c2cProactive: { enabled: "b", quietThresholdMin: "i:60:4320", minIntervalMin: "i:60:4320", dailyCap: "i:0:4", quietHoursStart: "i:0:23", quietHoursEnd: "i:0:23", checkEveryMin: "i:10:240", pauseAfterUnanswered: "i:1:10", requireReason: "b" },
+  applyToPrivate: { enabled: "b" },
+  applyToMain: { enabled: "b" },
+  lifeDay: { enabled: "b" },
+  favourTone: { enabled: "b", knowAt: "i:1:500", familiarAt: "i:1:2000", closeAt: "i:1:10000" },
+  sulk: { enabled: "b", minEntries: "i:1:50", ignoreTurns: "i:1:10", probability: "p", cooldownMin: "i:10:1440" },
+  lexiconStyle: { enabled: "b", maxGeneral: "i:0:10" },
+  /* HOSINO-HUMANLIKE-FUN7 v1 */
+  hackerBit: { enabled: "b", payLine: "s:30", keywords: "l:30:20", ownerExempt: "b", alwaysClarify: "b", perPersonDailyCap: "i:0:10", perGroupDailyCap: "i:0:20", cooldownMin: "i:0:240" },
+  terseReply: { enabled: "b", probability: "p", triggerWords: "l:30:12", maxLen: "i:1:12", maxChars: "i:1:4", includeAddressed: "b", allowSticker: "b", perGroupDailyCap: "i:0:20", cooldownMin: "i:0:240" },
+  stubborn: { enabled: "b", probability: "p", correctionKeywords: "l:30:12", applyToOwner: "b", perPersonDailyCap: "i:0:5", perGroupDailyCap: "i:0:20", cooldownMin: "i:0:240" },
+  playGuard: { enabled: "b", windowMin: "i:1:240" },
 };
-const HL_GROUP_KEYS = ["followup", "opinion", "dontKnow", "proactive", "quirk", "mood", "protect", "morning", "robotBit", "mbti"];
+
+const HL_GROUP_KEYS = ["followup", "opinion", "dontKnow", "proactive", "quirk", "mood", "protect", "morning", "robotBit", "mbti", "hackerBit", "terseReply", "stubborn"]; // HOSINO-HUMANLIKE-FUN7 v1：playGuard 不分群
 const hlNorm = x => String(x).replace(/\s+/g, "").toLowerCase();
 function hlVal(where, t, x) {
   const [k, a, b] = t.split(":");
@@ -2489,7 +2804,7 @@ function hlEffective(s) {
 const hlStored = () => funReadJ("humanlike.json", () => ({ version: 1 }));
 const opinions = createOpinionService({
   dir:FUN_DIR, humanlike:hlStored,
-  installed:() => opinionsInstalled(CFG,path.join(WORKSPACE,"..","plugins","qq-group-followup-gate")),
+  installed:() => personaConsumers().opinionsInstalled,
 });
 async function skyMemories() {
   const signal=AbortSignal.timeout(4000);
@@ -2512,7 +2827,7 @@ async function skyMemories() {
 }
 const conversationLab = createConversationLab({
   dir:FUN_DIR, humanlike:hlStored, aliases:loadAliases,
-  installed:() => gateInstalled(CFG,path.join(WORKSPACE,"..","plugins","qq-group-followup-gate")),
+  installed:() => personaConsumers().labInstalled,
   groups:() => (cache.get("hist-sess")?.v?.sessions || []).flatMap(s => {
     const match = /^agent:main:qqbot:group:([0-9a-f]{32})$/i.exec(s.key);
     return match ? [{id:match[1],name:aliasFor(s.key) || s.groupSubject || s.displayName}] : [];
@@ -2562,24 +2877,52 @@ function hlMerge(stored, inP) {
   if (e.c2cProactive.quietHoursStart === e.c2cProactive.quietHoursEnd) throw httpErr(400, "c2cProactive.quietHoursStart 和 quietHoursEnd 不能相同");
   if (e.morning.habitMinDays > e.morning.habitWindowDays) throw httpErr(400, "morning.habitMinDays 不能大于 habitWindowDays");
   { const a = e.robotBit.keywords.map(hlNorm), b2 = e.robotBit.sincereKeywords.map(hlNorm); if (a.some(x => b2.includes(x))) throw httpErr(400, "robotBit.keywords 和 sincereKeywords 不能有相同项"); }
-  const ph = [e.optOutPhrase, e.techMode.ownerPhraseOn, e.techMode.ownerPhraseOff].map(hlNorm);
-  if (new Set(ph).size !== ph.length) throw httpErr(400, "各口令不能重复（忽略空白和大小写）");
-  try { const fp = funEffective(funStored()); const others = [fp.killPhrase, fp.optOutAllPhrase, fp.grudge.optOutPhrase, fp.grudge.clearPhrase, fp.gag.optOutPhrase, fp.gag.deletePhrase, fp.jealousy.optOutPhrase].map(hlNorm); if (ph.some(p => others.includes(p))) throw httpErr(400, "拟人化口令不能和小脾气口令重复"); } catch (err) { if (err.http === 400) throw err; }
+  { const a = e.hackerBit.keywords.map(hlNorm), b2 = e.terseReply.triggerWords.map(hlNorm); if (a.some(x => b2.includes(x))) throw httpErr(400, "hackerBit.keywords 和 terseReply.triggerWords 不能有相同项"); } /* HOSINO-HUMANLIKE-FUN7 v1 */
+  checkChangedPhrases(hlPhrases(hlEffective(stored)), hlPhrases(e), () => funPhrases(funEffective(funStored())));
   return s;
 }
-let PR_ = null; const personaRuntime = () => (PR_ ||= makePersonaRuntime({ logDir: LOG_DIR, funDir: FUN_DIR, pluginsDir: path.join(WORKSPACE, "..", "plugins"), dataFile: path.join(DATA, "persona-runtime.json") })); // HOSINO-PERSONA-RUNTIME v1
-const HL_REQUIRES_PENDING = { "all": "gate 补丁 HOSINO-FUN-CONTEXT 还没安装，这里的设置暂时只保存" };
+let PR_ = null; const personaRuntime = () => (PR_ ||= makePersonaRuntime({ logDir: LOG_DIR, funDir: FUN_DIR, configFile: CFG, pluginsDir: personaPluginRoot, dataFile: path.join(DATA, "persona-runtime.json") })); // HOSINO-PERSONA-RUNTIME v1
+const HL_REQUIRES_PENDING = FUN_REQUIRES_PENDING;
 const HL_INFO = {
   "proactive.mode=heartbeat": "提示：心跳模式由 gate 自带的定时器按 heartbeatIntervalMin 检查，条件都满足才跑一次心跳轮（会用一次模型调用），没理由就不说话；没开时不产生任何调用",
   "morning.mode=heartbeat": "提示：心跳模式到 heartbeatHour 时由 gate 直接发一句固定的“早！（今天我第一）”类短句（不调用模型）；当天已经有人说过早就不发",
   "robotBit": "提示：认真问是不是真人时一律如实回答，不受开关影响",
 };
-const hlRequires = () => (funConsumers() ? HL_INFO : HL_REQUIRES_PENDING);
-function hlView(s) { return { params: hlEffective(s), stored: s, defaults: HL_DEFAULTS, suggestions: { quirkPhrases: HL_QUIRK_SUGGESTIONS }, requires: hlRequires(), c2cConsumers: pcConsumers(), ...(funConsumers() ? { consumers: true, note: "gate 补丁已安装，改参数约 5 秒内生效" } : { consumers: false, note: "技能和 gate 补丁还没上线，这里的设置暂时只存不生效" }) }; }
+const hlFun7Live = (info = personaConsumers()) => info.fun7Installed;
+const hlRequires = (info = personaConsumers()) => {
+  if (!funConsumers(info)) return HL_REQUIRES_PENDING;
+  if (hlFun7Live(info)) return HL_INFO;
+  const tip = "当前插件未检测到这项能力，暂时只能保存设置。";
+  return { ...HL_INFO, hackerBit: tip, terseReply: tip, stubborn: tip, playGuard: tip };
+};
+function hlView(s) {
+  const info = personaConsumers();
+  return { params: hlEffective(s), stored: s, defaults: HL_DEFAULTS, suggestions: { quirkPhrases: HL_QUIRK_SUGGESTIONS }, requires: hlRequires(info),
+    c2cConsumers: pcConsumers(info), consumers: funConsumers(info), note: personaConsumerNote(info) };
+}
 /* HOSINO-PRIVATE-COMPANION v1：网关私聊补丁装没装（gate 插件里有 private-companion.mjs 且 index.js 带标记） */
-function pcConsumers() { try { const d = path.join(WORKSPACE, "..", "plugins", "qq-group-followup-gate"); return fs.readFileSync(path.join(d, "private-companion.mjs"), "utf8").includes("HOSINO-PRIVATE-COMPANION v1") && fs.readFileSync(path.join(d, "index.js"), "utf8").includes("HOSINO-PRIVATE-COMPANION v1"); } catch { return false; } }
+function pcConsumers(info = personaConsumers()) { return info.pcInstalled; }
 Object.assign(R, {
   "GET /api/fun/humanlike": async () => hlView(hlStored()),
+  "GET /api/hoshino/summary": async () => {
+    // Home only needs counts. Do not enumerate memories, private photos, or diary entries.
+    const out={};
+    try{
+      const room=nook.get();
+      out.room={outfit:room.outfit,period:room.period,lamp:room.lamp,sleeping:room.sleeping};
+      out.visits=room.stats?.visits;
+      if(Array.isArray(room.diary))out.diaries=room.diary.length;
+    }catch{}
+    try{
+      const o=opinions.view();
+      out.opinions={enabled:o.enabled,installed:o.installed,lab:o.lab,privateEnabled:o.privateEnabled,reason:o.reason,available:o.available,count:Array.isArray(o.items)?o.items.length:null};
+    }catch{}
+    try{
+      const col=await cached("memcol",60e3,()=>q(`/collections/${MEMCOL}`));
+      if(Number.isSafeInteger(col?.points_count)&&col.points_count>=0)out.points=col.points_count;
+    }catch{}
+    return out;
+  },
   "GET /api/memory/sky": () => composeSky({memories:skyMemories,diary:()=>nook.get().diary,opinions:opinions.view}),
   "GET /api/fun/opinions": () => opinions.view(),
   "POST /api/fun/opinions/set": W("fun.opinions.set", "opinions", b => opinions.change(b), { confirm:true }),
@@ -2590,7 +2933,8 @@ Object.assign(R, {
   "POST /api/fun/conversation-lab/set": W("fun.conversation.set", "conversation", b => conversationLab.save(b), { confirm:true }),
   "POST /api/fun/conversation-lab/person": W("fun.conversation.person", "conversation", b => conversationLab.person(b), { confirm:true }),
   "POST /api/fun/humanlike/set": W("fun.humanlike.set", b => Object.keys(b.params || {}).join(","), async b => {
-    const s = hlMerge(hlStored(), b.params); s.version = 1; const backup = funWriteJ("humanlike.json", s);
+    const saved = hlStored(); checkPersonaSave(b.expected, hlEffective(saved));
+    const s = hlMerge(saved, b.params); s.version = 1; const backup = funWriteJ("humanlike.json", s);
     return { ok: true, ...hlView(s), backup };
   }, { confirm: true }),
   /* HOSINO-PERSONA-RUNTIME v1：只读，拟人化每项在网关里有没有真的跑、卡在哪 */
@@ -2599,7 +2943,45 @@ Object.assign(R, {
   "POST /api/fun/humanlike/c2c/resume": W("fun.humanlike.c2c.resume", () => "c2c-resume", async () => {
     const o = { version: 1, requestedAt: Date.now() }; funWriteJ("c2c-resume.json", o); return { ok: true, requestedAt: o.requestedAt };
   }, { confirm: true }),
-  "GET /api/fun/humanlike/followups": async () => { const d = funReadJ("followups.json", () => ({ version: 1, items: [] })); return { items: Array.isArray(d.items) ? d.items : [], updatedAt: d.updatedAt ?? null }; },
+  "GET /api/fun/humanlike/followups": async () => {
+    const record = v => !!v && typeof v === "object" && !Array.isArray(v);
+    const validTs = t => (typeof t === "number" || (typeof t === "string" && /^\d{1,15}$/.test(t))) &&
+      Number.isSafeInteger(+t) && +t > 0 && +t <= 8640000000000000 ? +t : null;
+    const clean = (s, n) => typeof s === "string" ? s.trim().slice(0,n) : "";
+    const read = name => {
+      try {
+        const r = funReadJ(name, () => ({}));
+        if (record(r)) return r;
+      } catch { /* Do not leak storage paths or raw parse errors. */ }
+      throw httpErr(503, "暂时无法读取追问记录，请稍后重试。");
+    };
+    const state = name => {
+      const x = read(name);
+      if (x.asked == null) return {};
+      if (!record(x.asked)) throw httpErr(503, "追问状态暂时无法读取，请稍后重试。");
+      return x.asked;
+    };
+    const d = read("followups.json");
+    if (d.items === undefined && Object.keys(d).length === 0) return {items:[],updatedAt:null};
+    if (!Array.isArray(d.items) || !d.items.every(record)) throw httpErr(503, "待追问的记录格式异常，请检查后重试。");
+    const group = d.items.length ? state("gate-state.json") : {};
+    const direct = d.items.length ? state("c2c-state.json") : {};
+    const evidence = (map,id) => id != null && Object.hasOwn(map,id) ? validTs(map[id]) : null;
+    // Both QQ paths can prompt the owner about the same event. An entry marks a model prompt, not delivery.
+    const items = d.items.map(x => {
+      const id = typeof x.id === "string" && x.id || (Number.isSafeInteger(x.id) ? String(x.id) : null);
+      const groupAt = x.group ? evidence(group,id) : null;
+      const privateAt = evidence(direct,id);
+      const legacyAt = validTs(x.askedAt);
+      const askedAt = Math.max(groupAt||0,privateAt||0,legacyAt||0) || null;
+      const topic = clean(x.event,120) || clean(x.topic,120);
+      return {topic, askedAt, groupAt, privateAt,
+        name:clean(x.name,48), person:isOpenId(x.person) ? String(x.person) : undefined,
+        group:typeof x.group === "string" && /^(?:group:)?[a-f0-9]{32}$/i.test(x.group) ? x.group : undefined,
+        createdAt:validTs(x.createdAt), dueAt:validTs(x.dueAt)};
+    });
+    return {items,updatedAt:validTs(d.updatedAt)};
+  },
 });
 
 // ---------- HOSINO-VOICE-TTS v1：语音设置（写 workspace/fun/voice-tts.json；xingye_tts.py 每次合成读，gate 5 秒内读） ----------
@@ -2612,14 +2994,33 @@ const VT_DEFAULTS = {
   mimo: { model: "mimo-v2.5-tts", voice: "冰糖" },
 };
 const VT_KEYFILE = process.env.HS_FISH_ENV || path.join(os.homedir(), ".config", "hosino", "fish.env");
-const vtStored = () => funReadJ("voice-tts.json", () => ({ version: 1 }));
-// 旧配置、局部写入和恢复默认都只允许免费合成。保留用户的音色和情绪参数。
-function vtFree(s) { return { ...s, provider: VT_DEFAULTS.provider, fish: { ...s.fish, model: VT_DEFAULTS.fish.model, fallback: VT_DEFAULTS.fish.fallback } }; }
-function vtFreeOnly(value, expected) { if (value !== null && value !== expected) throw httpErr(409, "当前仅使用 Fish s3-pro-free，不启用付费回退。请刷新页面。"); }
+function vtStored() {
+  const s = funReadJ("voice-tts.json", () => ({ version: 1 }));
+  if (!s || typeof s !== "object" || Array.isArray(s) ||
+      ["fish", "mimo", "voiceEmotion"].some(k => s[k] != null && (typeof s[k] !== "object" || Array.isArray(s[k]))))
+    throw httpErr(503, "语音设置格式异常，已暂停写入。");
+  return s;
+}
+// The server reports the operator's daily route; neither a web edit nor a
+// preview authorizes paid speech. The optional QQ script enforces its own gate.
+const VV_PREVIEW_MODEL = "s3-pro-free";
+const VT_MODELS = new Set(["s3-pro", "s3-pro-free"]);
+function vtRouteLocked() { throw httpErr(409, "模型、引擎和回退由服务器管理。请刷新后再修改其他语音设置。"); }
+function vtPublic(s) {
+  // Only expose supported voice preferences, even for an older file containing credentials.
+  const result = {};
+  for (const k of ["version", "updatedAt", "provider"]) if (Object.hasOwn(s, k)) result[k] = s[k];
+  for (const k of ["voiceEmotion", "fish", "mimo"]) if (s[k])
+    result[k] = Object.fromEntries(Object.keys(VT_DEFAULTS[k]).filter(f => Object.hasOwn(s[k], f)).map(f => [f, s[k][f]]));
+  return result;
+}
 function vtEffective(s) {
-  const o = { ...VT_DEFAULTS, ...s };
-  for (const k of ["voiceEmotion", "fish", "mimo"]) o[k] = { ...VT_DEFAULTS[k], ...(s[k] && typeof s[k] === "object" ? s[k] : {}) };
-  delete o.updatedAt; delete o.version; return vtFree(o);
+  const stored = vtPublic(s), o = { ...VT_DEFAULTS, ...stored };
+  for (const k of ["voiceEmotion", "fish", "mimo"]) o[k] = { ...VT_DEFAULTS[k], ...stored[k] };
+  if (!VT_MODELS.has(o.fish.model)) o.fish.model = VT_DEFAULTS.fish.model;
+  o.provider = VT_DEFAULTS.provider;
+  o.fish.fallback = VT_DEFAULTS.fish.fallback;
+  delete o.updatedAt; delete o.version; return o;
 }
 function vtNum(where, x, lo, hi) { if (typeof x !== "number" || !Number.isFinite(x) || x < lo || x > hi) throw httpErr(400, `${where} 应在 ${lo}–${hi}`); return x; }
 function vtBool(where, x) { if (typeof x !== "boolean") throw httpErr(400, `${where} 必须是布尔值`); return x; }
@@ -2628,21 +3029,28 @@ function vtMerge(stored, inP) {
   if (!inP || typeof inP !== "object" || Array.isArray(inP)) throw httpErr(400, "需要 params 对象");
   const s = { ...stored };
   for (const [k, v] of Object.entries(inP)) {
-    if (k === "provider") { vtFreeOnly(v, VT_DEFAULTS.provider); continue; }
+    if (k === "provider") vtRouteLocked();
     if (!["voiceEmotion", "fish", "mimo"].includes(k)) throw httpErr(400, "不支持的参数：" + k);
-    if (v === null) { delete s[k]; continue; }
+    if (v === null) {
+      // Preserve routing and unrelated script-specific keys when resetting the editor.
+      const kept = { ...s[k] };
+      for (const key of Object.keys(VT_DEFAULTS[k])) if (key !== "model" && key !== "fallback") delete kept[key];
+      if (Object.keys(kept).length) s[k] = kept; else delete s[k];
+      continue;
+    }
     if (typeof v !== "object" || Array.isArray(v)) throw httpErr(400, `${k} 必须是对象或 null`);
     const o = { ...(s[k] && typeof s[k] === "object" ? s[k] : {}) };
     for (const [kk, x] of Object.entries(v)) {
       const w = `${k}.${kk}`;
+      if ((k === "fish" && (kk === "model" || kk === "fallback")) || (k === "mimo" && kk === "model")) vtRouteLocked();
+      if (!Object.hasOwn(VT_DEFAULTS[k], kk)) throw httpErr(400, "不支持的语音参数");
       if (x === null) { delete o[kk]; continue; }
       if (k === "voiceEmotion") {
         if (kk === "enabled") o[kk] = vtBool(w, x);
         else if (kk === "markers") { if (!Array.isArray(x) || x.length > 30) throw httpErr(400, `${w} 应为最多 30 条的数组`); const m = x.map((y, i) => vtMarker(`${w}[${i}]`, y)); if (new Set(m).size !== m.length) throw httpErr(400, `${w} 有重复项`); o[kk] = m; }
         else throw httpErr(400, `${k} 不支持的参数：${kk}`);
       } else if (k === "fish") {
-        if (kk === "model" || kk === "fallback") vtFreeOnly(x, VT_DEFAULTS.fish[kk]);
-        else if (kk === "referenceId") { if (typeof x !== "string" || !/^[0-9a-f]{32}$/.test(x)) throw httpErr(400, `${w} 应为 32 位小写十六进制`); o[kk] = x; }
+        if (kk === "referenceId") { if (typeof x !== "string" || !/^[0-9a-f]{32}$/.test(x)) throw httpErr(400, `${w} 应为 32 位小写十六进制`); o[kk] = x; }
         else if (kk === "temperature" || kk === "topP") o[kk] = vtNum(w, x, 0, 1);
         else if (kk === "timeoutSec") o[kk] = vtNum(w, x, 3, 120);
         else if (["perSentence", "stripLeadingUm", "emotionTags"].includes(kk)) o[kk] = vtBool(w, x);
@@ -2652,7 +3060,7 @@ function vtMerge(stored, inP) {
           const m = {}; for (const [mk, mv] of Object.entries(x)) { const kk2 = vtMarker(`${w} 的键`, mk); if (!VT_TAGS.includes(mv)) throw httpErr(400, `${w}.${mk} 只能取 ${VT_TAGS.join("/")}`); m[kk2] = mv; } o[kk] = m;
         } else throw httpErr(400, `${k} 不支持的参数：${kk}`);
       } else {
-        if (kk === "model" || kk === "voice") { if (typeof x !== "string" || !x.trim() || x.length > 40) throw httpErr(400, `${w} 应为 1–40 字`); o[kk] = x.trim(); }
+        if (kk === "voice") { if (typeof x !== "string" || !x.trim() || x.length > 40) throw httpErr(400, `${w} 应为 1–40 字`); o[kk] = x.trim(); }
         else throw httpErr(400, `${k} 不支持的参数：${kk}`);
       }
     }
@@ -2660,11 +3068,22 @@ function vtMerge(stored, inP) {
   }
   const e = vtEffective(s);
   if (e.voiceEmotion.markers.length) { const mk = Object.keys(e.fish.emotionMap); const bad = e.voiceEmotion.markers.filter(m => !mk.includes(m)); if (bad.length) throw httpErr(400, `voiceEmotion.markers 里这些不在情绪映射表中：${bad.join("、")}`); }
-  return vtFree(s);
+  return s;
 }
-function vtKeyPresent() { try { const st = fs.statSync(VT_KEYFILE); return st.isFile() && st.size > "FISH_API_KEY=".length + 1; } catch (e) { return e.code === "ENOENT" ? false : null; } }
+function vtKeyPresent() { if (process.env.FISH_API_KEY?.trim()) return true; try { const st = fs.statSync(VT_KEYFILE); return st.isFile() && st.size > "FISH_API_KEY=".length + 1; } catch (e) { return e.code === "ENOENT" ? false : null; } }
 function vtVoices() { try { const d = JSON.parse(fs.readFileSync(path.join(WORKSPACE, "voices", "voices.json"), "utf8")); return (Array.isArray(d.voices) ? d.voices : []).filter(v => v && /^[0-9a-f]{32}$/.test(v.id)).map(v => ({ alias: String(v.alias || ""), id: v.id, title: String(v.title || v.alias || v.id), default: !!v.default })); } catch { return []; } }
-function vtView(s) { return { params: vtEffective(s), stored: s, voiceRouteReady: s?.provider === VT_DEFAULTS.provider && s?.fish?.model === VT_DEFAULTS.fish.model && s?.fish?.fallback === VT_DEFAULTS.fish.fallback, defaults: VT_DEFAULTS, keyPresent: vtKeyPresent(), note: "Fish 密钥只在服务器环境变量里，这里只显示是否已配置；改动下一次合成即生效，情绪标记提示约 5 秒内生效" }; }
+function vtView(s) {
+  const params = vtEffective(s), stored = vtPublic(s);
+  const source = (s.provider != null && s.provider !== "fish") ||
+    (s.fish?.fallback != null && s.fish.fallback !== "none") ||
+    (Object.hasOwn(s.fish || {}, "model") && !VT_MODELS.has(s.fish.model))
+    ? "unsupported" : VT_MODELS.has(s.fish?.model) ? "configured" : "default";
+  // Older dashboards use this flag to offer a free-only repair. Such a repair
+  // is rejected by vtMerge, including attempts to null out routing keys.
+  const voiceRouteReady = s.provider === "fish" && s.fish?.model === VV_PREVIEW_MODEL && s.fish?.fallback === "none";
+  return { params, stored, voiceRoute: { source, previewModel: VV_PREVIEW_MODEL }, voiceRouteReady, defaults: VT_DEFAULTS,
+    keyPresent: vtKeyPresent(), note: "日常模型由服务器管理，实际合成取决于 QQ 端脚本。试听固定使用免费模型。" };
+}
 Object.assign(R, {
   "GET /api/fun/voice-tts": async () => vtView(vtStored()),
   "GET /api/fun/voice-tts/options": async () => ({ providers: [{ id: "fish", label: "Fish Audio" }], fallbacks: ["none"], emotionTags: VT_TAGS, voices: vtVoices(), voiceParams: "GET /api/stickers/params 的 voice 段（概率/冷却/每日上限/静音时段），用 POST /api/stickers/params/set 修改" }),
@@ -2761,7 +3180,7 @@ function vvCacheTrim(dir, max) { try { const fl = fs.readdirSync(dir).map(f => {
 async function vvPreview(q, req) {
   const id = vvResolve(q.id ?? q.alias); let text = String(q.text ?? "").replace(/[\r\n]+/g, " ").trim() || VV_DEFAULT_TEXT;
   if ([...text].length > VV_LIM.textMax) throw httpErr(400, `试听台词最多 ${VV_LIM.textMax} 字`);
-  const model = vtEffective(vtStored()).fish.model, dir = path.join(VV_DATA, "preview");
+  const model = VV_PREVIEW_MODEL, dir = path.join(VV_DATA, "preview");
   const f = path.join(dir, crypto.createHash("sha256").update(`${model}\0${id}\0${text}`).digest("hex").slice(0, 40) + ".mp3");
   try { const buf = fs.readFileSync(f); const now = new Date(); fs.utimesSync(f, now, now); return { __raw: { type: "audio/mpeg", buf, headers: { "x-voice-cache": "hit" } } }; } catch {}
   vvKey(); // 没有密钥时直接 503，不占试听额度
@@ -2841,6 +3260,7 @@ const SEC = { "x-content-type-options": "nosniff", "x-frame-options": "DENY", "r
 const CHAT_RECALL = () => !/^(0|false|off|no)$/i.test(process.env.QQ_RECALL_ENABLED || "");
 for (const m of ["log", "error", "warn"]) { const o = console[m].bind(console); console[m] = (...a) => o(...a.map(x => typeof x === "string" ? redactText(x) : x instanceof Error ? redactText(String(x.message)) : x)); } // HOSINO-REDACT v2：控制台日志也过一遍
 const memSearch = makeMemorySearch({ readCfg: () => JSON.parse(fs.readFileSync(CFG, "utf8")), envFile: path.join(path.dirname(CFG), ".env"), onSecret: rememberSecret, qdrantUrl: QDRANT, collection: MEMCOL, log: (ep, target, ok, msg) => console.log(`[memsearch] ${ep} ${ok ? "ok" : "fail"} ${target}${msg ? " " + msg : ""}`) });
+const qqReplyTiming = createQqReplyTiming({ logDir: LOG_DIR, receiptsDir: process.env.QQ_RECEIPT_DIR || path.join(STATE_DIR, "qqbot/delivery-receipts") });
 const chatActions = makeChatActions({ call, readCfg: () => JSON.parse(fs.readFileSync(CFG, "utf8")), receiptsDir: process.env.QQ_RECEIPT_DIR || path.join(STATE_DIR, "qqbot/delivery-receipts"), enabled: CHAT_RECALL });
 const memUserName = uid => { const id = String(uid || "").trim(); let m, key = null; if (!id) return null; /* HOSINO-5FEATURES v2：/api/memory/users 带名字，规则同 memAttr */
   if ((m = /^peer:group:([0-9a-f]+)$/i.exec(id))) key = "group:" + m[1].toLowerCase(); else if ((m = /^peer:(.+)$/i.exec(id))) { const v = m[1].trim(), n2i = memNameToId(); key = isOpenId(v) ? "person:" + v.toLowerCase() : n2i.get(v) ? "person:" + n2i.get(v) : "name:" + v; } else if (isOpenId(id)) key = "person:" + id.toLowerCase(); else key = "name:" + id;
@@ -2924,7 +3344,8 @@ const webServer = http.createServer(async (req, res) => {
     }
     let p = path.normalize(u.pathname).replace(/^(\.\.[/\\])+/, ""); if (p === "/" || !path.extname(p)) p = "/index.html";
     const fp = path.join(PUB, p); if (!fp.startsWith(PUB)) return send(res, 403, {});
-    fs.readFile(fp, (e, d) => { if (e) { res.writeHead(404); return res.end(); } res.writeHead(200, { "content-type": MIME[path.extname(fp)] || "application/octet-stream", "cache-control": p === "/index.html" ? "no-cache" : "max-age=3600", ...SEC }); res.end(d); });
+    return await serveStatic(req, res, PUB, fp, { "content-type": MIME[path.extname(fp)] || "application/octet-stream",
+      "cache-control": ["index.html","sw.js"].includes(path.basename(fp)) ? "no-cache" : "max-age=3600", ...SEC });
   } catch (e) { send(res, e.http || 502, { error: e.message, code: e.code, ...(e.body && typeof e.body === "object" ? e.body : {}) }); }
 }).listen(PORT, "127.0.0.1", () => console.log("hosino-console on", PORT));
 companion.attach(webServer);

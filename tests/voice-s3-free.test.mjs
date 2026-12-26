@@ -100,7 +100,7 @@ async function render(f, confirm = true) {
     },
     top: () => "", paint(v, html) { v.innerHTML = html; return v; },
     dirtyBar: () => '<div id="vtsb"><button data-save>Save</button></div>',
-    scrollY: 0, scrollTo() {}, esc: String, confirmDialog: async () => confirm,
+    scrollY: 0, scrollTo() {}, esc: String, vvE: String, confirmDialog: async () => confirm,
     route() {}, toast() {}, funErr(e) { throw e; }, scrub: String, notReady: () => false,
   };
   vm.runInNewContext(view, context, { filename: "voice-tts-view.js" });
@@ -108,64 +108,70 @@ async function render(f, confirm = true) {
   return { root, window, submits };
 }
 
-test("effective settings are free, but readiness reflects all three persisted fields", async () => {
-  for (const initial of [
-    {}, stale, { ...freeRoute, provider: "mimo" },
-    { provider: "fish", fish: { ...freeRoute.fish, model: "s3-pro" } },
-    { provider: "fish", fish: { model: "s3-pro-free" } },
-    { provider: "fish", fish: { ...freeRoute.fish, fallback: "xai" } },
-  ]) {
-    const f = fixture(initial);
-    const current = await f.get();
-    checkFree(current.defaults);
-    checkFree(current.params);
-    assert.equal(current.voiceRouteReady, false);
-    assert.deepEqual(f.state.stored, initial);
-    assert.equal(f.state.writes, 0);
+const paidRoute = { provider:"fish", fish:{ model:"s3-pro", fallback:"none", referenceId:id, temperature:0.65 } };
+
+test("new installs start free, existing routes are reported without a write or secret exposure", async () => {
+  for (const [initial,source] of [[{},"default"], [stale,"unsupported"], [freeRoute,"configured"], [paidRoute,"configured"]]) {
+    const f=fixture(initial);
+    const d=await f.get();
+    checkFree(d.defaults);
+    assert.equal(d.params.fish.model,initial===paidRoute?"s3-pro":"s3-pro-free");
+    assert.equal(d.voiceRoute.previewModel,"s3-pro-free");
+    assert.equal(d.voiceRoute.source,source);
+    assert.equal(d.voiceRouteReady,initial===freeRoute);
+    assert.deepEqual(f.state.stored,initial);assert.equal(f.state.writes,0);
   }
-  const f = fixture(freeRoute);
-  assert.equal((await f.get()).voiceRouteReady, true);
-  const options = await f.options();
-  assert.deepEqual(Array.from(options.providers, p => p.id), ["fish"]);
-  assert.deepEqual(Array.from(options.fallbacks), ["none"]);
+  const old=fixture({ ...paidRoute, token:"hidden-value", fish:{...paidRoute.fish,key:"hidden-value"} });
+  assert.doesNotMatch(JSON.stringify(await old.get()),/hidden-value/);
+  assert.doesNotMatch(JSON.stringify(await old.save({fish:{topP:0.7}})),/hidden-value/);
+  assert.equal(old.state.stored.fish.key,"hidden-value"); // don't corrupt an old file
+  const options=await old.options();
+  assert.deepEqual(Array.from(options.providers,p=>p.id),["fish"]);
+  assert.deepEqual(Array.from(options.fallbacks),["none"]);
 });
 
-test("old pages cannot select other models, providers or fallbacks; ordinary validation remains intact", async () => {
-  const f = fixture();
-  for (const params of [
-    { provider: "xai" }, { provider: "mimo" }, { fish: { model: "s2.1-pro-free" } },
-    { fish: { model: "s3-pro" } }, { fish: { fallback: "xai" } }, { fish: { fallback: "mimo" } },
-  ]) await assert.rejects(f.save(params), { status: 409 });
-  for (const params of [
-    { fish: { temperature: 2 } }, { fish: { referenceId: "bad" } }, { fish: { defaultTag: "?" } },
-    { voiceEmotion: { markers: ["notfound"] } }, { other: {} },
-  ]) await assert.rejects(f.save(params), { status: 400 });
-  assert.equal(f.state.writes, 0);
-  assert.deepEqual(f.state.stored, stale);
+test("no stale page may set or clear routing keys, including old free-only repair", async () => {
+  for (const initial of [freeRoute, paidRoute]) {
+    const f = fixture(initial);
+    for (const params of [
+      { provider:"xai" }, { provider:null }, freeRoute, { fish:{ model:"s3-pro" } },
+      { fish:{ model:null } }, { fish:{ model:"drama-3" } }, { fish:{ fallback:"xai" } },
+      { fish:{ fallback:null } }, { mimo:{model:null} }, { provider:"mimo" }
+    ]) await assert.rejects(f.save(params),{status:409});
+    for (const params of [
+      { fish:{ temperature:2 } }, { fish:{ referenceId:"bad" } }, { fish:{ defaultTag:"?" } },
+      { voiceEmotion:{markers:["notfound"]} }, { other:{} }, { fish:{key:null} }
+    ]) await assert.rejects(f.save(params),{status:400});
+    assert.equal(f.state.writes,0);assert.deepEqual(f.state.stored,initial);
+  }
+  for (const malformed of [null,[],{fish:[]},{fish:"x"}]) {
+    const f=fixture(malformed);await assert.rejects(f.save({fish:{topP:.7}}),{status:503});
+    assert.equal(f.state.writes,0);
+  }
 });
 
-test("partial writes, old reset forms and explicit sync all persist the free route", async () => {
-  for (const params of [
-    { provider: null, fish: null, voiceEmotion: null, mimo: null },
-    { fish: { model: null, fallback: null } }, freeRoute, {}, { fish: { topP: 0.75 } },
-  ]) {
-    const f = fixture();
-    const saved = await f.save(params);
-    checkFree(saved.params);
-    checkFree(f.state.stored);
-    assert.equal((await f.get()).voiceRouteReady, true);
-    if (params.fish !== null) {
-      assert.equal(f.state.stored.fish.referenceId, id);
-      assert.equal(f.state.stored.fish.temperature, 0.65);
-      assert.deepEqual(f.state.stored.mimo, stale.mimo);
-    }
+test("editing a voice, tuning or resetting does not rewrite daily models and fallback", async () => {
+  for (const initial of [paidRoute,freeRoute,stale,{}]) {
+    const f=fixture(initial);
+    await f.save({fish:{topP:.75},voiceEmotion:{enabled:true}});
+    assert.equal(f.state.stored.fish.referenceId,initial.fish?.referenceId);
+    assert.equal(f.state.stored.fish.temperature,initial.fish?.temperature);
+    await f.save({fish:{referenceId:"c".repeat(32)}});
+    assert.equal((await f.get()).params.fish.referenceId,"c".repeat(32));
+    await f.save({fish:null,voiceEmotion:null});
+    assert.equal(f.state.stored.provider,initial.provider);
+    assert.equal(f.state.stored.fish?.model,initial.fish?.model);
+    assert.equal(f.state.stored.fish?.fallback,initial.fish?.fallback);
+    assert.equal(f.state.stored.fish?.referenceId,undefined);
+    assert.equal(f.state.stored.fish?.temperature,undefined);
+    assert.equal(f.state.writes,3);
   }
 });
 
 test("preview sends the free model header and never reuses paid audio or charges a cache hit", async () => {
-  const f = fixture();
+  const f = fixture(paidRoute);
   const q = { id, text: "你好" };
-  const digest = crypto.createHash("sha256").update([stale.fish.model, id, q.text].join("\0")).digest("hex").slice(0, 40);
+  const digest = crypto.createHash("sha256").update([paidRoute.fish.model, id, q.text].join("\0")).digest("hex").slice(0, 40);
   f.state.cache.set(path.join("/mock", "preview", digest + ".mp3"), Buffer.alloc(400, 0));
   const first = await f.preview(q);
   assert.equal(first.__raw.headers["x-voice-cache"], "miss");
@@ -192,31 +198,28 @@ test("preview 429 refunds its local slot and makes no fallback request", async (
   assert.deepEqual(f.state.calls.map(c => c.model), ["s3-pro-free"]);
 });
 
-test("mismatch warning offers explicit route-only sync; cancelling leaves settings untouched", async () => {
-  const f = fixture({ ...stale, provider: "fish", fish: { ...stale.fish, model: "s2.1-pro-free", fallback: "xai" } });
-  const cancelled = await render(f, false);
-  assert.match(cancelled.root.textContent, /可能使用其他引擎/);
-  cancelled.root.querySelector("[data-vtrepair]").click();
-  await tick();
-  assert.equal(f.state.writes, 0);
-  const { root, submits } = await render(f);
-  root.querySelector("[data-vtrepair]").click();
-  await tick();
-  assert.deepEqual(submits, [freeRoute]);
-  assert.equal(f.state.writes, 1);
-  checkFree(f.state.stored);
-  assert.equal(f.state.stored.fish.referenceId, id);
-  assert.equal(f.state.stored.fish.temperature, 0.65);
-  assert.deepEqual(f.state.stored.voiceEmotion, stale.voiceEmotion);
-  assert.equal((await f.get()).voiceRouteReady, true);
-  const refreshed = await render(f);
-  assert.equal(refreshed.root.querySelector("[data-vtrepair]"), null);
-  assert.doesNotMatch(refreshed.root.textContent, /可能使用其他引擎/);
+test("an existing paid model is reported and the editor submits only changed parameters", async () => {
+  const f=fixture(paidRoute);
+  const {root,window,submits}=await render(f);
+  assert.match(root.querySelector("[data-vt-daily]").textContent,/s3-pro.*可能计费/);
+  assert.match(root.querySelector("[data-vt-preview]").textContent,/s3-pro-free/);
+  assert.equal(root.querySelector("[data-vtrepair]"),null);
+  const select=root.querySelector('[data-vs="fish.voice"]');
+  // Reflect a browser's one selected option without linkedom's multi-select normalization.
+  for (const el of select.querySelectorAll("option")) el.removeAttribute("selected");
+  select.querySelector('option[value="'+"c".repeat(32)+'"]').setAttribute("selected","");
+  assert.equal(select.value,"c".repeat(32));
+  select.dispatchEvent(new window.Event("change",{bubbles:true}));
+  root.querySelector("[data-save]").click();await tick();
+  assert.deepEqual(submits,[{fish:{referenceId:"c".repeat(32)}}]);
+  assert.equal(f.state.stored.fish.model,"s3-pro");
+  assert.equal((await f.get()).params.fish.referenceId,"c".repeat(32));
+  const legacy=await render(fixture(stale));
+  assert.match(legacy.root.querySelector("[data-vt-daily]").textContent,/需核对/);
 });
 
 test("voice and emotion controls remain editable while model and paid fallback controls stay hidden", async () => {
-  const f = fixture();
-  await f.save(freeRoute);
+  const f = fixture({...freeRoute, fish:{...freeRoute.fish,referenceId:id},mimo:stale.mimo});
   const { root, window, submits } = await render(f);
   assert.match(root.textContent, /s3-pro-free/);
   assert.match(root.textContent, /免费版/);

@@ -8,13 +8,13 @@
   const dur = m => m >= 60 && m % 60 === 0 ? `${m / 60} 小时` : `${m} 分钟`;
   const hh = h => String(h).padStart(2, "0") + ":00";
   let GROUPS = [
-    { id: "moyu", n: "摸鱼小分队", oid: "a7c3e91b04d84f2a91c6e8b0d5f3172a" },
-    { id: "fe", n: "前端互助群", oid: "b8d4f02c15e9503b02d7f9c1e604283b" },
-    { id: "game", n: "周末开黑", oid: "c9e5013d26fa614c13e80ad2f715394c" },
+    { id: "moyu", n: "摸鱼小分队", oid: "decaf00fdecaf00fdecaf00fdecaf00f" },
+    { id: "fe", n: "前端互助群", oid: "decaf010decaf010decaf010decaf010" },
+    { id: "game", n: "周末开黑", oid: "decaf011decaf011decaf011decaf011" },
   ];
   const DMS = [
-    { id: "owner", n: "主人私聊", oid: "d0f6124e370b725d24f91be308264a5d", dm: 1 },
-    { id: "ache-dm", n: "阿澈私聊", oid: "e107235f481c836e350a2cf419375b6e", dm: 1 },
+    { id: "owner", n: "主人私聊", oid: "decaf012decaf012decaf012decaf012", dm: 1 },
+    { id: "ache-dm", n: "阿澈私聊", oid: "decaf013decaf013decaf013decaf013", dm: 1 },
   ];
   const SESS = () => [...GROUPS, ...DMS];
   const sessOf = id => SESS().find(x => x.id === id);
@@ -421,12 +421,12 @@
   const role = k => ROLES.find(x => x[0] === k)[1];
   const FACT = { nickname: "专属称呼", preference: "口味", boundary: "玩笑刹车", listen: "先听他说", score: "猜拳战绩" };
   let PEOPLE = [
-    { id: "owner", n: "主人", oid: "d0f6124e370b725d24f91be308264a5d", in: [{ s: "主人私聊", guess: "friend", at: "00:58", facts: { nickname: "老师", preference: "少冰柠檬茶", score: "3 胜 2 负" } }] },
-    { id: "ache", n: "阿澈", oid: "e107235f481c836e350a2cf419375b6e", in: [{ s: "摸鱼小分队", guess: "banter", at: "00:39", facts: { nickname: "澈哥", preference: "少糖奶茶" } }, { s: "周末开黑", guess: "friend", at: "昨天 21:07", facts: { score: "1 胜 2 负" } }] },
-    { id: "xiaoman", n: "小满", oid: "f2183460592d947f461b3d0520486c7f", in: [{ s: "摸鱼小分队", guess: "friend", at: "00:40", facts: { boundary: "暂时不开她玩笑" } }, { s: "前端互助群", guess: "tech", at: "12月20日", facts: {} }] },
-    { id: "beibei", n: "北北", oid: "032945617a3ea580572c4e1631597d80", in: [{ s: "周末开黑", guess: "new", at: "昨天 20:51", facts: {} }] },
-    { id: "laozhou", n: "老周", oid: "143a56728b4fb691683d5f27426a8e91", in: [{ s: "前端互助群", guess: "tech", at: "12月22日", facts: { preference: "美式，不加糖" } }] },
-    { id: "qihai", n: "七海", oid: "254b67839c50c7a2794e6038537b9fa2", in: [{ s: "摸鱼小分队", guess: "new", at: "12月19日", facts: {} }] },
+    { id: "owner", n: "主人", oid: "decaf012decaf012decaf012decaf012", in: [{ s: "主人私聊", guess: "friend", at: "00:58", facts: { nickname: "老师", preference: "少冰柠檬茶", score: "3 胜 2 负" } }] },
+    { id: "ache", n: "阿澈", oid: "decaf013decaf013decaf013decaf013", in: [{ s: "摸鱼小分队", guess: "banter", at: "00:39", facts: { nickname: "澈哥", preference: "少糖奶茶" } }, { s: "周末开黑", guess: "friend", at: "昨天 21:07", facts: { score: "1 胜 2 负" } }] },
+    { id: "xiaoman", n: "小满", oid: "decaf014decaf014decaf014decaf014", in: [{ s: "摸鱼小分队", guess: "friend", at: "00:40", facts: { boundary: "暂时不开她玩笑" } }, { s: "前端互助群", guess: "tech", at: "12月20日", facts: {} }] },
+    { id: "beibei", n: "北北", oid: "decaf001decaf001decaf001decaf001", in: [{ s: "周末开黑", guess: "new", at: "昨天 20:51", facts: {} }] },
+    { id: "laozhou", n: "老周", oid: "decaf003decaf003decaf003decaf003", in: [{ s: "前端互助群", guess: "tech", at: "12月22日", facts: { preference: "美式，不加糖" } }] },
+    { id: "qihai", n: "七海", oid: "decaf005decaf005decaf005decaf005", in: [{ s: "摸鱼小分队", guess: "new", at: "12月19日", facts: {} }] },
   ];
   // 可以单独退出、也可以按群关掉的类别
   const KINDS = [["humanlike", "followup", "追问近况"], ["humanlike", "mood", "察觉情绪"], ["humanlike", "protect", "护短"], ["humanlike", "opinion", "有主见"], ["humanlike", "dontKnow", "拿不准就直说"], ["humanlike", "quirk", "口癖"], ["humanlike", "robotBit", "被叫人机"], ["humanlike", "mbti", "盲猜 MBTI"], ["humanlike", "proactive", "冷场接话"], ["humanlike", "morning", "抢早安"], ["fun", "grudge", "记仇"], ["fun", "gag", "群梗"], ["fun", "jealousy", "吃醋"]];
@@ -445,7 +445,7 @@
     }
     const { init, reg } = collect([...all, ...over]), names = {};
     for (const x of ITEMS) { Object.assign(init, x.on); for (const p of [...Object.keys(x.on || {}), ...(x.f || []).flatMap(s => s.f).flatMap(f => f.q ? [f.p, f.q] : [f.p])]) names[p] ??= x.n; }
-    init["fun.jealousy.otherBots"] = [{ id: "365c7894ad61d8b38a5f7149648c0ab3", n: "隔壁小助手" }, { id: "476d89a5be72e9c49b60825a759d1bc4", n: "群管家" }]; names["fun.jealousy.otherBots"] = "吃醋";
+    init["fun.jealousy.otherBots"] = [{ id: "decaf008decaf008decaf008decaf008", n: "隔壁小助手" }, { id: "decaf00adecaf00adecaf00adecaf00a", n: "群管家" }]; names["fun.jealousy.otherBots"] = "吃醋";
     for (const g of GROUPS) {
       const on = g.id !== "fe";
       SWITCH["g:" + g.id] = [`lab.groups.${g.id}`, `humanlike.perGroup.${g.id}.enabled`]; for (const p of SWITCH["g:" + g.id]) init[p] = on;
@@ -761,17 +761,17 @@
   // ================= 语音 =================
 
   let VOICES = [
-    { id: "hoshino", fid: "7a1c2e90b4d84f2a91c6e8b0d5f3172a", n: "星野", alias: "hoshino", lock: 1, call: "星野、默认", lang: "日语", out: "中文、日语、英语", like: "1.2 万", use: "38.6 万", d: "平时说话用的声音" },
-    { id: "shiroko", fid: "8b2d3f01c5e9503b02d7f9c1e604283b", n: "白子", alias: "shiroko_ja", call: "白子、日配白子", lang: "日语", out: "中文、日语", like: "8420", use: "21.3 万", d: "冷静一点的声音" },
-    { id: "narrator", fid: "9c3e4012d6fa614c13e80ad2f715394c", n: "午夜电台", alias: "night_radio", call: "电台、主播", lang: "中文", out: "中文、英语", like: "2310", use: "6.4 万", d: "念长一点的内容" },
-    { id: "genki", fid: "0d4f5123e70b725d24f91be308264a5d", n: "元气店员", alias: "genki_shop", call: "店员", lang: "日语", out: "中文、日语", like: "960", use: "1.1 万", d: "" },
+    { id: "hoshino", fid: "decaf00cdecaf00cdecaf00cdecaf00c", n: "星野", alias: "hoshino", lock: 1, call: "星野、默认", lang: "日语", out: "中文、日语、英语", like: "1.2 万", use: "38.6 万", d: "平时说话用的声音" },
+    { id: "shiroko", fid: "decaf00ddecaf00ddecaf00ddecaf00d", n: "白子", alias: "shiroko_ja", call: "白子、日配白子", lang: "日语", out: "中文、日语", like: "8420", use: "21.3 万", d: "冷静一点的声音" },
+    { id: "narrator", fid: "decaf00edecaf00edecaf00edecaf00e", n: "午夜电台", alias: "night_radio", call: "电台、主播", lang: "中文", out: "中文、英语", like: "2310", use: "6.4 万", d: "念长一点的内容" },
+    { id: "genki", fid: "decaf002decaf002decaf002decaf002", n: "元气店员", alias: "genki_shop", call: "店员", lang: "日语", out: "中文、日语", like: "960", use: "1.1 万", d: "" },
   ];
   const FOUND = [
-    { id: "1e5a6234f81c836e350a2cf419375b6e", n: "星野（睡前版）", by: "momo", lang: "日语", use: "4.2 万", like: "2100" },
-    { id: "2f6b7345092d947f461b3d0520486c7f", n: "星野 广播剧", by: "小夜", lang: "中文", use: "1.8 万", like: "980" },
-    { id: "307c84561a3ea580572c4e1631597d80", n: "图书馆管理员", by: "paper", lang: "中文", use: "9200", like: "640" },
-    { id: "418d95672b4fb691683d5f27426a8e91", n: "海边民宿老板", by: "shio", lang: "日语", use: "3100", like: "210" },
-    { id: "529e06783c50c7a2794e6038537b9fa2", n: "夜班店员", by: "hana", lang: "韩语", use: "1800", like: "140" },
+    { id: "decaf004decaf004decaf004decaf004", n: "星野（睡前版）", by: "momo", lang: "日语", use: "4.2 万", like: "2100" },
+    { id: "decaf006decaf006decaf006decaf006", n: "星野 广播剧", by: "小夜", lang: "中文", use: "1.8 万", like: "980" },
+    { id: "decaf007decaf007decaf007decaf007", n: "图书馆管理员", by: "paper", lang: "中文", use: "9200", like: "640" },
+    { id: "decaf009decaf009decaf009decaf009", n: "海边民宿老板", by: "shio", lang: "日语", use: "3100", like: "210" },
+    { id: "decaf00bdecaf00bdecaf00bdecaf00b", n: "夜班店员", by: "hana", lang: "韩语", use: "1800", like: "140" },
   ];
   const VV_LANGS = [["", "全部语言"], ["中文", "中文"], ["日语", "日语"], ["英语", "英语"], ["韩语", "韩语"], ["法语", "法语"], ["德语", "德语"], ["西语", "西语"]];
   const voiceCover = v => `<span class="ps-cov" aria-hidden="true">${v.lock ? cat({ gw: 1, qq: 1 }) : `<i>${safe([...(v.n || "?")][0] || "?")}</i>`}</span>`;
@@ -1047,13 +1047,13 @@
 
   const ATTR = { user_id: "按用户 ID", source: "按来源会话", prefix: "按前缀", group: "按群", none: "没法归属" };
   const SUBJ = [
-    { id: "owner", n: "主人", c: 18, at: "刚刚", dm: 1, oid: "d0f6124e370b725d24f91be308264a5d", attr: { user_id: 12, source: 6 }, raw: { 用户: ["d0f6124e370b725d24f91be308264a5d"], 写法: ["主人", "老师"] } },
-    { id: "ache", n: "阿澈", c: 16, at: "20 分钟前", dm: 1, oid: "e107235f481c836e350a2cf419375b6e", attr: { user_id: 10, prefix: 4, source: 2 }, raw: { 用户: ["e107235f481c836e350a2cf419375b6e"], 写法: ["阿澈", "澈哥"] } },
-    { id: "xiaoman", n: "小满", c: 12, at: "昨天", dm: 1, oid: "f2183460592d947f461b3d0520486c7f", attr: { user_id: 8, source: 4 }, raw: { 写法: ["小满"] } },
-    { id: "beibei", n: "北北", c: 10, at: "昨天", dm: 1, oid: "032945617a3ea580572c4e1631597d80", attr: { source: 7, prefix: 3 }, raw: { 写法: ["北北"] } },
-    { id: "moyu", n: "摸鱼小分队", c: 12, at: "昨天", oid: "a7c3e91b04d84f2a91c6e8b0d5f3172a", attr: { group: 12 } },
-    { id: "fe", n: "前端互助群", c: 8, at: "12月21日", oid: "b8d4f02c15e9503b02d7f9c1e604283b", attr: { group: 8 } },
-    { id: "game", n: "周末开黑", c: 8, at: "12月20日", oid: "c9e5013d26fa614c13e80ad2f715394c", attr: { group: 8 } },
+    { id: "owner", n: "主人", c: 18, at: "刚刚", dm: 1, oid: "decaf012decaf012decaf012decaf012", attr: { user_id: 12, source: 6 }, raw: { 用户: ["decaf012decaf012decaf012decaf012"], 写法: ["主人", "老师"] } },
+    { id: "ache", n: "阿澈", c: 16, at: "20 分钟前", dm: 1, oid: "decaf013decaf013decaf013decaf013", attr: { user_id: 10, prefix: 4, source: 2 }, raw: { 用户: ["decaf013decaf013decaf013decaf013"], 写法: ["阿澈", "澈哥"] } },
+    { id: "xiaoman", n: "小满", c: 12, at: "昨天", dm: 1, oid: "decaf014decaf014decaf014decaf014", attr: { user_id: 8, source: 4 }, raw: { 写法: ["小满"] } },
+    { id: "beibei", n: "北北", c: 10, at: "昨天", dm: 1, oid: "decaf001decaf001decaf001decaf001", attr: { source: 7, prefix: 3 }, raw: { 写法: ["北北"] } },
+    { id: "moyu", n: "摸鱼小分队", c: 12, at: "昨天", oid: "decaf00fdecaf00fdecaf00fdecaf00f", attr: { group: 12 } },
+    { id: "fe", n: "前端互助群", c: 8, at: "12月21日", oid: "decaf010decaf010decaf010decaf010", attr: { group: 8 } },
+    { id: "game", n: "周末开黑", c: 8, at: "12月20日", oid: "decaf011decaf011decaf011decaf011", attr: { group: 8 } },
     { id: "none", n: "认不出是谁的", c: 6, at: "12月9日", attr: { none: 6 } },
   ];
   let MEM = [
@@ -1148,9 +1148,9 @@
   // ================= 群 =================
 
   const STAT = {
-    moyu: { today: 128, reply: 14, last: "00:41", windowFrom: "12月17日", windowCount: 486, people: [["阿澈", 212, 18, 6, "00:39", 1, "e107235f481c836e350a2cf419375b6e"], ["小满", 148, 11, 9, "00:40", 0, "f2183460592d947f461b3d0520486c7f"], ["七海", 64, 3, 5, "昨天", 2, "254b67839c50c7a2794e6038537b9fa2"], ["北北", 31, 4, 1, "昨天", 0, "032945617a3ea580572c4e1631597d80"]] },
-    fe: { today: 0, reply: 0, last: "昨天 23:20", windowFrom: "12月17日", windowCount: 214, people: [["老周", 96, 12, 4, "昨天", 0, "143a56728b4fb691683d5f27426a8e91"], ["小满", 88, 15, 2, "昨天", 1, "f2183460592d947f461b3d0520486c7f"], ["阿澈", 12, 1, 0, "12月21日", 0, "e107235f481c836e350a2cf419375b6e"]] },
-    game: { today: 0, reply: 0, last: "昨天 21:07", windowFrom: "12月17日", windowCount: 198, people: [["北北", 73, 9, 3, "昨天", 0, "032945617a3ea580572c4e1631597d80"], ["阿澈", 70, 8, 5, "昨天", 1, "e107235f481c836e350a2cf419375b6e"], ["小满", 41, 5, 2, "昨天", 0, "f2183460592d947f461b3d0520486c7f"]] },
+    moyu: { today: 128, reply: 14, last: "00:41", windowFrom: "12月17日", windowCount: 486, people: [["阿澈", 212, 18, 6, "00:39", 1, "decaf013decaf013decaf013decaf013"], ["小满", 148, 11, 9, "00:40", 0, "decaf014decaf014decaf014decaf014"], ["七海", 64, 3, 5, "昨天", 2, "decaf005decaf005decaf005decaf005"], ["北北", 31, 4, 1, "昨天", 0, "decaf001decaf001decaf001decaf001"]] },
+    fe: { today: 0, reply: 0, last: "昨天 23:20", windowFrom: "12月17日", windowCount: 214, people: [["老周", 96, 12, 4, "昨天", 0, "decaf003decaf003decaf003decaf003"], ["小满", 88, 15, 2, "昨天", 1, "decaf014decaf014decaf014decaf014"], ["阿澈", 12, 1, 0, "12月21日", 0, "decaf013decaf013decaf013decaf013"]] },
+    game: { today: 0, reply: 0, last: "昨天 21:07", windowFrom: "12月17日", windowCount: 198, people: [["北北", 73, 9, 3, "昨天", 0, "decaf001decaf001decaf001decaf001"], ["阿澈", 70, 8, 5, "昨天", 1, "decaf013decaf013decaf013decaf013"], ["小满", 41, 5, 2, "昨天", 0, "decaf014decaf014decaf014decaf014"]] },
   };
   const DIGEST = [
     { id: "d-1", g: "moyu", day: "12月23日", n: 312, img: 1, status: "ok", use: "文字 1.8 万 token，配图 1 张", t: "搬家、推车和一只橘猫", prompt: "一只困倦的猫坐在纸箱旁边，旁边有一辆手推车和一只橘猫，暖色室内光，简洁插画。", textModel: "gpt-6-luna", imageModel: "配图模型", notes: 1, dur: "18 秒", preview: "阿澈这周末搬家，下午一直在借推车。", x: "# 今天聊了什么\n\n- 阿澈这周末搬家，下午一直在借推车，最后七海答应周六送过去\n- 「土豆」被塞进航空箱时叫得整栋楼都听见了\n- 小满面试回来只说了一句「感觉还行」\n\n# 定下来的事\n\n- 周六晚上八点半开黑，20:15 星野来喊人\n\n# 今日一句\n\n七海：推车可以借，猫要抱一下。" },

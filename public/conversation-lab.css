@@ -21,6 +21,12 @@
 .ql-master,.ql-runtime,.ql-scope,.ql-bar,.ql-tabs,.ql-caption,.ql-field,.ql-number,.ql-row,.ql-choice,.ql-show,.ql-bubble,.ql-silence,.ql-person,.ql-log,.ql-head,.ql-add,.ql-actions,.ql-opt,.ql-text,.ql-who{display:flex;align-items:center;gap:10px}
 .ql-master h3{font-size:19px;line-height:1.4;margin:0 0 4px;font-weight:720;letter-spacing:.01em;color:var(--ql-brand)}
 .ql-master p,.ql-explain,.ql-fine,.ql-tip{font-size:13px;color:var(--ql-copy);line-height:1.7}
+.ql-eligibility{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 14px;padding-top:8px;line-height:1.55}
+.ql-eligibility b,.ql-availability{color:var(--ql-brand);font-size:13px;font-weight:650}
+.ql-eligibility span{color:var(--ql-copy);font-size:12.5px}
+.ql-eligibility[data-paused=true] b{color:var(--ql-rose)}
+.ql-availability{margin:0 0 10px;line-height:1.55;font-weight:550}
+.ql-eligibility span:empty{display:none}
 .ql-runtime{border-top:1px solid var(--ql-line);margin-top:12px;padding-top:12px;gap:8px 20px;flex-wrap:wrap;font-size:12px;color:var(--ql-copy)}
 .ql-runtime span,.ql-caption b,.ql-person>span:last-child{display:inline-flex;align-items:center;gap:5px}
 .ql-runtime .ql-good{color:var(--ql-brand)}
@@ -39,7 +45,13 @@
 .ql-scope span{font-size:13px;color:var(--ql-brand);font-weight:620}
 .ql-scope .hs-icon{color:var(--ql-copy)}
 .ql-bar{padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid var(--ql-line)}
-.ql-bar>[data-count]{margin-left:auto;font-size:12px;color:var(--ql-copy)}
+.ql-scope .ql-grow{display:grid;gap:2px;line-height:1.36}
+.ql-scope small{display:block;color:var(--ql-brand);font-size:12px;font-weight:550}
+.ql-scope small:empty,.ql-hint:empty{display:none}
+.ql-scope [data-group-detail]{color:var(--ql-copy);font-size:11.5px}
+.ql-bar>[data-ql=refresh]{margin-left:auto}
+.ql-eligibility [data-count]{color:var(--ql-ink);font-weight:600}
+.ql-eligibility [data-reason]{flex-basis:100%;color:var(--ql-rose)}
 .ql-tabs{background:var(--ql-paper);padding:4px;gap:2px;border-radius:14px}
 .ql-tabs button{padding:0 16px;min-height:38px;color:var(--ql-copy);font-size:14px;font-weight:630;border-radius:11px;white-space:nowrap}
 .ql-tabs button[aria-pressed=true]{color:var(--ql-brand);background:var(--card);box-shadow:0 1px 3px #20121216,0 0 0 1px #30202308}
@@ -49,13 +61,22 @@
 .ql-categories{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:2px 0 11px}
 .ql-categories button{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:58px;gap:1px;padding:4px 2px;border-radius:13px;background:var(--ql-paper);font-size:14px;white-space:nowrap;font-weight:600;color:var(--ql-copy)}
 .ql-categories small{font-size:11px;font-family:var(--mono);line-height:1.4;font-weight:500}
+.ql-categories small::before{content:"已选 ";font-family:var(--font)}
 .ql-categories button[aria-pressed=true]{background:var(--ql-brand);color:var(--card)}
 .ql-facts{display:grid;gap:6px;padding:12px 14px;line-height:1.6;margin:12px 0 4px;background:var(--ql-paper);border-radius:14px;font-size:13px}
 .ql-facts>div{display:grid;align-items:baseline;grid-template-columns:5.5em minmax(0,1fr);gap:10px}
 .ql-facts dt{color:var(--ql-copy)}.ql-facts dd{font-weight:650}
 .ql-sheet .ql-nofacts{margin-top:8px;padding-bottom:0}
 .ql-choices{display:grid;gap:3px}
-.ql-choice{border-radius:14px;padding:0 7px 0 0;gap:0;scroll-margin-top:200px}
+.ql-choice{border-radius:14px;padding:0 7px 0 0;gap:0;scroll-margin-top:146px}
+.ql-show b{display:flex;gap:4px;align-items:center}
+.ql-lab .ql-show b .hs-icon{color:var(--ql-copy);width:13px;height:13px}
+.ql-lab .ql-choice .ql-hint:not(:empty){font-size:12px;color:var(--ql-brand);font-weight:580}
+.ql-choice[data-paused=true] .ql-switch[aria-checked=true] i{background:light-dark(#946127,#b38154)}
+.ql-lab .ql-choice[data-paused=true] .ql-hint{color:var(--ql-rose)}
+.ql-choice [data-ql=pick-group]{align-self:center;flex:none;min-width:45px;min-height:44px;margin-right:3px;border-radius:12px;padding:0 6px;font-size:13px;font-weight:620;color:var(--ql-brand);text-decoration:underline;text-decoration-style:dotted;text-underline-offset:4px}
+.ql-choice [data-ql=pick-group]:hover{background:var(--card)}
+.ql-lab .ql-collapse{display:none}
 .ql-show{flex:1;padding:11px 12px;text-align:left;border-radius:14px}
 .ql-show>span:last-child{flex:1}
 .ql-symbol{display:grid;place-items:center;flex:none;width:36px;height:36px;background:var(--ql-tint);color:var(--ql-brand);border-radius:12px}
@@ -91,10 +112,20 @@
 .ql-log small,.ql-person>span:last-child,.ql-log time{font-size:12px;color:var(--ql-copy)}
 .ql-log time{align-self:start;flex:none}
 .ql-log p{font-size:13px;margin-top:4px}
+.ql-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.ql-filters label{display:grid;gap:5px;font-size:12px;line-height:1.5;color:var(--ql-copy)}
+.ql-filters .select{width:100%;max-width:100%;min-height:42px;font:550 14px/1.4 var(--font);text-overflow:ellipsis}
+.ql-filter-info,.ql-pick-info{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;font-size:13px;color:var(--ql-copy)}
+.ql-pick-info b{color:var(--ql-ink)}
+.ql-pick-info .ql-text:disabled{cursor:default}
 .ql-person>span:last-child{color:var(--ql-brand);font-weight:580}
 .ql-explain{padding:4px 2px 12px}
 .ql-lab .savebar{z-index:8;border-radius:18px;padding:9px 14px 9px 18px}
 .ql-lab .savebar .btn{padding:0 14px;font-size:13px}
+.ql-lab .savebar{scroll-margin-block:155px 100px}
+.ql-lab .savebar .ql-grow{font-size:13px;line-height:1.48}
+.ql-lab .savebar [data-delta]:not(:empty){display:block;font-size:12px}
+.ql-lab .savebar .ql-grow:focus-visible{outline-color:currentColor;border-radius:4px}
 @media(min-width:880px){.ql-lab .savebar{bottom:14px}}
 .ql-lab .ql-error:not(:empty){margin-top:4px;font-size:12px;color:inherit}
 .ql-sheet .ql-error:not(:empty){font-size:14px;margin-top:10px;color:var(--bad)}
@@ -111,6 +142,14 @@
 .ql-group-list button[aria-pressed=true]{background:var(--ql-tint);color:var(--ql-brand)}
 .ql-group-list button[aria-pressed=false]>.hs-icon{visibility:hidden}
 .ql-group-list small{font-family:var(--mono);font-size:11px;overflow-wrap:anywhere}
+.ql-group-list button[data-ql-target]{box-shadow:inset 0 0 0 2px var(--ql-brand)}
+.ql-group-list button[data-ql-target] em{display:inline-flex;background:var(--ql-tint);border-radius:7px;padding:2px 6px;margin-left:8px;font-style:normal;font-size:11px;font-weight:600;color:var(--ql-brand)}
+.ql-group-list button[data-ql-target]:focus-visible{outline-offset:-3px}
+.ql-group-list button[aria-pressed=true] .hs-icon{color:var(--ql-brand)}
+.ql-group-list button small:first-of-type:not(:last-child),.ql-missing{color:var(--ql-rose);font:500 12px/1.5 var(--font)}
+.ql-sheet .ql-confirm-groups{gap:8px;flex-wrap:wrap}
+.ql-sheet .ql-confirm-groups .btn{height:auto;min-height:44px;max-width:100%;white-space:normal;padding:9px 14px;font-size:14px;text-align:center}
+.ql-sheet .ql-confirm-groups .ql-text{min-width:44px;justify-content:center}
 .ql-who{align-items:baseline;flex-wrap:wrap;font-size:13px;color:var(--ql-copy);gap:4px 10px}
 .ql-who b{font-size:16px;color:var(--ql-ink)}
 .ql-roles{display:flex;gap:6px;flex-wrap:wrap;margin:14px 0 5px}
@@ -127,6 +166,13 @@
 @container (max-width:690px){
   .ql-columns{display:flex;flex-direction:column;gap:3px;align-items:stretch}
   .ql-choices,.ql-menu{display:contents}
+  .ql-columns[data-expanded=false] .ql-editor{display:none}
+  .ql-columns[data-expanded=false] .ql-choice{background:none;color:var(--ql-ink)}
+  .ql-columns[data-expanded=false] .ql-choice b{color:var(--ql-ink)}
+  .ql-lab .ql-collapse{display:flex;justify-content:center;margin:10px auto -3px;min-height:38px;font-size:13px}
+  .ql-lab .ql-show b .hs-icon{transform:rotate(90deg)}
+  .ql-lab .ql-columns[data-expanded=true] .ql-show[aria-pressed=true] b .hs-icon{transform:rotate(-90deg)}
+  .ql-choice .ql-desc:has(+.ql-hint:not(:empty)){display:none}
   .ql-categories{margin:0 0 6px;gap:5px;order:-1}
   .ql-categories button{font-size:13px;min-height:49px}
   .ql-columns .ql-editor{position:static;order:var(--ql-order)!important;grid-column:auto;margin:0 0 6px;background:var(--ql-paper);border-radius:15px;border-color:var(--ql-line)}
@@ -134,7 +180,6 @@
   .ql-choice[data-selected=true]{margin-bottom:2px}
   .ql-runtime{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px}
   .ql-runtime span:last-child{margin-left:0}
-  .ql-bar>[data-count]{display:none}
   .ql-bar{justify-content:space-between}
   .ql-scope{gap:8px;padding-left:2px;padding-right:2px}
   .ql-scope>button{padding-left:12px;padding-right:4px}
@@ -143,11 +188,13 @@
   .ql-lab .savebar{padding:9px 10px;gap:5px}
 }
 @container (max-width:480px){
-  .ql-header{padding:13px 14px}
+  .ql-header{padding:10px 12px}
   .ql-master h3{font-size:17px}
   .ql-master p{font-size:12px}
-  .ql-runtime{font-size:11.5px;gap:7px 4px}
-  .ql-scope{grid-template-columns:auto 1fr;gap:4px;padding:5px 0 10px}
+  .ql-runtime{font-size:11.5px;gap:5px 4px;margin-top:7px;padding-top:7px}
+  .ql-eligibility{padding-top:6px;gap:2px 11px}
+  .ql-eligibility b{font-size:12px}
+  .ql-scope{grid-template-columns:1fr 1fr;gap:4px;padding:5px 0 7px}
   .ql-scope>*{gap:5px}
   .ql-scope>button{padding-left:9px;padding-right:2px;justify-content:space-between}
   .ql-scope>div{padding-left:3px}
@@ -156,7 +203,7 @@
   .ql-bar{gap:3px;padding-bottom:8px;margin-bottom:8px}
   .ql-tabs{flex:1;padding:3px;gap:0;border-radius:12px}
   .ql-tabs button{flex:1;padding:0 3px;font-size:13px}
-  .ql-show{padding:10px 7px;gap:8px}
+  .ql-show{padding:7px;gap:8px;min-height:55px}
   .ql-symbol{width:32px;height:32px;border-radius:10px}
   .ql-choice{padding-right:0}
   .ql-show b{font-size:14px}.ql-show small{font-size:11.5px}
@@ -166,8 +213,9 @@
   .ql-bubble span{font-size:13px;padding:8px 10px}
   .ql-lab .savebar{display:grid;grid-template-columns:1fr auto auto}
   .ql-lab .savebar .btn{padding:0 11px}
-  .ql-lab .savebar:has(.ql-error:not(:empty)) .ql-grow{grid-column:1/-1}
-  .ql-lab .savebar:has(.ql-error:not(:empty)) .btn:last-child{grid-column:2/-1}
+  .ql-lab .savebar:has(.ql-error:not(:empty),[data-delta]:not(:empty)){grid-template-columns:1fr 1fr}
+  .ql-lab .savebar:has(.ql-error:not(:empty),[data-delta]:not(:empty)) .ql-grow{grid-column:1/-1}
+  .ql-lab .savebar [data-delta]:not(:empty){display:inline;margin-left:7px}
   .ql-log,.ql-person{gap:7px;padding:10px 4px}
   .ql-log{flex-wrap:wrap}.ql-log time{width:100%;padding-left:39px}
 }
@@ -182,6 +230,14 @@
   .ql-scope span{font-size:11px}
   .ql-scope .ql-switch{width:40px}
   .ql-choice .ql-symbol{width:26px;height:28px}
+  .ql-choice:has([data-ql=pick-group]) .ql-symbol{display:none}
+  .ql-choice [data-ql=pick-group]{font-size:12px;min-width:42px;padding:0 3px}
+  .ql-eligibility{gap:2px 7px}
+  .ql-eligibility b{font-size:11.5px}
+  .ql-scope small{font-size:11.5px}
+  .ql-filter-info{font-size:12px}
+  .ql-filters{gap:6px}
+  .ql-lab .ql-categories small::before{content:""}
   .ql-categories{gap:3px}
   .ql-categories button{font-size:12px;border-radius:10px}
 }

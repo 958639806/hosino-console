@@ -122,3 +122,24 @@ test("invalid local authenticator cannot use a subscription and hangup aborts an
   await halted.promise;
   assert.equal(state.launches.length,1);
 });
+
+test("normal billing selection comes only from the server environment and leaves the daily voice alone",async t=>{
+  const dir=await mkdtemp(path.join(tmpdir(),"hs-call-route-"));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const voice={key:"fake-local",referenceId:"e".repeat(32),model:"s3-pro"};
+  for(const [setting,expected] of [[undefined,"s3-pro-free"],["s3-pro-free","s3-pro-free"],["drama-3","drama-3"],["s3-pro",null]]){
+    const service=createCompanionService({data:dir,workspace:dir,isOwner:()=>true,cookieSid:()=>"fake",
+      sameOrigin:()=>{},getVoice:()=>voice,env:{HS_CALL_TTS_MODEL:setting},
+      asr:{status:async()=>({configured:true}),transcribe:async()=>{}},
+      subscription:{available:async()=>true,text:async()=>"",selfie:async()=>{}}});
+    try{
+      const state=await service.handle({method:"GET"},new URL("https://example.invalid/api/companion/status"));
+      assert.equal(state.normal.ttsModel,expected);
+      assert.equal(state.normal.ready,expected!==null);
+      assert.equal(state.low.ready,true);
+      assert.equal(state.low.ttsModel,undefined);
+      assert.equal(voice.model,"s3-pro");
+      assert.doesNotMatch(JSON.stringify(state),/fake-local|e{32}/);
+    }finally{service.close();}
+  }
+});

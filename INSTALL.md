@@ -7,15 +7,19 @@
 - Python 3 / systemd / voice CLI / ffmpeg 等是特定管理功能的可选宿主依赖；缺失时不会变成虚假成功。
 - 本包不安装、修改或重启网关/xray，不包含网关证书或设备配对实验。
 
+已有安装请先看[本版升级清单](docs/UPGRADE-2026.12.26.md)。网页、网关、语音和采样端分别升级，按需选择。
+
 ## 完整安装包
 
-下载发布页的 `hosino-console-v2026.12.24.tar.gz`（或 ZIP）与 `SHA256SUMS`，校验后解包。
+下载发布页的 `hosino-console-v2026.12.26.tar.gz`（或 ZIP）与 `SHA256SUMS`，校验后解包。
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf hosino-console-v2026.12.24.tar.gz
-cd hosino-console-v2026.12.24
+tar -xzf hosino-console-v2026.12.26.tar.gz
+cd hosino-console-v2026.12.26
 npm ci --omit=dev
+node scripts/verify-patches.mjs
+node scripts/version-assets.mjs --check
 ```
 
 安装时保留完整的运行模块、`public/`、`package.json` 和 `package-lock.json`。需要联动网关时，先通过 [依赖与补丁索引](patches/DEPENDENCIES.md) 核对组件版本、补丁适用范围和应用顺序。
@@ -48,7 +52,12 @@ npm ci --omit=dev
 | `HOSINO_USAGE_STATE_DIR` | 默认配置文件所在目录；读取所有 agent 的已保留 usage |
 | `HOSINO_USAGE_PRICE_FILE` | 可选精确 provider/model 自定义价格 JSON，始终标记非官方 |
 | `HOSINO_SUB2API_PUBLIC_URL` | 可选的公网 HTTPS 源地址，例如 `https://relay.example.com`。控制台访问该地址下的 `/health`。不配置时跳过公网探测，仍可读取本机状态。 |
-| `HOSINO_BEIJING_SAMPLE_URL` | 可选北京探测结果的固定 HTTPS 地址，启用北京与洛杉矶双向可达性 |
+| `HOSINO_BEIJING_SAMPLE_URL` | 可选的探测端 HTTPS 结果地址，沿用旧版变量名 |
+| `HOSINO_LINK_HISTORY_POLL` | 设为 `1` 且已配置探测地址时才每分钟采样。默认按访问采样 |
+| `OPENCLAW_LOG_DIR` | 网关日志目录，回复耗时等诊断按可读取的记录显示 |
+| `HS_LEXICON_DIR` | 每群词典目录，默认控制台 `data/lexicon`。QQ 插件必须读取同一份词典，已有目录请先核对 |
+| `HS_CALL_TTS_MODEL` | 普通网页电话默认 `s3-pro-free`。可单独指定 `drama-3`，需按次确认费用 |
+| `HS_ASR_API_KEY` / `FISH_API_KEY` | 自有语音识别和合成服务凭据，由服务环境注入，按功能选配 |
 
 **临时停用聊天模型。** 在 OpenClaw 2026.12.3 中，`agents.defaults.modelPolicy.allow` 是允许选择的型号列表，空列表表示不限型号。启用限制前先记录原策略，保留仍需使用的 `provider/model` 或 `provider/*`，并检查各 agent 的独立策略、当前聊天的模型覆盖、默认模型和备用模型。恢复时还原原策略。图像、ASR 和 TTS 各自使用独立配置。
 
@@ -67,15 +76,26 @@ npm start
 
 通过自己的 **HTTPS 同源反向代理**访问：登录 cookie 带 Secure/HttpOnly/SameSite=Strict，不能把本地纯 HTTP 浏览器登录当作正式部署配置。不要开放未经 HTTPS 保护的控制台或去掉原有鉴权。
 
-### 北京与洛杉矶双向可达性
+**代理与登录。** 控制台仅监听本机回环地址。外部入口必须通过受信反向代理。代理应覆盖来自浏览器的 `X-Real-IP`、`X-Forwarded-Host` 和 `X-Forwarded-Proto`，不要把客户端自报的地址作为登录限流依据。示例适用于直接接受浏览器请求的同源 nginx，另有上游代理时先按部署情况配置真实来源。
 
-在北京以现有服务的低权限账户每分钟运行一次以下命令。结果目录需提前创建，并允许该账户写入、HTTPS 服务读取。
-
-```bash
-python3 tools/sample-link-reachability.py https://your-la-console.example/ /var/lib/hosino-link-probe/latest.json
+```nginx
+proxy_set_header Host $host;
+proxy_set_header X-Real-IP $remote_addr;
+proxy_set_header X-Forwarded-Host $host;
+proxy_set_header X-Forwarded-Proto $scheme;
 ```
 
-用北京现有的 HTTPS 服务把该文件提供在一个固定路径，仅允许洛杉矶探测主机访问，并设置 `Cache-Control: no-store`。将该路径的 URL 设为洛杉矶控制台的 `HOSINO_BEIJING_SAMPLE_URL`。控制台读取它时同时采样洛杉矶到北京的 HTTPS 状态。若无法取到北京的新样本，最后一次北京到洛杉矶的结果会保留，并在超过四分钟后标为过期。两项结果各自带采样时间，延迟计算到收到 HTTP 响应头为止。
+### 双向线路与第二台主机
+
+在探测端使用低权限账户定时运行以下命令，替换目标地址和输出路径。输出目录应只允许采样账户写入，并由受限的 HTTPS 服务读取。
+
+```sh
+python3 tools/sample-link-reachability.py https://console.example.com/ /var/lib/hosino-probe/latest.json
+```
+
+将控制台的 `HOSINO_BEIJING_SAMPLE_URL` 设为该文件的固定 HTTPS 地址。限制来源，只向控制台服务器提供这个文件，并禁用代理缓存。若还要显示探测端的 Linux 资源指标，在采样命令末尾加入 `--include-host`。默认只提供线路读数。
+
+`/api/host-health` 和 `/api/link/history` 已随控制台提供。两端分别记录时延和时间，超过四分钟的旧读数标记为过期。历史按需记入 `data/link-history.jsonl`，图中空白表示没有样本。需持续记录时再开启 `HOSINO_LINK_HISTORY_POLL=1`。详见[采样与历史](patches/host-tools/README.md)。
 
 ## 会话模型与关闭思考
 
@@ -90,7 +110,7 @@ python3 tools/sample-link-reachability.py https://your-la-console.example/ /var/
 1. 先按锁文件安装依赖。电话和自拍依赖特定 OpenClaw 2026.12.3 安装上已有的原生 Codex 桥。核对[订阅桥接入说明](patches/companion-2026.12.3/README.md)后再应用。没有这层集成时，控制台仍可独立启动。
 2. 为同源 HTTPS 反代配置 `/api/companion/call` 的 WebSocket 升级，保留原站点的访问控制和来源检查。仅为 `/api/companion/selfie` 将上游读取超时放宽到 360 秒。麦克风由浏览器在拨打时请求。
 3. 普通档沿用独立的 `HS_ASR_API_KEY`。Fish 使用 `FISH_API_KEY` 和音色设置，低延迟档还需要实时语音权限。可通过 `HS_COMPANION_REFERENCE` 选择自有角色参考图。将 `HS_LIVE_DAILY_SECONDS` 或 `HS_SELFIE_DAILY` 设为 0 可分别停用低延迟档或自拍。
-4. 本版语音合成和试听固定使用 `s3-pro-free`。旧部署如需继续使用其他引擎，请先评估此变更。启用受控媒体时，更新工作区脚本要同步校验摘要。在「语音 → 合成」按提示同步，确认实时配置为 `fish / s3-pro-free / none`。详见[工作区脚本说明](patches/openclaw/README.md)。
+4. 修改音色不会改写日常路由。试听固定使用 `s3-pro-free`。普通通话可以通过 `HS_CALL_TTS_MODEL=drama-3` 单独启用付费合成。QQ 日常如已使用付费版，保留原配置，核对[日常语音脚本及授权](patches/qq-voice-2026.12.3/README.md)。网页显示的路由不能证明后台脚本已经启用。使用受控脚本清单的部署还要核对对应文件摘要。
 5. 升级前保留整个私有 `data/`，包括小窝记录、相册和时长账本，另保留 OpenClaw 工作区中的拟人化与语音配置。不要把任何运行数据、音色凭据或参考图提交到公开仓库。
 
 ## 已有部署升级
@@ -99,14 +119,16 @@ python3 tools/sample-link-reachability.py https://your-la-console.example/ /var/
 2. 校验发布附件，在新目录解包，运行 `npm ci --omit=dev`。沿用自己的状态目录、证书、反向代理及 `MEM_COLLECTION`、`MEM0_USER_ID`、`HOSINO_OWNER_OPENID` 等配置；若曾在程序目录下存放数据，请一并迁移自己的数据。
 3. 同时更新后端与网页资源。先处理未发送的草稿，等待正在执行的控制台任务结束，再将网页控制台服务切到新目录并重启该服务。重新登录，再核对概览、线路和当前会话的模型渠道。恢复旧版时将服务切回已备份的程序和相应配置。
 
-公开后端通过 `/api/overview` 提供本机资源，通过 `/api/link` 提供已配置的双向线路读数。`/api/host-health` 和 `/api/link/history` 属于扩展部署接口。使用公开包自带后端时，概览从旧接口读取本机 CPU、内存、磁盘、Swap 和运行时长，北京主机显示「未配置」。配置北京探测源能启用双向可达性；第二台主机资源和 24 小时历史各自需要对应的后端接口。
+如果原先使用了预览目录，务必切回正式的 `public/`。首次刷新时等待资源更新，确认导航中的「星野日常」和「性格与对话」都能打开。若页面仍旧，先保存草稿，再重新打开页面。自行修改静态资源后，在发布目录运行 `node scripts/version-assets.mjs`，会同步更新嵌套脚本、样式、入口和 Service Worker 的资源清单。官方发行包可用 `npm run check:assets` 对照 `VERSION`。
 
 ## 自动化验证（不调用真实模型或 QQ）
 
 ```sh
 npm ci
 npm test
-node --test tests/startup.test.mjs
+npm run check:assets
+npm run check:patches
+python3 -B -m unittest discover -s tests -p 'test_voice_*.py'
 ```
 
 测试使用合成凭据、会话和用量。完整进程测试使用临时用户目录与回环模拟服务，屏蔽外部网络请求和宿主命令。非 Linux 环境用合成 `/proc/stat` 数据测试控制台启动，真实 Linux 运行与网关集成需要分别验收。

@@ -38,7 +38,17 @@ test('clean full process starts and serves authenticated all-agent real-reader e
   const res=await fetch(base+'/api/usage/cost?days=30',{headers});assert.equal(res.status,200);const d=await res.json();assert.equal(d.billingMode,'api-equivalent');assert.equal(d.timezone,'Asia/Singapore');assert.equal(d.complete,true);assert.deepEqual(d.agents,['fake-claude','fake-codex']);assert.equal(d.totals.totalTokens,1185);assert.equal(d.totals.pricedEntries,2);assert.ok(d.totals.totalCost>0);assert.equal(d.totals.officialTokenCoverage,1);
   for(const rows of [d.models,d.providers,d.daily])for(const k of ['input','output','cacheRead','cacheWrite','totalTokens','totalCost','totalCostUpper'])assert.ok(Math.abs(rows.reduce((s,r)=>s+r[k],0)-d.totals[k])<1e-9,k);
   const again=await(await fetch(base+'/api/usage/cost?days=30',{headers})).json();assert.equal(again.refresh.cacheHit,true);assert.equal((await(await fetch(base+'/api/usage/cost?days=30&refresh=1',{headers})).json()).refresh.cacheHit,false);
-  for(const file of await fs.readdir(path.join(root,'public'))){const r=await fetch(base+'/'+file);assert.equal(r.status,200,file);assert.equal(Buffer.compare(Buffer.from(await r.arrayBuffer()),await fs.readFile(path.join(root,'public',file))),0,file);}
+  const webroot=path.join(root,'public');
+  const files=await fs.readdir(webroot,{recursive:true,withFileTypes:true});
+  assert.ok(files.some(e=>e.name==='shell.js'&&e.isFile()));
+  for(const entry of files){
+    if(!entry.isFile())continue;
+    const local=path.join(entry.parentPath,entry.name);
+    const file=path.relative(webroot,local).split(path.sep).map(encodeURIComponent).join('/');
+    const r=await fetch(base+'/'+file);
+    assert.equal(r.status,200,file);
+    assert.equal(Buffer.compare(Buffer.from(await r.arrayBuffer()),await fs.readFile(local)),0,file);
+  }
   for(const file of ['demo.html','usage-detail-example.js','demo-guard.js'])assert.equal((await fetch(base+'/'+file)).status,404);
   assert.equal((await fetch(base+'/api/usage/cost',{method:'POST',headers:{...headers,origin:'https://invalid.example','sec-fetch-site':'cross-site'}})).status,403);
   await fetch(base+'/api/logout',{headers});assert.equal((await fetch(base+'/api/usage/cost',{headers})).status,401);assert.equal(upstreamCalls,0,'startup/login/usage/static never call mock upstream, let alone real QQ/models');

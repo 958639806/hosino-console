@@ -16,7 +16,7 @@ const PROVIDER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const APPLY = { none: "immediate", hot: "reload", restart: "restart" };
 const RANK = { immediate: 0, reload: 1, restart: 2 };
 const stricter = (a, b) => ((RANK[b] ?? 2) > (RANK[a] ?? 2) ? b : a);
-// 显示给用户的生效方式文案（前端可直接用）。文案遵守前端喵的禁用词规则。
+// 供界面显示的配置生效方式。
 export const APPLY_LABELS = { immediate: "保存即生效", reload: "网关热重载，不重启", restart: "要重启网关（控制台不保存）" };
 
 // ---------- 共用：同源检查（server.mjs 在所有 /api 写请求入口统一调用，X-HS 之外再加一道） ----------

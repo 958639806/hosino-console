@@ -186,7 +186,7 @@ export function createCallAudio({ onEvent = ignore, onLevel = ignore, onEnd = ig
     }
   }
 
-  async function connect(mode) {
+  async function connect(mode, normalTtsFeeConfirmed) {
     if (signal?.aborted) return stop();
     if (!["normal", "low"].includes(mode)) return fail("不支持这种通话方式");
     const local = ["localhost", "127.0.0.1", "[::1]"].includes(host.location?.hostname);
@@ -243,9 +243,12 @@ export function createCallAudio({ onEvent = ignore, onLevel = ignore, onEnd = ig
     capture.connect(ctx.destination);
     deadline(20000, "通话连接超时，请重新拨打");
     let reply;
-    try { reply = await request("/api/companion/ticket", { mode, confirm: true }); }
+    const ticketBody = { mode, confirm: true };
+    if (mode === "normal" && normalTtsFeeConfirmed === true) ticketBody.normalTtsFeeConfirmed = true;
+    try { reply = await request("/api/companion/ticket", ticketBody); }
     catch (err) {
       return fail(err?.status === 401 ? "请重新登录后拨打" :
+        err?.status === 428 ? "请刷新页面并重新确认普通通话的语音合成费用" :
         err?.status === 429 ? "通话次数或时长已达上限，稍后再试" :
         err?.status === 409 ? "已有通话进行中" : "暂时无法申请通话，请检查连接和服务配置");
     }
@@ -267,11 +270,11 @@ export function createCallAudio({ onEvent = ignore, onLevel = ignore, onEnd = ig
   }
 
   return {
-    start(mode) {
+    start(mode, consent) {
       if (ended) return Promise.resolve(false);
       if (!begin) {
         begin = new Promise(resolve => { resolveStart = resolve; });
-        connect(mode).catch(() => fail("无法启动通话，请检查浏览器和音频设备"));
+        connect(mode, consent?.normalTtsFeeConfirmed).catch(() => fail("无法启动通话，请检查浏览器和音频设备"));
       }
       return begin;
     },

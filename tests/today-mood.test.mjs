@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { singaporeDay, todayMoodLine } from "../public/today-mood.js";
-import { mountOverview } from "./helpers/overview-dom.mjs";
+import { parseHTML } from "linkedom";
+import { overview } from "../public/rd/shell.js";
+import { singaporeDay, todayMoodLine, watchMood } from "../public/today-mood.js";
+
 
 const TODAY = "2026-12-10";
 const now = Date.parse(`${TODAY}T04:00:00Z`); // 新加坡 12-10 12:00
@@ -38,7 +40,12 @@ test("no grudge today but someone chatted today", () => {
 
 test("both loaded but nothing today is quiet", () => {
   assert.equal(todayMoodLine({ grudges: grudgesWith(sgYesterday), interactions: interactionsWith(sgYesterday), now }), "今天挺安静。");
-  assert.equal(todayMoodLine({ grudges: {}, interactions: {}, now }), "今天挺安静。");
+  assert.equal(todayMoodLine({ grudges: { people: [] }, interactions: { groups: [] }, now }), "今天挺安静。");
+});
+
+test("missing group data is different from a successful empty reading", () => {
+  assert.equal(todayMoodLine({ grudges: {}, interactions: {}, now }), "有些群的互动统计暂时读不到。");
+  assert.equal(todayMoodLine({ grudges: { people: [] }, interactions: { groups:[{error:"timeout"}] }, now }), "有些群的互动统计暂时读不到。");
 });
 
 test("missing or unparseable times never count as today", () => {
@@ -66,54 +73,49 @@ test("Singapore day boundary", () => {
   );
 });
 
-// ---- overview hero wiring ----
-
-const heroOf = root => root.querySelector("#overviewHero");
-const settleAll = async () => { const { setImmediate } = await import("node:timers/promises"); for (let i = 0; i < 4; i++) await setImmediate(); };
-
-test("overview hero puts the mood line between the duty line and the pills", async () => {
-  const { root } = await mountOverview(null, {}, { api: {
-    funGrudges: async () => grudgesWith(sgYesterday),
-    interactions: async () => interactionsWith(new Date().toISOString()),
-  } });
-  await settleAll();
-  const hero = heroOf(root);
-  const kids = [...hero.querySelector(".card.hero").children];
-  assert.match(kids[0].textContent, /，管理员/);
-  assert.ok(kids[1].classList.contains("muted"));
-  assert.ok(kids[2].classList.contains("hero-mood"));
-  assert.equal(kids[2].textContent, "今天有人来陪她聊过。");
-  assert.equal(kids[2].querySelectorAll("a, button").length, 0);
-  assert.equal(kids.length, 4);
-});
-
-test("overview hero shows the checking line until both mood sources settle", async () => {
-  let resolveGrudges;
-  const { root } = await mountOverview(null, {}, { api: {
-    funGrudges: () => new Promise(r => { resolveGrudges = r; }),
-    interactions: async () => interactionsWith(),
-  } });
-  await settleAll();
-  const mood = () => heroOf(root).querySelector(".hero-mood").textContent;
-  assert.equal(mood(), "正在看看她今天的心情…");
-  resolveGrudges(grudgesWith());
-  await settleAll();
-  assert.equal(mood(), "今天挺安静。");
-});
-
-test("overview hero shows 心情神秘 when a mood source fails, duty line untouched", async () => {
-  const { root } = await mountOverview(null, {}, { api: {
-    funGrudges: async () => { throw new Error("boom"); },
-    interactions: async () => interactionsWith(new Date().toISOString()),
-  } });
-  await settleAll();
-  assert.equal(heroOf(root).querySelector(".hero-mood").textContent, "心情神秘。");
-  assert.match(heroOf(root).textContent, /网关状态还没取到，稍等一下。/);
-});
 
 test("the app entry and mood module use versioned URLs", () => {
   const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
   assert.match(html, /src="app\.js\?v=[\w.-]+"/);
   const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   assert.match(app, /from "\.\/today-mood\.js\?v=[\w.-]+"/);
+});
+
+function overviewMood(t, api) {
+  const {document}=parseHTML('<html><body><main></main></body></html>');
+  const main=document.querySelector('main');
+  main.innerHTML=overview({hero:"gateway",gateway:"",qq:"",la:"",bj:"",server:"",sub2:"",links:""});
+  const mood=main.querySelector(".rd-mood .hero-mood");
+  assert.equal(mood.closest("a").getAttribute("href"),"#/hoshino");
+  assert.equal(main.querySelector("#overviewHero").nextElementSibling,mood.closest("a"));
+  let clock=now,task;
+  const watcher=watchMood(main,api,state=>{mood.textContent=todayMoodLine(state)},{
+    doc:document,now:()=>clock,schedule:(cb,ms)=>task={cb,ms},cancel:()=>{task=null}
+  });
+  t.after(watcher.stop);
+  return {mood,main,watcher,visibility:hidden=>{document.hidden=hidden;document.dispatchEvent(new document.defaultView.Event("visibilitychange"));},
+    advance:ms=>clock+=ms,timer:()=>task};
+}
+const settle=()=>new Promise(r=>setImmediate(r));
+test("overview puts mood next to gateway status and waits for both sources",async t=>{
+  const latch=Promise.withResolvers();
+  const {main,mood}=overviewMood(t,{funGrudges:()=>latch.promise,interactions:()=>interactionsWith(sgToday)});
+  await settle();assert.equal(mood.textContent,"正在看看她今天的心情…");
+  latch.resolve(grudgesWith());await settle();
+  assert.equal(mood.textContent,"今天有人来陪她聊过。");
+  assert.equal(main.querySelector("#overviewHero").textContent,"gateway");
+});
+test("an unavailable mood source does not erase the gateway status",async t=>{
+  const {main,mood}=overviewMood(t,{funGrudges:()=>{throw Error("offline")},interactions:()=>interactionsWith(sgToday)});
+  await settle();assert.equal(mood.textContent,"心情神秘。");
+  assert.equal(main.querySelector("#overviewHero").textContent,"gateway");
+});
+test("hidden pages do not keep polling, and a stale response cannot replace newer mood",async t=>{
+  let calls=0;const latch=Promise.withResolvers();
+  const page=overviewMood(t,{funGrudges:()=>++calls===1?latch.promise:grudgesWith(),interactions:()=>interactionsWith()});
+  await settle();page.visibility(true);latch.resolve(grudgesWith(sgToday));await settle();
+  assert.equal(page.timer(),null);assert.equal(page.mood.textContent,"正在看看她今天的心情…");
+  page.visibility(false);await settle();assert.equal(page.mood.textContent,"今天挺安静。");assert.equal(calls,2);
+  assert.equal(page.timer().ms,60_000);page.watcher.stop();assert.equal(page.timer(),null);
+  page.visibility(false);await settle();assert.equal(calls,2);
 });

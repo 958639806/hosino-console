@@ -4,7 +4,7 @@ import { open } from "node:fs/promises";
 import path from "node:path";
 import { canonicalize, resolveQqSendTo } from "./qq-target-normalize.mjs";
 
-const logTailBytes = 1024 * 1024;
+import { createConsoleLogs } from "./console-logs.mjs";
 const receiptBytes = 256 * 1024;
 const day = 86_400_000;
 const sha = value => createHash("sha256").update(value).digest("hex");
@@ -20,7 +20,6 @@ const isUser = message => message?.role === "user" && !isToolResultRow(message);
 const isBoundary = message => isUser(message) || message?.role === "system";
 const historyRunId = message => message?.__openclaw?.runId;
 const transport = message => message?.__openclaw?.transport;
-const logPrefix = /^(?:\[[A-Za-z0-9_.:-]+\]\s*){0,8}$/;
 const sourceId = message => transport(message)?.channel === "qqbot" && safeId(transport(message).messageId)
   ? transport(message).messageId : null;
 
@@ -63,6 +62,7 @@ function turnFor(messages, selectedIndex) {
   const trigger = messages[start];
   const inbound = sourceId(trigger);
   if (!isUser(trigger) || !inbound) return null;
+  if (messages.some((row, i) => i !== start && isUser(row) && sourceId(row) === inbound)) return null;
 
   const runId = historyRunId(selected);
   const replyTo = transport(selected)?.replyToId;
@@ -108,21 +108,16 @@ function measureTools(messages, runId, replyAt) {
   return { toolCount: calls.size, knownToolCount: intervals.length, toolMs: intervals.length ? total : null };
 }
 
-async function readBounded(file, limit, tail = false) {
+async function readBounded(file, limit) {
   let handle;
   try {
     handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
     const stat = await handle.stat();
-    if (!stat.isFile() || (!tail && stat.size > limit)) return "";
+    if (!stat.isFile() || stat.size > limit) return "";
     const length = Math.min(stat.size, limit);
     const buffer = Buffer.alloc(length);
     const { bytesRead } = await handle.read(buffer, 0, length, stat.size - length);
-    let text = buffer.toString("utf8", 0, bytesRead);
-    if (tail && stat.size > limit) {
-      const line = text.indexOf("\n");
-      text = line < 0 ? "" : text.slice(line + 1);
-    }
-    return text;
+    return bytesRead === length ? buffer.toString("utf8") : "";
   } catch {
     return "";
   } finally {
@@ -130,44 +125,11 @@ async function readBounded(file, limit, tail = false) {
   }
 }
 
-function logRecords(text) {
-  const output = [];
-  for (const line of text.split("\n")) {
-    if (!line.includes("[qq-latency]") && !line.includes("[qq-queue]")) continue;
-    try {
-      const row = JSON.parse(line);
-      const message = row.message ?? row[1];
-      if (typeof message !== "string" || message.length > 2048) continue;
-      const at = Date.parse(row.time || row._meta?.date);
-      const latency = /^(.*?)\[qq-latency\] id=(\S+) group=([a-z\d]+) phase=([a-z-]+) elapsedMs=(\d+)(?: |$)/.exec(message);
-      if (latency) {
-        const [, prefix, id, group, phase, elapsed] = latency;
-        if (logPrefix.test(prefix) && safeId(id) && duration(Number(elapsed))) {
-          output.push({ id, group, phase, elapsed: Number(elapsed), at, prefix, accountId: row[2]?.accountId });
-        }
-      } else {
-        const marker = "[qq-queue] ";
-        const index = message.indexOf(marker);
-        if (index < 0) continue;
-        const prefix = message.slice(0, index);
-        if (!logPrefix.test(prefix)) continue;
-        const queue = JSON.parse(message.slice(index + marker.length));
-        if (queue.schema === 1 && queue.layer === "sdk" && queue.phase === "preflight-end" &&
-            queue.resolvedDisposition === "acquired" && duration(queue.waitMs)) {
-          output.push({
-            messageHash: queue.messageHash, targetHash: queue.keyHash, queueMs: Math.round(queue.waitMs),
-            prefix, accountId: row[2]?.accountId,
-          });
-        }
-      }
-    } catch {}
-  }
-  return output;
-}
-
 function exactAccount(record, accountId) {
-  return record.accountId != null ? record.accountId === accountId
-    : record.prefix.includes(`[${accountId}]`) || record.prefix.includes(`[qqbot:${accountId}]`);
+  if (record.accountId != null && record.accountId !== accountId) return false;
+  const explicit = [...record.prefix.matchAll(/\[qqbot:([^\]]+)\]/g)];
+  if (explicit.some(m => m[1] !== accountId)) return false;
+  return record.accountId === accountId || explicit.length > 0 || record.prefix.includes("[" + accountId + "]");
 }
 
 function collectLog(records, route, inbound) {
@@ -179,11 +141,12 @@ function collectLog(records, route, inbound) {
       .map(value => sha(value).slice(0, 16)),
   );
   const fragments = new Set(), waits = new Set(), received = new Set();
-  let send = null;
+  let send = null, seen = false;
   for (const record of records) {
     if (!exactAccount(record, route.accountId)) continue;
     if (record.messageHash === messageHash && targetHashes.has(record.targetHash)) waits.add(record.queueMs);
-    if (record.id !== inbound || record.group !== group) continue;
+    if (record.id !== inbound || (record.group !== group && record.group !== route.targetId.toLowerCase())) continue;
+    seen = true;
     if (record.phase === "received" && timestamp(record.at) && timestamp(record.at - record.elapsed)) {
       received.add(record.at - record.elapsed);
     }
@@ -192,12 +155,12 @@ function collectLog(records, route, inbound) {
   }
   // A replay of the same QQ source can produce multiple runs; keep ambiguous
   // timings unknown if the retained logs show more than one ingress.
-  if (received.size > 1) return {};
+  if (received.size > 1) return { seen: true };
   return {
     receivedAt: received.size === 1 ? received.values().next().value : null,
     firstTextMs: fragments.size === 1 ? fragments.values().next().value : null,
     queueMs: waits.size === 1 ? waits.values().next().value : null,
-    send,
+    send, seen,
   };
 }
 
@@ -225,32 +188,41 @@ async function firstReceipt(dir, route, inbound, selected, turnScoped) {
   }
 }
 
-export function createQqReplyTiming({ logDir, receiptsDir, now = Date.now } = {}) {
-  const logCache = new Map();
-  const dateName = value => new Date(value).toISOString().slice(0, 10);
+// A send marker is scoped to one inbound QQ turn. Never attach it to a
+// different account, chat, retry, or a specific fragment of a multipart reply.
+export function qqDeliveryFromLogs(logs, trigger, sessionKey, session, replyMeta) {
+  const inbound = sourceId(trigger);
+  if (!inbound || !isUser(trigger)) return null;
+  const route = qqRoute(sessionKey, session, trigger);
+  if (!route || route.scope !== "group" || !timestamp(trigger.timestamp)) return null;
+  const replyTo = replyMeta?.transport?.replyToId;
+  if ((replyTo && replyTo !== inbound) ||
+      (replyMeta?.runId && historyRunId(trigger) && replyMeta.runId !== historyRunId(trigger))) return "seen";
+  const log = collectLog(logs.recordsFor(inbound, trigger.timestamp), route, inbound);
+  return log.send ? "sent" : log.seen ? "seen" : null;
+}
 
-  function readDay(date) {
-    if (!logDir) return Promise.resolve([]);
-    const cached = logCache.get(date);
-    if (cached && cached.until > now()) return cached.read;
-    const read = readBounded(path.join(logDir, `openclaw-${date}.log`), logTailBytes, true).then(logRecords);
-    logCache.set(date, { until: now() + 30_000, read });
-    if (logCache.size > 6) logCache.delete(logCache.keys().next().value);
-    return read;
-  }
-
+export function createQqReplyTiming({ logDir, logs, configFile, receiptsDir, now = Date.now } = {}) {
+  // Standalone callers must opt in to filesystem access. The console injects its shared reader.
+  const reader = logs || (logDir || configFile ? createConsoleLogs({ logDir, configFile, now }) : null);
   return async function qqReplyTiming({ sessionKey, messageId, raw, session }) {
     if (!/:qqbot:/i.test(sessionKey || "") && !(session?.key === sessionKey &&
         [session.deliveryContext?.channel, session.channel, session.lastChannel].includes("qqbot"))) {
       return blank("not_qq");
     }
-    if (!safeId(messageId) || (raw?.sessionKey && raw.sessionKey !== sessionKey) || !Array.isArray(raw?.messages)) {
+    const selectedId = Number.isSafeInteger(messageId) ? String(messageId) : messageId;
+    if (!safeId(selectedId) || (raw?.sessionKey && raw.sessionKey !== sessionKey) ||
+        (raw?.sessionId && session?.sessionId && raw.sessionId !== session.sessionId) || !Array.isArray(raw?.messages)) {
       return blank("not_found");
     }
     const messages = raw.messages.slice(-1000);
-    const matches = message => message?.__openclaw?.id === messageId;
-    const selectedIndex = messages.findIndex(matches);
-    if (selectedIndex !== messages.findLastIndex(matches)) return blank("unknown");
+    let selectedIndex = -1;
+    for (const [i, message] of messages.entries()) {
+      const id = message?.__openclaw?.id;
+      if ((Number.isSafeInteger(id) ? String(id) : id) !== selectedId) continue;
+      if (selectedIndex !== -1) return blank("unknown");
+      selectedIndex = i;
+    }
     const selected = messages[selectedIndex];
     if (selected?.role !== "assistant") return blank("not_found");
     const turn = turnFor(messages, selectedIndex);
@@ -258,13 +230,14 @@ export function createQqReplyTiming({ logDir, receiptsDir, now = Date.now } = {}
 
     const { trigger, inbound, preceding, singleReply } = turn;
     const route = qqRoute(sessionKey, session, trigger);
-    const date = timestamp(trigger.timestamp) ? trigger.timestamp : selected.timestamp;
+    const date = trigger.timestamp;
     const { toolCount, knownToolCount, toolMs } = measureTools(preceding, historyRunId(selected) || historyRunId(trigger), selected.timestamp);
-    const [days, receipt] = await Promise.all([
-      route?.scope === "group" && timestamp(date) ? Promise.all([-day, 0, day].map(offset => readDay(dateName(date + offset)))) : [],
+    const group = reader && route?.scope === "group" && timestamp(date);
+    const [logSource, receipt] = await Promise.all([
+      group ? reader.refresh() : null,
       firstReceipt(receiptsDir, route, inbound, selected, singleReply),
     ]);
-    const log = collectLog(days.flat(), route, inbound);
+    const log = collectLog(group ? reader.recordsFor(inbound, date) : [], route, inbound);
     const useSendLog = !receipt && singleReply && log.send;
     const firstDeliveryAt = receipt?.at ?? (useSendLog ? log.send.at : null);
     const deliveredMs = useSendLog ? log.send.elapsed
@@ -275,10 +248,11 @@ export function createQqReplyTiming({ logDir, receiptsDir, now = Date.now } = {}
       firstTextMs: log.firstTextMs ?? null,
       toolMs,
       deliveredMs,
+      ...(useSendLog && duration(log.send.sendMs) ? { firstSendMs:log.send.sendMs } : {}),
     };
     const status = firstDeliveryAt !== null || Object.values(phases).some(value => value !== null) ? "observed" : "unknown";
     return {
-      status, phases, knownToolCount, toolCount, firstDeliveryAt,
+      status, phases, knownToolCount, toolCount, firstDeliveryAt, logSource,
       deliverySource: receipt ? "receipt" : useSendLog ? "qq_send_log" : null,
       deliveryScope: receipt?.scope ?? (useSendLog ? "turn" : null),
     };

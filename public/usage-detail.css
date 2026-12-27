@@ -32,3 +32,62 @@
   .ud-buckets{grid-template-columns:repeat(4,minmax(0,1fr))}
   .ud-refresh{width:auto;min-width:132px}
 }
+
+/* 日期、场景和模型共同决定本页所有数字。 */
+.ud-page .ud-filters{display:grid;gap:14px;scroll-margin-top:70px;min-width:0;margin-bottom:14px}
+.ud-page .ud-dates,.ud-page .ud-selects,.ud-page .ud-row-title,.ud-page .ud-sum,.ud-page .ud-stamp{display:flex;align-items:center;gap:10px;min-width:0}
+.ud-page .ud-dates,.ud-page .ud-sum,.ud-page .ud-stamp{justify-content:space-between;flex-wrap:wrap}
+.ud-page .ud-period{display:flex;flex-wrap:nowrap;min-width:0}
+.shell .ud-page .ud-period button[aria-pressed="true"]{color:var(--on-ink);background:var(--ink);opacity:1}
+.shell .ud-page .ud-period button[aria-pressed="false"]{color:var(--ink2,var(--fg2))}
+.ud-page .ud-period button,.ud-page .ud-seg button{min-height:44px;min-width:0;padding:0 15px;flex:1 1 auto;font-size:14px}
+.ud-page .ud-selects{align-items:flex-end}
+.ud-page .ud-filters label{color:var(--fg2);font-size:13px;font-weight:550;min-width:0}
+.ud-page .ud-day{display:flex;align-items:center;gap:10px}
+.ud-page .ud-selects label{display:grid;gap:5px;flex:1 1 0}
+.ud-page .ud-filters select,.ud-page .ud-filters input{width:100%;height:44px;min-width:0;max-width:100%;border:1px solid var(--line);border-radius:12px;background-color:var(--bg2);color:var(--fg);padding:0 11px;overflow:hidden;text-overflow:ellipsis;font:inherit;font-weight:500;font-size:15px}
+.ud-page .ud-filters input[type=date]{width:auto;min-width:0;flex:1 1 auto}
+.ud-page .ud-clear,.ud-page .ud-only{min-height:44px;flex:none}
+.ud-page .ud-only{color:var(--accent);font-weight:650;font-size:13px;padding:0 3px}
+.ud-page .ud-clear[disabled]{opacity:.5}
+.ud-page .ud-row-title .t{flex:1;min-width:0}
+.ud-page .ud-row-title{min-height:32px;flex-wrap:wrap}
+.ud-page .ud-kind{border-radius:8px;background:var(--accent-soft);color:var(--accent);font-weight:650;padding:4px 7px;flex:none}
+.ud-page .ud-sum{color:var(--fg2);font-size:14px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.ud-page .ud-sum .ud-amt{color:var(--fg);margin:0}
+.ud-page .ud-hero .uc-sub{min-height:0;overflow-wrap:anywhere}
+.ud-page .ud-hero .uc-head b{min-width:125px;white-space:normal;overflow:visible}
+.ud-page .ud-hero .ud-stamp{margin-top:12px}
+.ud-page .ud-stamp .uc-sub,.ud-page .ud-stamp .ud-refresh{margin-top:0}
+.ud-page .ud-summary{overflow-wrap:anywhere;color:var(--fg2)}
+.ud-page .ud-breakdown{margin-top:17px}
+.ud-page .ud-seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);overflow:visible}
+.ud-page .ud-seg button[aria-selected=true]{color:var(--on-ink);background:var(--ink);box-shadow:none}
+.ud-page .ud-list .ud-row{margin:0}
+.ud-page .ud-list .ud-row .d{font-size:13px;color:var(--fg2)}
+.ud-page .ud-list{grid-template-columns:minmax(0,1fr)}
+.ud-page :is(button,select,input):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.ud-page .xy-graph footer{justify-content:flex-end}
+.ud-page .xy-graph footer .xy-switch:empty{display:none}
+.ud-page .xy-portion header{flex-wrap:wrap}
+.ud-page .xy-portion strong,.ud-page .xy-cross,.ud-page .xy-legend{overflow-wrap:anywhere}
+.ud-page .ud-empty .ud-refresh{display:block}
+@media(max-width:710px){
+ .ud-page .ud-dates{display:grid;grid-template-columns:minmax(0,1fr)}
+ .ud-page .ud-period button,.ud-page .ud-seg button{font-size:13px;padding:0 3px}
+ .ud-page .ud-selects{display:grid;grid-template-columns:minmax(0,1fr) auto}
+ .ud-page .ud-selects label:first-child{grid-column:1}
+ .ud-page .ud-selects label:nth-child(2){grid-column:1/-1;grid-row:2}
+ .ud-page .ud-selects .ud-clear{grid-column:2;grid-row:1;font-size:13px;padding:0 11px}
+ .ud-page .ud-filters select,.ud-page .ud-filters input{font-size:16px}
+ .ud-page .ud-filters input[type=date]{width:0}
+ .ud-page .ud-hero .big{font-size:clamp(22px,6.5vw,30px)}
+}
+@media(max-width:380px){
+ .ud-page .ud-seg button{padding:0;font-size:12px}
+ .ud-page .ud-kind{font-size:11px}
+ .ud-page .ud-bucket{padding:9px}
+ .ud-page .ud-bucket>b{font-size:14px}
+ .ud-page .ud-sum{gap:3px}
+ .ud-page .ud-sum .ud-amt{font-size:16px}
+}

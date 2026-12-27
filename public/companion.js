@@ -1,4 +1,4 @@
-import { ic } from "./icons.js?v=2026.12.26";
+import { ic } from "./icons.js?v=2026.12.27";
 
 const API = "/api/companion/";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[c]));
@@ -48,7 +48,7 @@ const statusText = (mode,data) => {
   return [limit,remaining].filter(Boolean).join("，");
 };
 
-export async function mountCompanion(root, { signal, initialTab="call", request, confirm, toast=()=>{}, avatarUrl, makeCall, canAdjustVoice=false }) {
+export async function mountCompanion(root, { signal, initialTab="call", initialPhoto, request, confirm, toast=()=>{}, avatarUrl, makeCall, canAdjustVoice=false }) {
   if (signal?.aborted) return;
   root.innerHTML = `<div class="view cp-view">
     <header class="cp-header">
@@ -406,6 +406,14 @@ export async function mountCompanion(root, { signal, initialTab="call", request,
       const result=await request(API+"album");
       if (!alive() || id!==albumVersion) return;
       items=result.items.filter(validItem).sort((a,b)=>b.createdAt-a.createdAt);
+      if (initialPhoto && tab==="album") {
+        const index=items.findIndex(item=>item.id===initialPhoto && item.favorite===true);
+        if (index>=0) {
+          selected=initialPhoto;
+          pageSize=Math.max(pageSize,index+1);
+        } else toast("这张照片已移除或取消收藏。");
+      }
+      initialPhoto=undefined;
       albumFailed=false;
     } catch {
       if (!alive() || id!==albumVersion) return;

@@ -1,5 +1,5 @@
-import {ic} from "../icons.js?v=2026.12.26";
-import {dayKey,when} from "./conversation.js?v=2026.12.26";
+import {ic} from "../icons.js?v=2026.12.27";
+import {dayKey,when} from "./conversation.js?v=2026.12.27";
 const esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const array=x=>Array.isArray(x)?x:[];
 const count=x=>Number.isSafeInteger(x)&&x>=0;
@@ -44,6 +44,7 @@ export function homeHeader(hidden){
  ${option("memory","记忆","按人查看、搜索与纠错","brain")}
  </div></section>
  <nav class="nav-daily" aria-label="常用聊天设置"><h2>快捷操作</h2><div>
+ ${hidden("nook")?"":`<a href="#/nook/letters">${ic("book")}每周来信</a>`}
  <a href="#/persona#conversation-lab">${ic("sparkle")}拟人化实验室</a>
  <a href="#/persona#humanlike/c2c">${ic("user")}私聊陪伴</a>
  <a href="#/persona#proactive">${ic("chat")}主动搭话</a>
@@ -272,7 +273,7 @@ function renderPersona(el,inputs,options) {
   return `<article class="xy-persona-card"><div><i>${ic(icon)}</i><button type="button" role="switch" class="xy-knob" aria-label="${title}总开关" aria-checked="${on===true}" data-xy-toggle="${i}" ${typeof on==="boolean"?"":"disabled"}><span>${status}</span><b></b></button></div>
   ${editing(k,title)}<small>${esc(text)}</small></article>`;
  }).join("");
- const groupHTML=data.onFlags.map(g=>`<div class="xy-group-row"><b>${esc(g.name)}</b><span data-col="常规拟人化">${esc(g.general)}</span><span data-col="实验室">${esc(g.labWord)}</span><span data-col="小脾气">${esc(g.fun)}</span></div>`).join("");
+ const groupHTML=data.onFlags.map(g=>`<div class="xy-group-row"><b>${esc(g.name)}${options.sceneButton?.("group:"+g.id) || ""}</b><span data-col="常规拟人化">${esc(g.general)}</span><span data-col="实验室">${esc(g.labWord)}</span><span data-col="小脾气">${esc(g.fun)}</span></div>`).join("");
  const region=el.querySelector("[data-persona-map]");
  const open=region.querySelector("details")?.open;
  region.innerHTML=`${conditions.length?`<p class="xy-remind">${esc(conditions.join(" · "))}</p>`:""}
@@ -315,6 +316,7 @@ export function personaBoard(root,options){
    if(next[1] && Number.isInteger(current[1]?.revision) && next[1].revision<current[1].revision)next[1]=current[1];
    current=next;
    renderPersona(el,current,options);
+   options.bindScenes?.(el);
    root.querySelector(".ql-lab")?._syncLabSnapshot?.(current[1]);
  }
  el.addEventListener("click",async e=>{

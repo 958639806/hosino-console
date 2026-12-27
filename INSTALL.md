@@ -7,22 +7,32 @@
 - Python 3 / systemd / voice CLI / ffmpeg 等是特定管理功能的可选宿主依赖；缺失时不会变成虚假成功。
 - 本包不安装、修改或重启网关/xray，不包含网关证书或设备配对实验。
 
-已有安装请先看[本版升级清单](docs/UPGRADE-2026.12.26.md)。网页、网关、语音和采样端分别升级，按需选择。
+已有安装请先看[本版升级清单](docs/UPGRADE-2026.12.27.md)。网页、网关、语音和采样端分别升级，按需选择。
 
 ## 完整安装包
 
-下载发布页的 `hosino-console-v2026.12.26.tar.gz`（或 ZIP）与 `SHA256SUMS`，校验后解包。
+下载发布页的 `hosino-console-v2026.12.27.tar.gz`（或 ZIP）与 `SHA256SUMS`，校验后解包。
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf hosino-console-v2026.12.26.tar.gz
-cd hosino-console-v2026.12.26
+tar -xzf hosino-console-v2026.12.27.tar.gz
+cd hosino-console-v2026.12.27
 npm ci --omit=dev
 node scripts/verify-patches.mjs
 node scripts/version-assets.mjs --check
 ```
 
 安装时保留完整的运行模块、`public/`、`package.json` 和 `package-lock.json`。需要联动网关时，先通过 [依赖与补丁索引](patches/DEPENDENCIES.md) 核对组件版本、补丁适用范围和应用顺序。
+
+### 升级主动搭话与群场景
+
+只升级控制台可跳过网关操作。需要完整群场景、主动搭话和执行回执时，先看[七件补丁说明](patches/qq-heartbeat-2026.12.3/README.md)。在开发机准备匹配的插件和宿主原件。下列命令只读取指定文件并在内存核对候选，不会写入运行目录。
+
+```sh
+node patches/qq-heartbeat-2026.12.3/prepare.mjs --check LOCAL_GATE LOCAL_DIST
+```
+
+控制台与网关须使用同一工作区。请在升级后等网关自然扫描，再通过「群聊 → 各群一览」核对可调整的群和当前模式。使用不同的网关构建、旧模板或远程网关时，缺少本地进程与授权证据会限制可用功能。不要复制其他部署的状态文件来启用入口。
 
 ## 配置与启动
 
@@ -54,7 +64,9 @@ node scripts/version-assets.mjs --check
 | `HOSINO_SUB2API_PUBLIC_URL` | 可选的公网 HTTPS 源地址，例如 `https://relay.example.com`。控制台访问该地址下的 `/health`。不配置时跳过公网探测，仍可读取本机状态。 |
 | `HOSINO_BEIJING_SAMPLE_URL` | 可选的探测端 HTTPS 结果地址，沿用旧版变量名 |
 | `HOSINO_LINK_HISTORY_POLL` | 设为 `1` 且已配置探测地址时才每分钟采样。默认按访问采样 |
-| `OPENCLAW_LOG_DIR` | 网关日志目录，回复耗时等诊断按可读取的记录显示 |
+| `OPENCLAW_LOG_DIR` | 显式指定的日志目录优先。未指定时依次查找状态目录下的 `logs/` 和旧日志目录。统计仅使用其中一处 |
+| `HS_VOICE_PREVIEW_ALLOW_PAID` | 网页服务默认关闭付费对比。设为 `1` 后，仅已配置的线路可以由主人逐次确认试听 |
+| `HOSINO_QQ_SCENE_NAMES` | 可选，只用于匹配版本的 QQ 网关进程。按[群场景称呼说明](patches/qq-heartbeat-2026.12.3/gate/README.md#场景与称呼)配置。未配置时只用 QQ 适配器确认的点名 |
 | `HS_LEXICON_DIR` | 每群词典目录，默认控制台 `data/lexicon`。QQ 插件必须读取同一份词典，已有目录请先核对 |
 | `HS_CALL_TTS_MODEL` | 普通网页电话默认 `s3-pro-free`。可单独指定 `drama-3`，需按次确认费用 |
 | `HS_ASR_API_KEY` / `FISH_API_KEY` | 自有语音识别和合成服务凭据，由服务环境注入，按功能选配 |
@@ -110,7 +122,7 @@ python3 tools/sample-link-reachability.py https://console.example.com/ /var/lib/
 1. 先按锁文件安装依赖。电话和自拍依赖特定 OpenClaw 2026.12.3 安装上已有的原生 Codex 桥。核对[订阅桥接入说明](patches/companion-2026.12.3/README.md)后再应用。没有这层集成时，控制台仍可独立启动。
 2. 为同源 HTTPS 反代配置 `/api/companion/call` 的 WebSocket 升级，保留原站点的访问控制和来源检查。仅为 `/api/companion/selfie` 将上游读取超时放宽到 360 秒。麦克风由浏览器在拨打时请求。
 3. 普通档沿用独立的 `HS_ASR_API_KEY`。Fish 使用 `FISH_API_KEY` 和音色设置，低延迟档还需要实时语音权限。可通过 `HS_COMPANION_REFERENCE` 选择自有角色参考图。将 `HS_LIVE_DAILY_SECONDS` 或 `HS_SELFIE_DAILY` 设为 0 可分别停用低延迟档或自拍。
-4. 修改音色不会改写日常路由。试听固定使用 `s3-pro-free`。普通通话可以通过 `HS_CALL_TTS_MODEL=drama-3` 单独启用付费合成。QQ 日常如已使用付费版，保留原配置，核对[日常语音脚本及授权](patches/qq-voice-2026.12.3/README.md)。网页显示的路由不能证明后台脚本已经启用。使用受控脚本清单的部署还要核对对应文件摘要。
+4. 修改音色不会改写日常路由。音色卡和普通试听固定使用 `s3-pro-free`。另有[付费对比](patches/qq-voice-2026.12.3/README.md#网页音色库的可选付费对比)，默认关闭。普通通话可以通过 `HS_CALL_TTS_MODEL=drama-3` 单独启用付费合成。QQ 日常如已使用付费版，保留原配置，核对[日常语音脚本及授权](patches/qq-voice-2026.12.3/README.md)。网页显示的路由不能证明后台脚本已经启用。使用受控脚本清单的部署还要核对对应文件摘要。
 5. 升级前保留整个私有 `data/`，包括小窝记录、相册和时长账本，另保留 OpenClaw 工作区中的拟人化与语音配置。不要把任何运行数据、音色凭据或参考图提交到公开仓库。
 
 ## 已有部署升级

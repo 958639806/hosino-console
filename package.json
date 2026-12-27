@@ -1,6 +1,6 @@
 {
   "name": "hosino-console",
-  "version": "2026.12.26",
+  "version": "2026.12.27",
   "private": true,
   "description": "Hosino OpenClaw QQ bot web console",
   "engines": {
@@ -23,5 +23,5 @@
     "linkedom": "0.18.12"
   },
   "type": "module",
-  "hosinoRelease": "v2026.12.26"
+  "hosinoRelease": "v2026.12.27"
 }

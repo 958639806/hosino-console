@@ -7,10 +7,11 @@ import path from "node:path";
 import os from "node:os";
 import { loadUsageEstimate } from "./usage-estimate.mjs";
 import { createUsageService } from "./usage-service.mjs";
+import { createWeeklyLetters } from "./weekly-letter.mjs";
 import { createNookService, createNookSignals } from "./nook-state.mjs";
 import { createConversationLab } from "./conversation-lab.mjs";
 import { createOpinionService } from "./opinion-store.mjs";
-import { readSkyMemories, composeSky } from "./memory-sky.mjs";
+import { readSkyMemories, composeSky, keywordMemories } from "./memory-sky.mjs";
 import { execFile } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -27,6 +28,8 @@ import { checkModelProbe, probeAuditLabel } from "./model-probe.mjs";
 import { registerFiveFeatureRoutes, makeSameOrigin, profileRef } from "./five-features.mjs"; // HOSINO-CONSOLE-5FEATURES v2
 const sameOrigin = makeSameOrigin();
 import { makeOpenAIApiUsage } from "./openai-api-usage.mjs"; // HOSINO-OPENAI-API-USAGE v1
+import { createPersonaEvidence } from "./persona-evidence.mjs";
+import { readGatewayStart as readPersonaGatewayStart } from "./service-trends.mjs";
 import { makePersonaRuntime, personaPluginStatus } from "./persona-runtime.mjs"; // HOSINO-PERSONA-RUNTIME v1
 import { installCandidateRoutes } from "./meme-candidates.mjs"; // HOSINO-CANDIDATE-REVIEW v1
 import { resolveXrayPort, listenEntries, countEstablished, xrayListenPorts } from "./xray-port.mjs"; // HOSINO-LINKPORT v1
@@ -34,13 +37,18 @@ import { assembleLinkStatus, resolveHy2Port } from "./link-status.mjs"; // HOSIN
 import { readProbeConfig, planProbeRun, knownLinkPorts, unconfiguredProbeResult } from "./link-probe.mjs";
 import { createLinkReachability } from "./link-reachability.mjs";
 import { createHostHealthSampler } from "./host-health.mjs";
+import { createServiceTrends } from "./service-trends.mjs";
 import { createServerStatusService } from "./server-status.mjs"; // HOSINO-SERVER-STATUS v1
 import { createSub2apiStatusService } from "./sub2api-status.mjs"; // HOSINO-SUB2API-STATUS v1
 import { createCompanionService } from "./companion-service.mjs";
+import { createVoicePreview } from "./voice-preview.mjs";
 import { makeAsr } from "./asr-mimo.mjs"; // HOSINO-ASR-MIMO v2
 import { createQqAvatars } from "./qq-avatar.mjs";
-import { createQqReplyTiming } from "./qq-reply-timing.mjs";
+import { createQqReplyTiming, qqDeliveryFromLogs } from "./qq-reply-timing.mjs";
+import { createConsoleLogs } from "./console-logs.mjs";
 import { messageUsage } from "./message-usage.mjs";
+import { estimateRecord as traceEstimateRecord } from "./usage-pricing.mjs";
+import { createHistoryWindow } from "./history-window.mjs";
 import { resolveQqSendTo, publicSessionDelivery } from "./qq-target-normalize.mjs"; // QQ-TARGET-NORMALIZE v1
 const bcrypt = require("bcryptjs");
 
@@ -52,7 +60,7 @@ const sub2apiStatusService = createSub2apiStatusService(); // HOSINO-SUB2API-STA
 const CFG = process.env.OPENCLAW_CONFIG || path.join(os.homedir(), ".openclaw", "openclaw.json");
 const STATE_DIR = process.env.OPENCLAW_HOME || path.dirname(CFG);
 const qqAvatars = createQqAvatars({ configPath: CFG });
-const usageEstimateService = createUsageService({ load: p => loadUsageEstimate({ ...p, stateDir: process.env.HOSINO_USAGE_STATE_DIR || path.dirname(CFG), priceFile: process.env.HOSINO_USAGE_PRICE_FILE, ledgerDir: process.env.HOSINO_USAGE_LEDGER_DIR || "/var/lib/hosino-usage" }) });
+const usageEstimateService = createUsageService({ indexed: true, load: p => loadUsageEstimate({ ...p, aliasFile: ALIASES, stateDir: process.env.HOSINO_USAGE_STATE_DIR || path.dirname(CFG), priceFile: process.env.HOSINO_USAGE_PRICE_FILE, ledgerDir: process.env.HOSINO_USAGE_LEDGER_DIR || "/var/lib/hosino-usage" }) });
 const GW = process.env.GATEWAY_URL || "wss://127.0.0.1:18789";
 const QDRANT = process.env.QDRANT_URL || "http://127.0.0.1:6333";
 const MEMCOL = process.env.MEM_COLLECTION || "memories";
@@ -70,8 +78,8 @@ const loginPending = new Set(); // 同一 IP 同时只验证一次，额外请�
 const TTL = 7 * 864e5, WIN = 15 * 60e3, MAXF = 5;
 const ipOf = r => (r.headers["x-real-ip"] || r.socket.remoteAddress || "").toString();
 const cookieSid = r => (/(?:^|;\s*)hs_sid=([a-f0-9]{64})/.exec(r.headers.cookie || "") || [])[1];
-const authed = r => { const s = cookieSid(r); const e = s && sessions.get(s); if (e && e > Date.now()) return s; if (s) sessions.delete(s); return null; };
-setInterval(() => { const n = Date.now(); for (const [k, v] of sessions) if (v < n) sessions.delete(k); for (const [k, v] of fails) if (!loginPending.has(k) && v.first + WIN <= n && v.lockUntil <= n) fails.delete(k); }, 60e3).unref();
+const authed = r => { const s = cookieSid(r); const e = s && sessions.get(s); if (e && e > Date.now()) return s; if (s && sessions.delete(s)) historyWindows.logout(s); return null; };
+setInterval(() => { const n = Date.now(); for (const [k, v] of sessions) if (v < n) { sessions.delete(k); historyWindows.logout(k); } for (const [k, v] of fails) if (!loginPending.has(k) && v.first + WIN <= n && v.lockUntil <= n) fails.delete(k); }, 60e3).unref();
 
 // ---------- 网关客户端（单连接，自动重连） ----------
 let ws = null, ready = null, seq = 0; const pend = new Map(); let gwHello = null;
@@ -171,7 +179,7 @@ const SECRET_TXT = [
 ];
 // 运行中已知的密钥原值（如记忆 embedding 解析出的 key）：所有错误响应和日志再按原值擦一遍。只存内存，不落盘。
 const KNOWN_SECRETS = new Set();
-const rememberSecret = v => { if (typeof v === "string" && v.length >= 6) { KNOWN_SECRETS.add(v); if (KNOWN_SECRETS.size > 64) KNOWN_SECRETS.delete(KNOWN_SECRETS.values().next().value); } };
+const rememberSecret = v => { if (typeof v === "string" && v.length >= 6) { if (!KNOWN_SECRETS.has(v)) historyWindows.clearRendered(); KNOWN_SECRETS.add(v); if (KNOWN_SECRETS.size > 64) KNOWN_SECRETS.delete(KNOWN_SECRETS.values().next().value); } };
 const scrubKnown = s => { let t = String(s ?? ""); for (const v of KNOWN_SECRETS) for (const f of [v, encodeURIComponent(v), JSON.stringify(v).slice(1, -1), Buffer.from(v).toString("base64").replace(/=+$/, "")]) if (f) t = t.split(f).join("••••••"); return t; };
 const redactText = s => { s = scrubKnown(s); for (const [re, to] of SECRET_TXT) s = s.replace(re, to); return s; };
 const clip = (v, n) => { let s = typeof v === "string" ? v : JSON.stringify(v, null, 1); if (s === undefined) s = ""; s = redactText(s); return s.length > n ? { text: s.slice(0, n), truncated: true, length: s.length } : { text: s, truncated: false, length: s.length }; };
@@ -179,50 +187,23 @@ const resultText = c => typeof c === "string" ? c : Array.isArray(c) ? c.map(b =
 const isToolBlock = b => b && ["toolCall", "toolcall", "tool_use", "toolUse", "functionCall"].includes(b.type);
 const isResBlock = b => b && ["tool_result", "toolResult"].includes(b.type);
 const textOf = m => typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.filter(b => b?.type === "text").map(b => b.text).join("\n") : "";
-// qq-send-ok 日志（网关 /tmp/openclaw/*.log，只读，只覆盖日志保留期内的群聊回复）
-let sendOkCache = { t: 0, ids: new Set(), seen: new Set(), from: null };
+// qq-send-ok 日志。所有消费者共享一个增量索引，严格按同一条入站消息查证。
+const consoleLogs = createConsoleLogs({ configFile: CFG, background: true });
 function sendOkIds() {
-  if (Date.now() - sendOkCache.t < 60e3) return sendOkCache;
-  const ids = new Set(), seen = new Set(); let from = null;
-  try {
-    const dir = "/tmp/openclaw"; for (const f of fs.readdirSync(dir).filter(x => /^openclaw-\d{4}-\d\d-\d\d\.log$/.test(x)).sort()) {
-      if (!from) from = f.slice(9, 19);
-      const txt = fs.readFileSync(path.join(dir, f), "utf8");
-      for (const m of txt.matchAll(/\[qq-latency\] id=(\S+) [^"]*?phase=([a-z-]+)/g)) { seen.add(m[1]); if (m[2] === "qq-send-ok") ids.add(m[1]); }
-    }
-  } catch {}
-  return (sendOkCache = { t: Date.now(), ids, seen, from });
+  return { from: consoleLogs.from, lookup: (trig, key, sess, meta) => qqDeliveryFromLogs(consoleLogs, trig, key, sess, meta) };
+}
+const historyWindows = createHistoryWindow({ isResBlock, isToolBlock, clip, resultText, redactText, redact, senderOf, messageUsage, publicModelId: value => publicModelId(value) });
+function readHistory(key, req) {
+  return historyWindows.read(key, req && cookieSid(req),
+    () => call("chat.history", { sessionKey: key, limit: 1000 }, 20000));
 }
 function buildHistory(raw, sess) {
+  return formatHistory(raw, sess, historyWindows.project(raw));
+}
+function formatHistory(raw, sess, view) {
   const qq = /:qqbot:/.test(raw.sessionKey || "") || sess?.deliveryContext?.channel === "qqbot" || sess?.lastChannel === "qqbot";
   const log = qq ? sendOkIds() : null;
-  const out = [], byCall = new Map(); let turn = null, tn = 0;
-  const trigs = new Map(); const newTurn = trig => { turn = { id: "t" + (++tn), msgs: [] }; trigs.set(turn.id, trig); };
-  for (const m of raw.messages || []) {
-    const o = m.__openclaw || {};
-    const blocks = Array.isArray(m.content) ? m.content : null;
-    // 工具结果：独立 toolResult 消息 / user 里的 tool_result 块 → 挂回对应调用
-    const resBlocks = blocks ? blocks.filter(isResBlock) : [];
-    if (m.role === "toolResult" || (m.role === "user" && blocks && resBlocks.length && resBlocks.length === blocks.length)) {
-      const list = m.role === "toolResult" ? [{ id: m.toolCallId, content: m.content, isError: m.isError, name: m.toolName }] : resBlocks.map(b => ({ id: b.tool_use_id || b.toolCallId, content: b.content, isError: b.is_error ?? b.isError, name: b.name }));
-      for (const r of list) { const c = byCall.get(r.id); if (c) { c.result = clip(resultText(r.content), 4096); c.isError = !!r.isError; c.status = r.isError ? "error" : "ok"; if (c._ts && m.timestamp) c.durationMs = Math.max(0, m.timestamp - c._ts); if (o.truncated) c.result.gatewayTruncated = true; } }
-      continue;
-    }
-    if (m.role === "user" || m.role === "system") newTurn(m);
-    if (!turn) newTurn(null);
-    const e = { id: o.id, ...(m.role === "user" && (o.idempotencyKey || m.idempotencyKey) ? { idempotencyKey: o.idempotencyKey || m.idempotencyKey } : {}), ...(m.role === "user" && o.runId ? { runId: o.runId } : {}), role: m.role, content: m.content, ts: m.timestamp, model: m.model, provider: m.provider, toolName: m.toolName, isError: m.isError, owner: o.senderIsOwner, sender: m.role === "user" ? senderOf(o) : undefined, senderId: o.senderId, senderName: o.senderName, kind: o.kind || m.customType, turnId: turn.id };
-    if (m.role === "assistant") e.tokenUsage=messageUsage(m);
-    if (m.role === "assistant" && blocks) {
-      e.content = blocks.filter(b => !isToolBlock(b) && !isResBlock(b));
-      e.tools = [];
-      for (const b of blocks) {
-        if (isToolBlock(b)) { const c = { id: b.id, name: b.name, args: clip(b.arguments ?? b.input ?? b.args ?? {}, 2048), result: null, isError: false, status: "pending", durationMs: null, _ts: m.timestamp }; e.tools.push(c); byCall.set(b.id, c); }
-        else if (isResBlock(b)) { const c = byCall.get(b.tool_use_id); if (c) { c.result = clip(resultText(b.content), 4096); c.isError = !!(b.is_error ?? b.isError); c.status = c.isError ? "error" : "ok"; } }
-      }
-      turn.msgs.push(e);
-    }
-    out.push(e);
-  }
+  const { out, trigs, deliveryMeta, inputs } = view;
   // 投递判定
   const turns = new Map(); for (const e of out) if (e.role === "assistant") { (turns.get(e.turnId) || turns.set(e.turnId, []).get(e.turnId)).push(e); }
   const trigOf = trigs;
@@ -241,13 +222,15 @@ function buildHistory(raw, sess) {
       if (silentTurns.has(tid)) { set("silent", "stay_silent", "high"); continue; }
       if (!tr) { /^Cache keepalive only/.test(trigText) ? set("silent", "keepalive", "high") : set("unknown", "non-channel-trigger", "low"); continue; }
       if (e !== final) { set("unknown", "intermediate-text", "low"); continue; }
-      if (runId && log.ids.has(runId)) { set("sent", "qq-send-ok", "high"); continue; }
-      if (runId && log.seen.has(runId)) { set("unknown", "no-send-ok-log", "low"); continue; }
+      const replyMeta = deliveryMeta.get(e);
+      if (inputs.get(runId) > 1) { set("unknown", "no-send-ok-log", "low"); continue; }
+      const evidence = runId ? log.lookup(trig, raw.sessionKey || sess?.key, sess, replyMeta) : null;
+      if (evidence === "sent" && texts.length === 1) { set("sent", "qq-send-ok", "high"); continue; }
+      if (evidence) { set("unknown", "no-send-ok-log", "low"); continue; }
       set("sent", "final-reply-inferred", "medium");
     }
   }
   for (const e of out) if (e.role === "custom" && e.kind === "run-failed-before-reply") { e.delivery = "silent"; e.deliveryReason = "run-failed"; e.deliveryConfidence = "high"; }
-  for (const e of out) for (const c of e.tools || []) delete c._ts;
   return { sessionKey: raw.sessionKey, channel: qq ? "qqbot" : null, sendLogFrom: log?.from || null, hasMore: raw.hasMore, totalMessages: raw.totalMessages, messages: out };
 }
 
@@ -300,7 +283,7 @@ const vpnStatus = () => cached("vpn", 30e3, async () => {
 });
 const memAll = () => cached("memall", 10 * 60e3, async () => {
   const out = []; let off = null;
-  do { const r = await q(`/collections/${MEMCOL}/points/scroll`, { limit: 1000, offset: off, with_vector: false, with_payload: ["data", "createdAt", "updatedAt", "user_id", "oc_visibility", "oc_source_channel", "oc_stated_by", "oc_subject_id"] }); for (const p of r.points) out.push({ id: p.id, ...p.payload }); off = r.next_page_offset; } while (off);
+  do { const r = await q(`/collections/${MEMCOL}/points/scroll`, { limit: 1000, offset: off, with_vector: false, with_payload: ["data", "createdAt", "updatedAt", "user_id", "oc_visibility", "oc_source_channel", "oc_stated_by", "oc_subject_id", "source_session_key", "source_openid_or_peer", "channel"] }); for (const p of r.points) out.push({ id: p.id, ...p.payload }); off = r.next_page_offset; } while (off);
   out.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || ""))); return out;
 });
 
@@ -385,7 +368,7 @@ const operationErrorCode = err => OP_ERROR_CODES.has(err?.code) ? err.code : Num
 function opLog(req, ep, target, ok, err, secrets = []) {
   try { fs.mkdirSync(path.dirname(OPSLOG), { recursive: true, mode: 0o700 }); const line = JSON.stringify({ t: new Date().toISOString(), ip: req ? ipOf(req) : "", ep, target: operationText(target, secrets, 200), ok, ...(err ? { err: operationErrorCode(err) } : {}) }) + "\n"; fs.appendFileSync(OPSLOG, line, { mode: 0o600 }); fs.chmodSync(OPSLOG, 0o600); } catch {}
 }
-const dropCache = (...pre) => { for (const k of [...cache.keys()]) if (pre.some(p => k.startsWith(p))) cache.delete(k); };
+const dropCache = (...pre) => { historyWindows.invalidate(pre); for (const k of [...cache.keys()]) if (pre.some(p => k.startsWith(p))) cache.delete(k); };
 // 包装写操作：确认、审计、清缓存
 // HOSINO-QUIET-WINDOW v1：每天 21:55-22:10（含两端，新加坡时间）只拦写操作/重启，读不拦。HOSINO_QUIET_WINDOW=off 关闭。
 const QUIET = (() => { const v = process.env.HOSINO_QUIET_WINDOW ?? "21:55-22:10"; const m = /^(\d\d):(\d\d)-(\d\d):(\d\d)$/.exec(v); return m ? { a: +m[1] * 60 + +m[2], b: +m[3] * 60 + +m[4] } : null; })();
@@ -452,6 +435,11 @@ const normAliasKey = k => { k = String(k || "").trim(); return /^[0-9a-f]{32}$/i
 // ---------- v2.4：控制台自有 JSON 存储（data/*.json，600，原子写 + .bak） ----------
 const DATA = path.join(ROOT, "data");
 const sampleHostHealth = createHostHealthSampler();
+const serviceTrends = createServiceTrends({
+  filename: path.join(DATA, "service-trends.jsonl"),
+  gatewayUrl: GW,
+  gatewayPid: () => gwHello?.server?.pid,
+});
 const checkLinkReachability = createLinkReachability({
   sampleUrl: process.env.HOSINO_BEIJING_SAMPLE_URL,
   historyPath: path.join(DATA, "link-history.jsonl"),
@@ -705,41 +693,13 @@ async function mmSnapshot() {
 }
 function mmRefsInPlugins(cfg) { const s = JSON.stringify({ plugins: cfg.plugins, memory: cfg.memory, embedding: cfg.embedding }); return p => s.includes(`"${p}"`) || s.includes(`"${p}/`); }
 async function mmSecretNames() { try { const r = await call("secrets.store.list", {}, 10000); return new Map((r?.entries || []).map(e => [e.name, e.kind])); } catch { return new Map(); } } // 只留名字和类型，值当场丢弃
-// HOSINO-CLI-RUNTIME-HEALTH v1：扫网关日志末尾，找 CLI 运行时最近一次“账号类”失败（账号暂停/未登录），缓存 60 秒
-const CLI_BLOCK = [[/account is on hold|claude\.ai\/restricted/i, "账号被暂停（on hold）"], [/organization has been disabled|account.*(disabled|suspended|banned)/i, "账号被停用"], [/not logged in|please run .*login|invalid api key|authentication_error|oauth token has expired/i, "未登录或登录失效"]];
-// 直接增量扫网关日志文件 /tmp/openclaw/openclaw-YYYY-MM-DD.log（控制台 PrivateTmp，需 systemd BindReadOnlyPaths=/tmp/openclaw）
-// 只在新增字节里找 "cli terminal failure"；看到过的账号类失败粘滞到控制台重启
-const cliHealth = { v: {}, at: 0, off: new Map() };
-const LOG_DIR = process.env.OPENCLAW_LOG_DIR || "/tmp/openclaw", NEEDLE = Buffer.from("cli terminal failure: provider=");
-function cliHealthScan() {
-  const day = ms => new Date(ms + 8 * 3600e3).toISOString().slice(0, 10);
-  for (const d of [day(Date.now() - 864e5), day(Date.now())]) {
-    const f = `${LOG_DIR}/openclaw-${d}.log`; let fd;
-    try {
-      const size = fs.statSync(f).size; let pos = cliHealth.off.get(f) || 0; if (pos > size) pos = 0;
-      fd = fs.openSync(f, "r"); const CH = 8 << 20; let carry = Buffer.alloc(0);
-      while (pos < size) {
-        const n = Math.min(CH, size - pos), buf = Buffer.alloc(n); fs.readSync(fd, buf, 0, n, pos); pos += n;
-        const all = carry.length ? Buffer.concat([carry, buf]) : buf, lastNl = all.lastIndexOf(10);
-        const body = lastNl < 0 ? Buffer.alloc(0) : all.subarray(0, lastNl + 1); carry = lastNl < 0 ? all : all.subarray(lastNl + 1);
-        let i = 0; while ((i = body.indexOf(NEEDLE, i)) >= 0) {
-          const ls = body.lastIndexOf(10, i) + 1, le = body.indexOf(10, i), line = body.subarray(ls, le < 0 ? body.length : le).toString("utf8"); i = le < 0 ? body.length : le;
-          const m = /cli (?:terminal )?failure: provider=([a-z0-9-]+)[^"]*?error=([^"]{0,300})/.exec(line); if (!m) continue;
-          const t = /"time": *"([^"]+)"/.exec(line)?.[1] || /"date": *"([^"]+)"/.exec(line)?.[1]; const at = t ? Date.parse(t) : null;
-          const hit = CLI_BLOCK.find(([re]) => re.test(m[2]));
-          if (hit && (!cliHealth.v[m[1]] || (at || 0) >= (cliHealth.v[m[1]].at || 0))) cliHealth.v[m[1]] = { blocked: true, reason: hit[1], at, atText: at ? new Date(at + 8 * 3600e3).toISOString().slice(5, 16).replace("T", " ") + "（新加坡时间）" : "时间未知" };
-        }
-      }
-      cliHealth.off.set(f, pos - carry.length);
-    } catch {} finally { if (fd != null) try { fs.closeSync(fd); } catch {} }
-  }
-  cliHealth.at = Date.now();
-}
-const cliRuntimeHealth = () => { if (Date.now() - cliHealth.at > 30e3) cliHealthScan(); return cliHealth.v; };
+// HOSINO-CLI-RUNTIME-HEALTH v1：只保留已分类的账号异常与时间，不外传日志原文。
+const cliRuntimeHealth = () => consoleLogs.cliHealth();
 function mmCredOf(prov, pc, names, authProv, liveOf = [], allow = {}) { // HOSINO-MODEL-STATUS v1：登录状态按网关 authStatus 判断，见 model-status.mjs
   return credentialOf({ prov, pc: pc || {}, names, authRow: authProv, oauthSet: MM_OAUTH, envKey: MM_ENVKEY, liveOf, allow, runtimeHealth: cliRuntimeHealth() });
 }
 async function mmOverview() {
+  await consoleLogs.refresh();
   const [{ cfg, hash }, names, live, auth, oa] = await Promise.all([mmSnapshot(), mmSecretNames(), R["GET /api/models"]().catch(() => null), call("models.authStatus", {}, 20000).catch(() => null), openaiApiModels.list().catch(() => ({ models: [], error: "拉取 OpenAI 模型失败" }))]);
   const provs = cfg.models?.providers || {}, d = cfg.agents?.defaults || {}, allow = d.models || {}, prim = typeof d.model === "string" ? d.model : d.model?.primary, fb = d.model?.fallbacks || [];
   const extraOf = p => p === OA_PROVIDER && provs[p] ? oa.models || [] : []; // openai-api：控制台直连 /v1/models 的目录（不经网关）
@@ -756,7 +716,7 @@ async function mmOverview() {
         return { ref, id, name: pm?.name || lm?.name || em?.name || null, alias: a?.alias || lm?.alias || null, inProvider: !!pm, inAllowlist: !!a, inGateway: liveSet.has(ref), catalogOnly: !pm && !a && !!(lm || em), catalogSource: lm ? "gateway" : em ? "openai-direct" : null, available: lm ? lm.available !== false : em ? true : null, isPrimary: prim === ref, fallbackIndex: fb.indexOf(ref), agentRuntime: a?.agentRuntime?.id || a?.agentRuntime || null,
           contextWindow: pm?.contextWindow ?? lm?.contextWindow ?? null, maxTokens: pm?.maxTokens ?? null, reasoning: pm?.reasoning ?? lm?.reasoning ?? null,
           ...(a && !liveSet.has(ref) ? { problem: "missing_in_gateway", fix: { op: "addModel", provider: p, id } } : {}) }; }) }; });
-  return { baseHash: hash, primary: prim || null, fallbacks: fb, apiTypes: MM_API, providers, addableProviders: addable, ...(provs[OA_PROVIDER] ? { openaiApiCatalog: { count: (oa.models || []).length, error: oa.error || null, fetchedAt: oa.fetchedAt || null } } : {}) };
+  return { logSource: consoleLogs.status(), baseHash: hash, primary: prim || null, fallbacks: fb, apiTypes: MM_API, providers, addableProviders: addable, ...(provs[OA_PROVIDER] ? { openaiApiCatalog: { count: (oa.models || []).length, error: oa.error || null, fetchedAt: oa.fetchedAt || null } } : {}) };
 }
 const mmStr = (v, w, max = 200) => { if (v == null) return undefined; if (typeof v !== "string" || v.length > max) throw httpErr(400, `${w} 应为 ≤${max} 字符的字符串`); return v.trim(); };
 const mmInt = (v, w) => { if (v == null) return undefined; if (!Number.isInteger(v) || v < 1 || v > 1e8) throw httpErr(400, `${w} 应为正整数`); return v; };
@@ -871,6 +831,7 @@ async function mmRollback(b) {
   return { ok: true, rolledBack: b.backupId, ...mmCommitResult(r) };
 }
 async function mmCredential(b) {
+  await consoleLogs.refresh();
   const key = typeof b?.apiKey === "string" ? b.apiKey.trim() : "";
   try {
     need(b, "provider"); const p = String(b.provider); if (!MM_ID.test(p)) throw httpErr(400, "provider 格式不对");
@@ -1051,7 +1012,177 @@ async function patchSession(b) {
   }
 }
 
+
+// A trace resolves a gateway assistant ID again on demand. No local page indexes,
+// chat bodies, tool arguments, transcript-wide pricing or client-supplied run IDs.
+const traceStamp = value => Number.isSafeInteger(value) && value >= 1e12 && value < 1e13 ? value : null;
+const traceMs = value => Number.isFinite(value) && value >= 0 && value <= 864e5 ? value : null;
+const traceId = value => typeof value === "string" && /^[^\s\x00-\x1f"'\\[\]]{1,256}$/.test(value) && value !== "unknown";
+const traceBlocks = row => Array.isArray(row?.content) ? row.content : [];
+const traceResults = row => row?.role === "toolResult" || (row?.role === "user" &&
+  traceBlocks(row).length > 0 && row.content.every(isResBlock));
+const traceStart = row => row?.role === "system" || (row?.role === "user" && !traceResults(row));
+const traceMatch = (row, id) => {
+  const key = row?.__openclaw?.id;
+  return key === id || (Number.isSafeInteger(key) && key >= 0 && String(key) === id);
+};
+const traceModel = value => {
+  const id = publicModelId(value);
+  return id && /^[a-z0-9][a-z0-9_.:/+-]{0,159}$/i.test(id) && !/^(?:sk-|gh[pousr]_|github_pat_)/i.test(id)
+    && redactText(id) === id ? id : null;
+};
+function tracePrice(row, usage, provider, model) {
+  // Use the bundled API comparison rates only. A transcript cost, a zero
+  // counter or a subscription cannot establish a charge for this reply.
+  if (!provider || !model || !usage || !["input","output","cacheRead","cacheWrite"].every(k => Number.isSafeInteger(usage[k])) ||
+      !usage.totalTokens || usage.totalTokens !== usage.input + usage.output + usage.cacheRead + usage.cacheWrite) return null;
+  try {
+    const rate = traceEstimateRecord({provider, model, usage:row.usage});
+    if (rate.status !== "priced" || rate.priceKind !== "official" || rate.pricedTokens !== usage.totalTokens ||
+        !Number.isFinite(rate.cost?.total) || !Number.isFinite(rate.costUpper?.total)) return null;
+    return {usd:rate.cost.total, upperUsd:rate.costUpper.total, priceDate:rate.priceDate};
+  } catch { return null; }
+}
+
+function traceTurn(rows, index) {
+  let start = index - 1, end = index + 1;
+  while (start >= 0 && !traceStart(rows[start])) start--;
+  if (start < 0) return null;
+  while (end < rows.length && !traceStart(rows[end])) end++;
+  const trigger = rows[start], selected = rows[index], source = trigger.__openclaw?.transport;
+  if (selected.model === "delivery-mirror") return null;
+  const runIds = new Set(), inbound = source?.channel === "qqbot" ? source.messageId : null;
+  for (let i = start; i < end; i++) {
+    const row = rows[i], info = row?.__openclaw;
+    if (info?.runId != null) {
+      if (!traceId(info.runId)) return null;
+      runIds.add(info.runId);
+    }
+    if (runIds.size > 1 || row?.customType === "run-failed-before-reply") return null;
+    if (row?.role !== "assistant" || row.model === "delivery-mirror") continue;
+    if (info?.transport?.replyToId && info.transport.replyToId !== source?.messageId) return null;
+    // A tool-only planning step can precede this reply. Other replies,
+    // retries or later steps make the boundaries ambiguous.
+    if (i !== index && (i > index || !traceBlocks(row).some(isToolBlock) ||
+        row.content.some(b => b && !isToolBlock(b) && !isResBlock(b) && b.type !== "thinking" &&
+          (b.type !== "text" || String(b.text ?? "").trim())))) return null;
+  }
+  if (inbound && rows.some((row, i) => i !== start && traceStart(row) &&
+      row.__openclaw?.transport?.channel === "qqbot" && row.__openclaw?.transport?.messageId === inbound)) return null;
+  const begin = traceStamp(trigger.timestamp), at = traceStamp(selected.timestamp);
+  const interval = begin && at && at >= begin && at - begin <= 1800e3 ? at - begin : null;
+  return {trigger, inbound, interval, at, rows:rows.slice(start + 1, end)};
+}
+
+function traceTools(turn) {
+  // Pair results by a unique call ID inside this turn only. Timestamp
+  // differences are observation windows, not tool CPU or TTS service time.
+  const calls = new Map(), spans = [];
+  let count = 0, failed = 0, voice = false;
+  for (const row of turn.rows) {
+    const at = traceStamp(row?.timestamp);
+    if (row?.role === "assistant" && row.model !== "delivery-mirror") {
+      for (const block of traceBlocks(row).filter(isToolBlock)) {
+        count++;
+        if (["tts","voice_tts","xingye_tts"].includes(block.name)) voice = true;
+        if (traceId(block.id)) calls.set(block.id, calls.has(block.id) ? null : {at});
+      }
+    }
+    if (!traceResults(row)) continue;
+    const results = row.role === "toolResult" ? [row] : row.content;
+    for (const result of results) {
+      const id = result.tool_use_id ?? result.toolCallId;
+      const call = calls.get(id);
+      if (!call) continue;
+      if ("end" in call) { calls.set(id, null); continue; }
+      call.end = at;
+      call.error = (result.isError ?? result.is_error) === true;
+    }
+  }
+  const begin = traceStamp(turn.trigger.timestamp);
+  for (const call of calls.values()) {
+    if (call?.error) failed++;
+    if (call?.at && call.end && (!begin || call.at >= begin) && (!turn.at || call.end <= turn.at) &&
+        traceMs(call.end - call.at) != null) spans.push(call);
+  }
+  spans.sort((a,b) => a.at - b.at);
+  let total = 0, end = 0;
+  for (const span of spans) {
+    total += Math.max(0, span.end - Math.max(end, span.at));
+    end = Math.max(end, span.end);
+  }
+  return {count, timed:spans.length, failed, voice, ms:spans.length ? traceMs(total) : null};
+}
+
+async function replyTrace(raw, key, id, at) {
+  const missing = {schema:1, status:"not_found"};
+  if (!Array.isArray(raw?.messages) || (raw.sessionKey != null && raw.sessionKey !== key)) return missing;
+  const rows = raw.messages.slice(-1000);
+  const index = rows.findIndex(m => traceMatch(m, id));
+  const row = rows[index], stamp = traceStamp(row?.timestamp);
+  if (row?.role !== "assistant" || rows.some((m,i) => i !== index && traceMatch(m, id)) ||
+      (at != null && at !== String(stamp))) return missing;
+  const turn = traceTurn(rows, index), mirror = row.model === "delivery-mirror";
+  const usage = mirror ? null : messageUsage(row) ?? null;
+  const provider = traceModel(row.provider), model = mirror ? null : traceModel(row.model);
+  // Optional explicit timings must be attached to this exact message.
+  // Never substitute QQ first-partial, message timestamps or audio length.
+  const detail = mirror ? null : row.__openclaw?.timing;
+  const modelMs = traceMs(detail?.modelMs), first = traceMs(detail?.firstTokenMs);
+  const result = {
+    schema:1, status:"ok", at:stamp, scope:mirror ? "mirror" : turn ? "turn" : "message",
+    model, provider, usage, estimate:tracePrice(row, usage, provider, model), billing:"unknown",
+    intervalMs:turn?.interval ?? null, tools:turn ? traceTools(turn) : null,
+    phases:{ firstTokenMs:modelMs != null && first > modelMs ? null : first, modelMs, ttsMs:traceMs(detail?.ttsMs),
+      receivedAt:null, queueMs:null, firstTextMs:null },
+    delivery:{status:"unknown"}, logStatus:null,
+  };
+  if (mirror) {
+    const text = textOf(row).trim();
+    if (text && !/not confirmed/i.test(text)) result.delivery.status = "mirror";
+    return result;
+  }
+  if (!turn) return result;
+  const silent = /^(NO_REPLY|HEARTBEAT_OK|No response requested\.?)$/i.test(textOf(row).trim()) ||
+    turn.rows.some(step => step?.role === "assistant" &&
+      traceBlocks(step).some(tool => isToolBlock(tool) && /(?:^|__)stay_silent$/.test(tool.name)));
+  if (silent) result.delivery.status = "silent";
+  if (!traceId(turn.inbound) || turn.trigger.role !== "user") {
+    if (!silent && !/:qqbot:/i.test(key) && !turn.trigger.__openclaw?.transport) result.delivery.status = "no_qq_source";
+    return result;
+  }
+  let session;
+  try {
+    const list = await cached("hist-sess", 30e3, () => call("sessions.list", {limit:500}));
+    session = list.sessions?.find(s => s.key === key);
+  } catch {}
+  if (raw.sessionId && session?.sessionId && raw.sessionId !== session.sessionId) return missing;
+  const acct = turn.trigger.__openclaw?.senderIdentity;
+  if (!session && !(acct?.pluginId === "qqbot" && traceId(acct.accountId))) return result;
+  let timing;
+  try { timing = await qqReplyTiming({sessionKey:key, messageId:id, raw, session}); }
+  catch { result.logStatus = "unavailable"; return result; }
+  const phase = timing?.phases || {}, status = timing?.logSource?.status;
+  if (["ready","stale","partial","missing"].includes(status)) result.logStatus = status;
+  const logs = result.logStatus === "ready" || result.logStatus === "partial";
+  if (logs) Object.assign(result.phases, {receivedAt:traceStamp(phase.receivedAt),
+    queueMs:traceMs(phase.queueMs), firstTextMs:traceMs(phase.firstTextMs)});
+  const confirmed = traceStamp(timing?.firstDeliveryAt), scope = timing?.deliveryScope;
+  if (confirmed && ["reply","turn"].includes(scope) &&
+      (timing.deliverySource === "receipt" || (logs && timing.deliverySource === "qq_send_log"))) {
+    if (silent) { result.delivery.status = "conflict"; return result; }
+    result.delivery = {status:timing.deliverySource, scope, at:confirmed,
+      afterMs:logs ? traceMs(phase.deliveredMs) : null,
+      ...(logs && timing.deliverySource==="qq_send_log" && traceMs(phase.firstSendMs)!=null ?
+        { firstSendMs:traceMs(phase.firstSendMs) } : {})};
+  }
+  return result;
+}
+// End single-reply projection.
+
 const R = {
+  "GET /api/nook/letters": (u, b, req) => weeklyLetters.get(req, u.searchParams),
+  "POST /api/nook/letters": W("nook.letters", "nook", (b, u, req) => weeklyLetters.change(req, b)),
   "GET /api/nook": () => nook.get(),
   "POST /api/nook/action": W("nook.action", "nook", b => {
     const snap = nook.action(b);
@@ -1211,7 +1342,7 @@ const R = {
   "GET /api/approvals": async () => { const [pending, g] = await Promise.all([call("exec.approval.list"), call("exec.approval.grants.list", { limit: 500 })]); return { pending: redact(pending || []), grants: g?.grants || [] }; },
   "POST /api/approvals/resolve": W("exec.approval.resolve", b => `${b.id} ${b.decision}`, async b => { need(b, "id", "decision"); if (!["allow-once", "allow-always", "deny"].includes(b.decision)) throw httpErr(400, "decision 只能是 allow-once / allow-always / deny"); const p = { id: b.id, decision: b.decision }; if (Number.isInteger(b.grantExpiresInDays)) p.grantExpiresInDays = b.grantExpiresInDays; return call("exec.approval.resolve", p); }),
   "POST /api/approvals/revoke-grant": W("exec.approval.grants.revoke", b => b.grantId, async b => { need(b, "grantId"); return call("exec.approval.grants.revoke", { grantId: b.grantId }); }, { confirm: true }),
-  "GET /api/usage/cost": async u => { const sd = u.searchParams.get("startDate"), ed = u.searchParams.get("endDate"); const p = sd || ed ? { startDate: sd, endDate: ed } : { days: qi(u, "days", 30, 366) }; return usageEstimateService.get(p, { refresh: u.searchParams.get("refresh") === "1" }); },
+  "GET /api/usage/cost": async u => { const sd = u.searchParams.get("startDate"), ed = u.searchParams.get("endDate"); const p = sd || ed ? { startDate: sd, endDate: ed } : { days: qi(u, "days", 30, 366) }; return usageEstimateService.get({ ...p, detail: u.searchParams.get("detail") === "1", scope: u.searchParams.get("scope") ?? "all", model: u.searchParams.get("model") ?? "" }, { refresh: u.searchParams.get("refresh") === "1" }); },
   "GET /api/models/auth": async () => cached("mauth", 60e3, () => call("models.authStatus", {}, 20000).then(redact)),
   "POST /api/models/probe": W("models.probe", probeAuditLabel, async b => {
     try { return await checkModelProbe(b, { call, profileRef }); }
@@ -1230,49 +1361,69 @@ const R = {
     const r = await call("sessions.list", { limit: 200, offset: +u.searchParams.get("offset") || 0 });
     return { totalCount: r.totalCount, defaults: r.defaults, sessions: r.sessions.map(s => ({ key: s.key, qqAvatarRef: qqAvatars.direct(s), displayName: s.displayName, label: s.label, kind: s.kind, chatType: s.chatType, channel: s.channel, updatedAt: s.updatedAt, pinned: s.pinned, unread: s.unread, archived: s.archived, status: s.status, hasActiveRun: s.hasActiveRun, model: s.model, modelProvider: s.modelProvider, modelOverrideSource: s.modelOverrideSource, activeModelProvider: publicModelId(s.activeModelProvider), activeModel: publicModelId(s.activeModel), modelSelectionLocked: s.modelSelectionLocked === true, runtimeSelectionLocked: s.runtimeSelectionLocked === true, agentRuntime: s.agentRuntime?.id, thinkingLevel: s.thinkingLevel, thinkingDefault: s.thinkingDefault, thinkingLevels: s.thinkingLevels, thinkingOptions: s.thinkingOptions, totalTokens: s.totalTokens, contextTokens: s.contextTokens, participantCount: s.participantCount, isMain: s.isMain, sessionId: s.sessionId, runtimeMs: s.runtimeMs, ...publicSessionDelivery(s) })) };
   }),
-  "GET /api/history": async u => {
-    const key = u.searchParams.get("key"); need({ key }, "key"); const limit = qi(u, "limit", 60, 200); const bf = u.searchParams.get("before");
-    // 网关 chat.history 实测会忽略 limit/offset、不返回游标（见 API.md v2.4），故一次取最多 1000 条后在本地切片
-    const raw = await cached("hist:" + key, 3000, () => call("chat.history", { sessionKey: key, limit: 1000 }, 20000));
+  "GET /api/history": async (u, b, req) => {
+    const key = u.searchParams.get("key"); need({ key }, "key");
+    const sid = authed(req);
+    if (!sid) throw httpErr(401, "请先登录");
+    // Gateway cursors are unreliable. Always associate calls using the same full response.
+    const raw = await readHistory(key, req);
+    if (raw.sessionKey && raw.sessionKey !== key) throw httpErr(404, "会话记录不匹配");
     let sess = null; try { sess = (await cached("hist-sess", 30e3, () => call("sessions.list", { limit: 500 }))).sessions?.find(x => x.key === key); } catch {}
-    const h = buildHistory(raw, sess), all = h.messages;
-    const around = u.searchParams.get("around"), after = u.searchParams.get("after");
-    if ([bf, around, after].filter(Boolean).length > 1) throw httpErr(400, "请只指定一个历史游标");
-    const cursorIndex = (value, exact = false) => {
-      const index = all.findIndex(m => m.id != null && String(m.id) === value);
-      if (index >= 0) return index;
-      // before / after retain the index fallback for records with no gateway ID.
-      if (!exact && /^\d+$/.test(value)) return Math.min(all.length, +value);
-      throw httpErr(exact ? 404 : 400, "消息不在当前历史窗口内");
-    };
-    let end = bf ? cursorIndex(bf) : all.length, start = Math.max(0, end - limit);
-    if (around) {
-      const hit = cursorIndex(around, true);
-      start = Math.max(0, Math.min(hit - Math.floor(limit / 2), all.length - limit));
-      end = Math.min(all.length, start + limit);
-    } else if (after) {
-      start = Math.min(all.length, cursorIndex(after) + 1);
-      end = Math.min(all.length, start + limit);
+    const qq = /:qqbot:/.test(raw.sessionKey || "") || sess?.deliveryContext?.channel === "qqbot" || sess?.lastChannel === "qqbot";
+    if (qq) await consoleLogs.refresh();
+    // A logout can invalidate pending raw reads or happen during log refresh.
+    // After the final await, recheck this exact login before populating any view.
+    if (authed(req) !== sid) {
+      historyWindows.logout(sid);
+      throw httpErr(401, "登录状态已变化，请重新登录");
     }
-    const page = chatAttIdx.merge(key, all.slice(start, end).map((m, k) => ({ ...m, index: start + k })));
-    // Mint opaque references from actual QQ sender metadata only for the requested page.
+    const view = historyWindows.project(raw, {
+      key, sid, sessionId: sess?.sessionId,
+      account: sess?.deliveryContext?.accountId || sess?.lastAccountId,
+      limit: qi(u, "limit", 60, 200), before: u.searchParams.get("before"),
+      after: u.searchParams.get("after"), around: u.searchParams.get("around")
+    });
+    // Delivery is deliberately evaluated against the current consoleLogs.version on
+    // every read. A receipt can arrive while chat.history itself is still cached.
+    const h = formatHistory(raw, sess, view);
+    const page = view.expose((messages, window) => chatAttIdx.merge(key, messages, window));
     if (sess && (!raw.sessionKey || raw.sessionKey === key)) for (const m of page) {
       const ref = qqAvatars.sender(sess, m);
       if (ref) m.qqAvatarRef = ref;
     }
-    const cursor = i => String(all[i]?.id ?? i);
-    return { ...h, messages: page, windowCount: all.length, gatewayHasMore: !!raw.hasMore,
-      hasMore: start > 0 || !!raw.hasMore, nextBefore: start > 0 ? cursor(start) : null,
-      nextAfter: end < all.length ? cursor(end - 1) : null };
+    const { start, windowCount, nextBefore, nextAfter } = view.range;
+    return { ...h, messages: page, windowCount, gatewayHasMore: !!raw.hasMore,
+      hasMore: start > 0 || !!raw.hasMore, nextBefore, nextAfter,
+      ...(qq ? { logSource: consoleLogs.status() } : {}) };
   },
-  "GET /api/qq/reply-timing": async u => {
+  "GET /api/chat/reply-trace": async (u, b, req) => {
+    const key = u.searchParams.get("key"), id = u.searchParams.get("id"), at = u.searchParams.get("at");
+    if (!key || key.length > 512 || /[\s\x00-\x1f]/.test(key) || !traceId(id) ||
+        (at != null && !/^\d{13}$/.test(at))) throw httpErr(400, "会话或消息标识无效");
+    const sid = authed(req);
+    if (!sid) throw httpErr(401, "请先登录");
+    const result = await replyTrace(await readHistory(key, req), key, id, at);
+    if (authed(req) !== sid) {
+      historyWindows.logout(sid);
+      throw httpErr(401, "登录状态已变化，请重新登录");
+    }
+    return result;
+  },
+  "GET /api/qq/reply-timing": async (u, b, req) => {
     const key = u.searchParams.get("key"), id = u.searchParams.get("id");
     need({ key, id }, "key", "id");
     if (!/:qqbot:/i.test(key) || key.length > 512 || id.length > 256) throw httpErr(400, "会话或消息标识无效");
-    const raw = await cached("hist:" + key, 3000, () => call("chat.history", { sessionKey: key, limit: 1000 }, 20000));
+    const sid = authed(req);
+    if (!sid) throw httpErr(401, "请先登录");
+    const raw = await readHistory(key, req);
     let session;
     try { session = (await cached("hist-sess", 30e3, () => call("sessions.list", { limit: 500 }))).sessions?.find(x => x.key === key); } catch {}
-    return qqReplyTiming({ sessionKey: key, messageId: id, raw, session });
+    const result = await qqReplyTiming({ sessionKey: key, messageId: id, raw, session });
+    if (authed(req) !== sid) {
+      historyWindows.logout(sid);
+      throw httpErr(401, "登录状态已变化，请重新登录");
+    }
+    return result;
   },
   "POST /api/send": async (u, b, req) => {
     const ups = upResolve(b.attachments, "chat"); if (!b.key || (!b.message?.trim() && !ups.length)) throw httpErr(400, "缺少会话或内容");
@@ -1303,6 +1454,7 @@ const R = {
   "GET /api/link": async () => vpnStatus(), // 线路状态（与旧接口同一份数据；HOSINO-LINK-REAL-STATUS v1）
   "GET /api/server-status": async () => serverStatusService.getStatus(), // HOSINO-SERVER-STATUS v1 只读，忽略 force/refresh
   "GET /api/sub2api-status": async () => sub2apiStatusService.getStatus(), // HOSINO-SUB2API-STATUS v1 只读，后端 30s 缓存
+  "GET /api/service-trends": async () => serviceTrends.getHistory(),
   "GET /api/host-health": async () => {
     const local = await cached("hostHealth", 8e3, async () => sampleHostHealth());
     return {
@@ -1339,7 +1491,7 @@ const R = {
     const all = await memAll(); const qs = (u.searchParams.get("q") || "").trim().toLowerCase(); const off = +u.searchParams.get("offset") || 0;
     const hit = qs ? all.filter(m => String(m.data || "").toLowerCase().includes(qs)) : all;
     const info = await cached("memcol", 60e3, () => q(`/collections/${MEMCOL}`));
-    return { collection: MEMCOL, points: info.points_count, total: hit.length, items: hit.slice(off, off + 50) };
+    return { collection: MEMCOL, points: info.points_count, total: hit.length, items: hit.slice(off, off + 50).map(({source_session_key,source_openid_or_peer,channel,...item})=>item) };
   },
 };
 const openaiApiModels = makeOpenaiApiModels({ fs, cfgPath: CFG });
@@ -1441,6 +1593,7 @@ async function runDigest(key, day, opts = {}) {
   digestRunning.add(key + day); digestActive.add(id);
   try {
     const raw = await call("chat.history", { sessionKey: key, limit: 1000 }, 20000);
+    await consoleLogs.refresh();
     const h = buildHistory(raw, null);
     const lines = [];
     for (const m of h.messages) {
@@ -1650,12 +1803,21 @@ const STICKER_DIR = path.join(WORKSPACE, "stickers");
 const stickerStats = jsonStore("sticker-stats.json", () => ({ since: Date.now(), counts: {}, seen: [], lastScan: null }));
 const stickerFiles = () => { try { return fs.readdirSync(STICKER_DIR).filter(f => !f.startsWith(".") && /\.(png|jpe?g|gif|webp)$/i.test(f)).sort(); } catch { return []; } };
 const stickerMeta = f => { const b = f.replace(/\.[^.]+$/, ""); const i = b.indexOf("-"); return { file: f, emotion: i > 0 ? b.slice(0, i) : b, source: i > 0 ? b.slice(i + 1) : null }; };
+let stickerScanPending = null;
 async function scanStickers() {
+  if (!stickerScanPending) stickerScanPending = collectStickerStats().finally(() => { stickerScanPending = null; });
+  return stickerScanPending;
+}
+async function collectStickerStats() {
+  const logSource = await consoleLogs.refresh();
   const st = stickerStats.load(); const files = stickerFiles(); const byEmo = new Map(files.map(f => [stickerMeta(f).emotion, f]));
-  const seen = new Set(st.seen), counts = { ...st.counts }; let added = 0;
-  const hit = (uid, f, via, ts) => { if (!f || seen.has(uid) || (ts && ts < st.since)) return; seen.add(uid); counts[f] = counts[f] || { total: 0, byVia: {} }; counts[f].total++; counts[f].byVia[via] = (counts[f].byVia[via] || 0) + 1; counts[f].last = ts || Date.now(); added++; };
+  const seen = new Set(st.seen), counts = Object.assign(Object.create(null), st.counts); let added = 0;
+  const logSeen = new Set(st.logSeen || [...seen].filter(uid => uid.startsWith("log:")));
+  const hit = (uid, f, via, ts) => { if (!f || seen.has(uid) || (ts && ts < st.since)) return; seen.add(uid); if (counts[f] && st.counts[f] === counts[f]) counts[f] = { ...counts[f], byVia: { ...counts[f].byVia } }; counts[f] ||= { total: 0, byVia: {} }; counts[f].total++; counts[f].byVia[via] = (counts[f].byVia[via] || 0) + 1; counts[f].last = Math.max(counts[f].last || 0, ts || Date.now()); added++; };
   // 1) 网关日志里的潜水表情（插件直发，不进会话历史）
-  try { for (const lf of fs.readdirSync("/tmp/openclaw").filter(x => /^openclaw-\d{4}-\d\d-\d\d\.log$/.test(x))) { const txt = fs.readFileSync(path.join("/tmp/openclaw", lf), "utf8"); for (const l of txt.split("\n")) { const m = /lurk sticker SENT.*?file=(\S+)/.exec(l); if (!m) continue; const f = path.basename(m[1].replace(/["',]+$/, "")); const tm = /"time": *"([^"]+)"/.exec(l) || /^(\d{4}-\d\d-\d\dT[\d:.]+Z?)/.exec(l); hit("log:" + crypto.createHash("sha1").update(l).digest("hex").slice(0, 16), files.includes(f) ? f : f, "lurk", tm ? Date.parse(tm[1]) : null); } } } catch {}
+  for (const { uid, file, at } of consoleLogs.stickerEvents()) {
+    if (!logSeen.has(uid)) { hit(uid, file, "lurk", at); logSeen.add(uid); }
+  }
   // 2) QQ 会话历史：工具 media:"stickers/xxx" 与 &&分类&& 标签
   try {
     const ss = (await call("sessions.list", { limit: 500 })).sessions || [];
@@ -1668,13 +1830,14 @@ async function scanStickers() {
       }
     }
   } catch {}
-  stickerStats.save({ ...st, counts, seen: [...seen].slice(-20000), lastScan: Date.now() }); return added;
+  stickerStats.save({ ...st, counts, seen: [...seen].slice(-20000), logSeen: [...logSeen].slice(-8192), logSource, lastScan: Date.now() }); return added;
 }
 setTimeout(() => scanStickers().catch(() => {}), 30e3).unref(); setInterval(() => scanStickers().catch(() => {}), 10 * 60e3).unref();
 
 // 互动统计：群会话里每个发言人的消息数、她回复数（本轮有确认/推断已发出的回复）、静默数、最近互动
 async function interactions(key) {
-  const raw = await cached("hist:" + key, 3000, () => call("chat.history", { sessionKey: key, limit: 1000 }, 20000));
+  const raw = await readHistory(key);
+  await consoleLogs.refresh();
   const h = buildHistory(raw, null); const per = new Map(); const turnSender = new Map();
   for (const m of h.messages) {
     if (m.role === "user" && m.senderId) { const id = String(m.senderId).toLowerCase(); const p = per.get(id) || { id, name: null, messages: 0, replies: 0, silences: 0, unknown: 0, lastAt: 0 }; p.messages++; p.name = m.sender?.name || p.name; p.lastAt = Math.max(p.lastAt, m.ts || 0); per.set(id, p); turnSender.set(m.turnId, id); }
@@ -1741,7 +1904,7 @@ Object.assign(R, {
     nookSignals.groups(groups);
     return { groups };
   },
-  "GET /api/stickers": async () => { const st = stickerStats.load(); const items = stickerFiles().map(f => { let s = null; try { s = fs.statSync(path.join(STICKER_DIR, f)); } catch {} return { ...stickerMeta(f), size: s?.size ?? null, mtime: s?.mtimeMs ?? null, uses: st.counts[f]?.total || 0, byVia: st.counts[f]?.byVia || {}, lastUsed: st.counts[f]?.last || null }; }); const extra = Object.entries(st.counts).filter(([f]) => !items.some(i => i.file === f)).map(([f, c]) => ({ file: f, missing: true, uses: c.total, byVia: c.byVia, lastUsed: c.last })); return { since: st.since, lastScan: st.lastScan, items, ranking: [...items, ...extra].filter(i => i.uses).sort((a, b) => b.uses - a.uses), note: "排行从 since 起由控制台累计；来源：tool=她用工具发表情，tag=回复里的 &&分类&& 标签，lurk=插件潜水表情（网关日志，只保留约两天，控制台每 10 分钟扫描）" }; },
+  "GET /api/stickers": async () => { const logSource = await consoleLogs.refresh(); const st = stickerStats.load(); const items = stickerFiles().map(f => { let s = null; try { s = fs.statSync(path.join(STICKER_DIR, f)); } catch {} return { ...stickerMeta(f), size: s?.size ?? null, mtime: s?.mtimeMs ?? null, uses: st.counts[f]?.total || 0, byVia: st.counts[f]?.byVia || {}, lastUsed: st.counts[f]?.last || null }; }); const extra = Object.entries(st.counts).filter(([f]) => !items.some(i => i.file === f)).map(([f, c]) => ({ file: f, missing: true, uses: c.total, byVia: c.byVia, lastUsed: c.last })); return { since: st.since, lastScan: st.lastScan, logSource, items, ranking: [...items, ...extra].filter(i => i.uses).sort((a, b) => b.uses - a.uses), note: "排行从 since 起由控制台累计；来源：tool=她用工具发表情，tag=回复里的 &&分类&& 标签，lurk=插件潜水表情（网关日志，只保留约两天，控制台每 10 分钟扫描）" }; },
   "GET /api/behavior": async () => cached("behavior", 30e3, async () => {
     const c = JSON.parse(fs.readFileSync(CFG, "utf8")); const gate = c.plugins?.entries?.["qq-group-followup-gate"] || {};
     let last = null; try { last = await call("last-heartbeat", {}, 8000); } catch (e) { last = { error: e.message }; }
@@ -2344,15 +2507,17 @@ const chatAttIdx = {
   load(key) { try { return fs.readFileSync(CHAT_ATT_IDX, "utf8").split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(x => x && x.key === key); } catch { return []; } },
   // 1) 稳定 id：用户消息上的 idempotencyKey / runId（网关已提交的消息带 __openclaw.idempotencyKey/runId）
   // 2) 兜底（仅限没有 idempotencyKey 的消息）：一对一匹配——文本完全相同、时间差 ≤ 5 秒、取时间最接近的记录，每条记录最多用一次
-  merge(key, msgs) {
-    const recs = this.load(key); if (!recs.length) return msgs; const usedRec = new Set(), usedMsg = new Set(); const hit = new Map();
+  merge(key, page, fullWindow) {
+    const recs = this.load(key); if (!recs.length) return page;
+    // Match records once across the window. Only read upload metadata for this page.
+    const { start, messages: msgs } = fullWindow(); const usedRec = new Set(), usedMsg = new Set(); const hit = new Map();
     const byIdem = new Map(), byRun = new Map(); recs.forEach((x, i) => { if (x.idem) byIdem.set(x.idem, i); if (x.runId) byRun.set(x.runId, i); });
     msgs.forEach((m, j) => { if (m.role !== "user") return; const ik = String(m.idempotencyKey || "").replace(/:user$/, ""); const i = byIdem.get(ik) ?? byRun.get(m.runId) ?? byRun.get(ik); if (i != null && !usedRec.has(i)) { usedRec.add(i); usedMsg.add(j); hit.set(j, recs[i]); } });
     const norm = m => (typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.filter(c => c?.type === "text").map(c => c.text || "").join("") : "").trim();
     msgs.forEach((m, j) => { if (m.role !== "user" || usedMsg.has(j) || m.idempotencyKey) return; const t = norm(m); let best = -1, bd = 5e3 + 1; recs.forEach((x, i) => { const d = Math.abs((m.ts || 0) - x.ts); if (!usedRec.has(i) && d < bd && String(x.text || "").trim() === t) { best = i; bd = d; } }); if (best >= 0) { usedRec.add(best); usedMsg.add(j); hit.set(j, recs[best]); } });
     // 3) 网关把“忙时排队”的多条消息合并成一条 followup-collect 用户消息：把文本出现在其中、且在它之前 120 秒内发出的未匹配记录全部挂上
     msgs.forEach((m, j) => { if (m.role !== "user" || usedMsg.has(j) || !/^followup-collect:/.test(String(m.idempotencyKey || ""))) return; const t = norm(m); const xs = recs.filter((x, i) => !usedRec.has(i) && x.ts <= (m.ts || 0) + 5e3 && x.ts >= (m.ts || 0) - 120e3 && x.text.trim() && t.includes(x.text.trim()) && (usedRec.add(i), true)); if (xs.length) { usedMsg.add(j); hit.set(j, { ids: xs.flatMap(x => x.ids) }); } });
-    return msgs.map((m, j) => { const rec = hit.get(j); if (!rec) return m; return { ...m, attachments: rec.ids.map(id => { const um = upMeta(id); return um ? upPub(um) : { id, expired: true }; }) }; });
+    return page.map((m, j) => { const rec = hit.get(j + start); if (!rec) return m; return { ...m, attachments: rec.ids.map(id => { const um = upMeta(id); return um ? upPub(um) : { id, expired: true }; }) }; });
   },
 };
 // 聊天：按网关原生方式随 chat.send 发送（图片内联，其他文件由网关存入媒体库并在消息里附 [media attached: …]）
@@ -2683,6 +2848,7 @@ async function loadGagHistory(group) {
     const m = /:group:([0-9a-f]{32})$/i.exec(String(sess.key || ""));
     const gk = "group:" + m[1].toLowerCase();
     const raw = await call("chat.history", { sessionKey: sess.key, limit: 1000 }, 20000);
+    await consoleLogs.refresh();
     const h = buildHistory(raw, sess);
     const arr = groups[gk] || (groups[gk] = []);
     for (const msg of h.messages || []) {
@@ -2806,8 +2972,7 @@ const opinions = createOpinionService({
   dir:FUN_DIR, humanlike:hlStored,
   installed:() => personaConsumers().opinionsInstalled,
 });
-async function skyMemories() {
-  const signal=AbortSignal.timeout(4000);
+function skyProjection() {
   let labels=aliasMem, bucket=MEM_BUCKET_DEFAULT;
   if (!labels) {
     try { labels=JSON.parse(fs.readFileSync(ALIASES,"utf8")); }
@@ -2819,10 +2984,16 @@ async function skyMemories() {
   } catch { /* No gateway round-trip for this page. */ }
   // Display names can change or collide. Never use them to join people.
   const noNames=new Map(), people=profiles.load();
-  return readSkyMemories({
-    scroll:body=>qx("POST",`/collections/${MEMCOL}/points/scroll`,body,signal),
+  return {
     flags:memFlags.load(),attribute:p=>memAttr(p,noNames,bucket),
     nameOf:key=>{const id=key.split(":")[1]; return labels?.[id] || people[id]?.name || seenNames.get(id);},
+  };
+}
+async function skyMemories() {
+  const signal=AbortSignal.timeout(4000);
+  return readSkyMemories({
+    scroll:body=>qx("POST",`/collections/${MEMCOL}/points/scroll`,body,signal),
+    ...skyProjection(),
   });
 }
 const conversationLab = createConversationLab({
@@ -2833,6 +3004,21 @@ const conversationLab = createConversationLab({
     return match ? [{id:match[1],name:aliasFor(s.key) || s.groupSubject || s.displayName}] : [];
   }),
 });
+// Use the intersection of live group sessions and groups supported by this gateway process.
+const personaEvidence = createPersonaEvidence({
+  dir: FUN_DIR,
+  gatewayStart: () => readPersonaGatewayStart(GW, gwHello?.server?.pid),
+  listGroups: async force => {
+    const fetchSessions = () => call("sessions.list", { limit: 500 }, 3500);
+    const list = force ? await fetchSessions() : await cached("hist-sess", 30000, fetchSessions);
+    if (!Array.isArray(list?.sessions)) throw Error("群列表暂不可用");
+    return list.sessions.flatMap(row => {
+      const match = typeof row?.key === "string" && /^agent:main:qqbot:group:([a-f0-9]{32})$/i.exec(row.key);
+      if (!match) return [];
+      return [{ key: "group:" + match[1].toLowerCase(), name: aliasFor(row.key) || row.groupSubject || row.displayName }];
+    });
+  }
+});
 function hlMerge(stored, inP) {
   if (!inP || typeof inP !== "object" || Array.isArray(inP)) throw httpErr(400, "需要 params 对象");
   const s = { ...stored };
@@ -2841,7 +3027,7 @@ function hlMerge(stored, inP) {
       if (v === null) { delete s[k]; continue; }
       if (typeof v !== "object" || Array.isArray(v)) throw httpErr(400, `${k} 必须是对象或 null`);
       const o = { ...(s[k] || {}) };
-      for (const [kk, x] of Object.entries(v)) { if (!HL_SPEC[k][kk]) throw httpErr(400, `${k} 不支持的参数：${kk}`); if (x === null) delete o[kk]; else o[kk] = hlVal(`${k}.${kk}`, HL_SPEC[k][kk], x); }
+      for (const [kk, x] of Object.entries(v)) { if (!Object.hasOwn(HL_SPEC[k], kk)) throw httpErr(400, `${k} 不支持的参数：${kk}`); if (x === null) delete o[kk]; else o[kk] = hlVal(`${k}.${kk}`, HL_SPEC[k][kk], x); }
       if (Object.keys(o).length) s[k] = o; else delete s[k];
     } else if (k === "enabled") { if (v === null) delete s[k]; else s[k] = funVal(k, "b", v); }
     else if (k === "optOutPhrase") { if (v === null) delete s[k]; else s[k] = funVal(k, "s:20", v); }
@@ -2871,7 +3057,15 @@ function hlMerge(stored, inP) {
   }
   const e = hlEffective(s);
   if (e.proactive.quietHoursStart === e.proactive.quietHoursEnd && s.proactive && ("quietHoursStart" in s.proactive || "quietHoursEnd" in s.proactive)) throw httpErr(400, "proactive.quietHoursStart 和 quietHoursEnd 不能相同");
-  if (e.morning.windowStartHour >= e.morning.windowEndHour) throw httpErr(400, "morning.windowStartHour 必须小于 windowEndHour");
+  const greeting = e.morning, previous = hlEffective(stored).morning;
+  // Permit unrelated changes when an older installation has a legacy schedule.
+  const scheduleChanged = ["mode", "enabled", "windowStartHour", "windowEndHour", "perGroupDailyCap", "heartbeatHour"]
+    .some(key => previous[key] !== greeting[key]);
+  if (scheduleChanged && greeting.windowStartHour >= greeting.windowEndHour)
+    throw httpErr(400, "请将早安开始时间设在结束时间之前。");
+  if (scheduleChanged && greeting.enabled && greeting.mode === "heartbeat" &&
+      greeting.perGroupDailyCap > 0 && greeting.heartbeatHour >= greeting.windowEndHour)
+    throw httpErr(400, "没有可用的主动早安时段，请将最早主动道早时间调到结束时间之前。");
   if (e.c2cMerge.maxMs < e.c2cMerge.minMs) throw httpErr(400, "c2cMerge.maxMs 必须 ≥ c2cMerge.minMs"); /* HOSINO-PRIVATE-COMPANION v1 */
   if (e.c2cMerge.totalMs < e.c2cMerge.maxMs) throw httpErr(400, "c2cMerge.totalMs 必须 ≥ c2cMerge.maxMs");
   if (e.c2cProactive.quietHoursStart === e.c2cProactive.quietHoursEnd) throw httpErr(400, "c2cProactive.quietHoursStart 和 quietHoursEnd 不能相同");
@@ -2881,11 +3075,12 @@ function hlMerge(stored, inP) {
   checkChangedPhrases(hlPhrases(hlEffective(stored)), hlPhrases(e), () => funPhrases(funEffective(funStored())));
   return s;
 }
-let PR_ = null; const personaRuntime = () => (PR_ ||= makePersonaRuntime({ logDir: LOG_DIR, funDir: FUN_DIR, configFile: CFG, pluginsDir: personaPluginRoot, dataFile: path.join(DATA, "persona-runtime.json") })); // HOSINO-PERSONA-RUNTIME v1
+let PR_ = null; const personaRuntime = () => (PR_ ||= makePersonaRuntime({ logs: consoleLogs, funDir: FUN_DIR, configFile: CFG, pluginsDir: personaPluginRoot, dataFile: path.join(DATA, "persona-runtime.json") })); // HOSINO-PERSONA-RUNTIME v1
+personaRuntime(); // Register before the shared reader scans the first log.
 const HL_REQUIRES_PENDING = FUN_REQUIRES_PENDING;
 const HL_INFO = {
   "proactive.mode=heartbeat": "提示：心跳模式由 gate 自带的定时器按 heartbeatIntervalMin 检查，条件都满足才跑一次心跳轮（会用一次模型调用），没理由就不说话；没开时不产生任何调用",
-  "morning.mode=heartbeat": "提示：心跳模式到 heartbeatHour 时由 gate 直接发一句固定的“早！（今天我第一）”类短句（不调用模型）；当天已经有人说过早就不发",
+  "morning.mode=heartbeat": "主动早安需同时满足开始时段和最早道早时间，结束后不发。当天已有早安时不抢先，不调用模型。",
   "robotBit": "提示：认真问是不是真人时一律如实回答，不受开关影响",
 };
 const hlFun7Live = (info = personaConsumers()) => info.fun7Installed;
@@ -2923,6 +3118,7 @@ Object.assign(R, {
     }catch{}
     return out;
   },
+  "POST /api/memory/keyword": (u,b) => keywordMemories(b,{read:memAll,projection:skyProjection}),
   "GET /api/memory/sky": () => composeSky({memories:skyMemories,diary:()=>nook.get().diary,opinions:opinions.view}),
   "GET /api/fun/opinions": () => opinions.view(),
   "POST /api/fun/opinions/set": W("fun.opinions.set", "opinions", b => opinions.change(b), { confirm:true }),
@@ -2938,9 +3134,22 @@ Object.assign(R, {
     return { ok: true, ...hlView(s), backup };
   }, { confirm: true }),
   /* HOSINO-PERSONA-RUNTIME v1：只读，拟人化每项在网关里有没有真的跑、卡在哪 */
-  "GET /api/fun/humanlike/runtime": async () => personaRuntime().view(hlEffective(hlStored())),
+  "GET /api/fun/humanlike/runtime": async () => {
+    const h = hlEffective(hlStored());
+    return personaEvidence.runtime(await personaRuntime().viewAsync(h), h);
+  },
+  "GET /api/fun/group-scenes": () => personaEvidence.scenes(),
+  "POST /api/fun/group-scenes/set": W("fun.group-scenes.set", "group scene", (b, u, req) => {
+    const sid = authed(req);
+    if (!sid) throw httpErr(401, "请重新登录。");
+    return personaEvidence.save(b, () => {
+      if (authed(req) !== sid) throw httpErr(401, "登录已失效，未修改群场景。");
+      quietGuard("fun.group-scenes.set");
+    });
+  }, { confirm: true }),
   /* HOSINO-PRIVATE-COMPANION v1：私聊主动“没回已暂停”→ 恢复。只写 fun/c2c-resume.json，网关 5 秒内读到；不发消息 */
   "POST /api/fun/humanlike/c2c/resume": W("fun.humanlike.c2c.resume", () => "c2c-resume", async () => {
+    if (!personaRuntime().ownerConfigured) throw httpErr(409, "请先配置有效的 HOSINO_OWNER_OPENID，再恢复私聊主动搭话。");
     const o = { version: 1, requestedAt: Date.now() }; funWriteJ("c2c-resume.json", o); return { ok: true, requestedAt: o.requestedAt };
   }, { confirm: true }),
   "GET /api/fun/humanlike/followups": async () => {
@@ -3004,6 +3213,7 @@ function vtStored() {
 // The server reports the operator's daily route; neither a web edit nor a
 // preview authorizes paid speech. The optional QQ script enforces its own gate.
 const VV_PREVIEW_MODEL = "s3-pro-free";
+const VV_DEFAULT_TEXT = "你好，欢迎试听这段语音。";
 const VT_MODELS = new Set(["s3-pro", "s3-pro-free"]);
 function vtRouteLocked() { throw httpErr(409, "模型、引擎和回退由服务器管理。请刷新后再修改其他语音设置。"); }
 function vtPublic(s) {
@@ -3072,17 +3282,31 @@ function vtMerge(stored, inP) {
 }
 function vtKeyPresent() { if (process.env.FISH_API_KEY?.trim()) return true; try { const st = fs.statSync(VT_KEYFILE); return st.isFile() && st.size > "FISH_API_KEY=".length + 1; } catch (e) { return e.code === "ENOENT" ? false : null; } }
 function vtVoices() { try { const d = JSON.parse(fs.readFileSync(path.join(WORKSPACE, "voices", "voices.json"), "utf8")); return (Array.isArray(d.voices) ? d.voices : []).filter(v => v && /^[0-9a-f]{32}$/.test(v.id)).map(v => ({ alias: String(v.alias || ""), id: v.id, title: String(v.title || v.alias || v.id), default: !!v.default })); } catch { return []; } }
-function vtView(s) {
-  const params = vtEffective(s), stored = vtPublic(s);
+function vtPreviewRoutes(s, { fish } = vtEffective(s)) {
   const source = (s.provider != null && s.provider !== "fish") ||
     (s.fish?.fallback != null && s.fish.fallback !== "none") ||
     (Object.hasOwn(s.fish || {}, "model") && !VT_MODELS.has(s.fish.model))
     ? "unsupported" : VT_MODELS.has(s.fish?.model) ? "configured" : "default";
+  // Match the ordinary call service. An unknown model must never fall back to a paid one.
+  const call = process.env.HS_CALL_TTS_MODEL?.trim() || VV_PREVIEW_MODEL;
+  const normalModel = [VV_PREVIEW_MODEL, "drama-3"].includes(call) ? call : null;
+  const referenceId = typeof fish.referenceId === "string" && /^[0-9a-f]{32}$/.test(fish.referenceId) ? fish.referenceId : null;
+  const enabled = process.env.HS_VOICE_PREVIEW_ALLOW_PAID === "1" && referenceId !== null && source !== "unsupported";
+  // QQ's separate script and process permissions cannot be verified by the web service.
+  return {
+    source, dailyModel: fish.model, normalModel, previewModel: VV_PREVIEW_MODEL, referenceId, sample: VV_DEFAULT_TEXT,
+    dailyPaid: enabled && s.provider === "fish" && s.fish?.model === "s3-pro" && s.fish.fallback === "none",
+    normalPaid: enabled && normalModel === "drama-3",
+  };
+}
+function vtView(s) {
+  const params = vtEffective(s), stored = vtPublic(s), previewRoutes = vtPreviewRoutes(s, params);
+  const { source } = previewRoutes;
   // Older dashboards use this flag to offer a free-only repair. Such a repair
   // is rejected by vtMerge, including attempts to null out routing keys.
   const voiceRouteReady = s.provider === "fish" && s.fish?.model === VV_PREVIEW_MODEL && s.fish?.fallback === "none";
-  return { params, stored, voiceRoute: { source, previewModel: VV_PREVIEW_MODEL }, voiceRouteReady, defaults: VT_DEFAULTS,
-    keyPresent: vtKeyPresent(), note: "日常模型由服务器管理，实际合成取决于 QQ 端脚本。试听固定使用免费模型。" };
+  return { params, stored, previewRoutes, voiceRoute: { source, previewModel: VV_PREVIEW_MODEL }, voiceRouteReady, defaults: VT_DEFAULTS,
+    keyPresent: vtKeyPresent(), note: "日常模型由服务器管理，实际合成取决于 QQ 端脚本。音色卡固定使用免费模型。另行启用的付费试听须逐次确认。" };
 }
 Object.assign(R, {
   "GET /api/fun/voice-tts": async () => vtView(vtStored()),
@@ -3099,7 +3323,6 @@ const VV_FILE = path.join(VV_DIR, "voices.json"), VV_MANUAL = path.join(VV_DIR, 
 const VV_DATA = process.env.HS_VOICES_DATA || path.join(DATA, "voices");
 const VV_FISH = process.env.HS_FISH_API || "https://api.fish.audio";
 const VV_LIM = { sessionGapMs: 10e3, perHour: 30, perDay: 100, textMax: 40, cacheMaxBytes: 50e6, coverMaxBytes: 2e6, coverCacheMaxBytes: 30e6, searchPageMax: 20, timeoutMs: 15e3, metaTtlMs: 24 * 3600e3, searchTtlMs: 10 * 60e3 };
-const VV_DEFAULT_TEXT = "老师，今天也要一起偷懒吗？";
 const VV_ID = /^[0-9a-f]{32}$/, VV_ALIAS = /^[a-z][a-z0-9_]{1,23}$/;
 const vvFetch = (...a) => (globalThis.__vvFetch || fetch)(...a);
 function vvKey() {
@@ -3167,16 +3390,21 @@ function vvResolve(x) {
 function vvParseId(b) { const raw = String(b?.id || b?.url || "").trim(); const m = /^(?:https?:\/\/(?:www\.)?fish\.audio\/(?:[a-z-]+\/)?m\/)?([0-9a-f]{32})\/?(?:[?#].*)?$/i.exec(raw); if (!m) throw httpErr(400, "id 应为 32 位十六进制，或 https://fish.audio/m/<id> 链接"); return m[1].toLowerCase(); }
 // ---- 试听：限流 + 磁盘缓存 ----
 const vvRate = { last: new Map(), hits: [] };
-function vvRateCheck(sid) {
+function vvRateCheck(sid, checkOnly = false) {
   const now = Date.now(), l = vvRate.last.get(sid) || 0;
   if (now - l < VV_LIM.sessionGapMs) throw Object.assign(httpErr(429, `试听太频繁了，请 ${Math.ceil((VV_LIM.sessionGapMs - now + l) / 1e3)} 秒后再试`), { code: "rate_session" });
   vvRate.hits = vvRate.hits.filter(t => t > now - 86400e3);
   if (vvRate.hits.filter(t => t > now - 3600e3).length >= VV_LIM.perHour) throw Object.assign(httpErr(429, `这一小时试听次数已用完（上限 ${VV_LIM.perHour} 次）`), { code: "rate_hour" });
   if (vvRate.hits.length >= VV_LIM.perDay) throw Object.assign(httpErr(429, `今天试听次数已用完（上限 ${VV_LIM.perDay} 次）`), { code: "rate_day" });
+  if (checkOnly) return;
   const prev = vvRate.last.get(sid); vvRate.last.set(sid, now); vvRate.hits.push(now);
   return () => { const i = vvRate.hits.lastIndexOf(now); if (i >= 0) vvRate.hits.splice(i, 1); if (vvRate.last.get(sid) === now) { if (prev === undefined) vvRate.last.delete(sid); else vvRate.last.set(sid, prev); } };
 }
 function vvCacheTrim(dir, max) { try { const fl = fs.readdirSync(dir).map(f => { const s = fs.statSync(path.join(dir, f)); return { f, s: s.size, t: s.mtimeMs }; }).sort((a, b) => a.t - b.t); let tot = fl.reduce((a, x) => a + x.s, 0); for (const x of fl) { if (tot <= max) break; fs.rmSync(path.join(dir, x.f), { force: true }); tot -= x.s; } } catch {} }
+const vvPaid = createVoicePreview({
+  ownerSession: authed, current: () => vtPreviewRoutes(vtStored()), requireKey: vvKey,
+  fish: vvFish, checkRate: vvRateCheck, gapMs: VV_LIM.sessionGapMs,
+});
 async function vvPreview(q, req) {
   const id = vvResolve(q.id ?? q.alias); let text = String(q.text ?? "").replace(/[\r\n]+/g, " ").trim() || VV_DEFAULT_TEXT;
   if ([...text].length > VV_LIM.textMax) throw httpErr(400, `试听台词最多 ${VV_LIM.textMax} 字`);
@@ -3187,7 +3415,7 @@ async function vvPreview(q, req) {
   const undo = vvRateCheck(cookieSid(req) || "?");
   let buf;
   try {
-    const r = await vvFish("/v1/tts", { method: "POST", headers: { "Content-Type": "application/json", model }, body: JSON.stringify({ text, reference_id: id, format: "mp3", temperature: 0.5, top_p: 0.6 }) });
+    const r = await vvFish("/v1/tts", { method: "POST", redirect: "error", headers: { "Content-Type": "application/json", model }, body: JSON.stringify({ text, reference_id: id, format: "mp3", temperature: 0.5, top_p: 0.6 }) });
     buf = Buffer.from(await r.arrayBuffer()); if (buf.length < 200) throw httpErr(502, "Fish 返回的音频为空");
   } catch (e) { undo(); throw e; } // 合成失败退回这次额度
   try { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); vvAtomic(f, buf); vvCacheTrim(dir, VV_LIM.cacheMaxBytes); } catch {}
@@ -3214,7 +3442,14 @@ function vvNames(b) {
   return { alias, nick, desc };
 }
 Object.assign(R, {
-  "GET /api/fun/voices": async () => vvList(),
+  "GET /api/fun/voices": async () => {
+    const list = await vvList();
+    try { list.previewRoutes = vtPreviewRoutes(vtStored()); } catch { list.previewRoutes = null; }
+    return list;
+  },
+  "POST /api/fun/voices/paid-preview/prepare": W("fun.voices.paid.prepare", "fish", (b, u, req) => vvPaid.prepare(b, req)),
+  "POST /api/fun/voices/paid-preview/confirm": W("fun.voices.paid.confirm",
+    b => ["daily", "normal"].includes(b?.route) ? b.route : "unknown", (b, u, req) => vvPaid.confirm(b, req), { confirm: true }),
   "GET /api/fun/voices/search": async u => {
     const q = u.searchParams, title = (q.get("title") || "").trim().slice(0, 40), ps = Math.min(Math.max(parseInt(q.get("page_size") || "10", 10) || 10, 1), VV_LIM.searchPageMax), page = Math.min(Math.max(parseInt(q.get("page_number") || "1", 10) || 1, 1), 50);
     const sort = ["score", "task_count", "created_at"].includes(q.get("sort_by")) ? q.get("sort_by") : "score", lang = /^[a-z]{2}$/.test(q.get("language") || "") ? q.get("language") : "";
@@ -3241,7 +3476,7 @@ Object.assign(R, {
   "POST /api/fun/voices/delete": W("fun.voices.delete", b => `${b?.alias}${b?.confirm === true ? "" : " preview"}`, async b => vvLocked(async () => {
     const d = vvRead(), def = vvDefAlias(d), a = String(b?.alias || "").trim(); if (!a) throw httpErr(400, "缺少参数：alias");
     const v = d.voices.find(v => v.alias === a); if (!v) throw httpErr(404, "音色库里没有：" + a);
-    if (a === def || v.default) throw Object.assign(httpErr(423, "默认音色（星野）已锁定，不能删除"), { code: "locked" });
+    if (a === def || v.default) throw Object.assign(httpErr(423, "默认音色已锁定，不能删除"), { code: "locked" });
     if (b.confirm !== true) return { ok: false, needConfirm: true, preview: { remove: v, manualRowRemoved: vvRow(v, def), remaining: d.voices.length - 1 }, note: "确认无误后带 confirm:true 再提交一次" };
     d.voices = d.voices.filter(x => x.alias !== a); const bk = vvCommit(d, "del-" + a); return { ok: true, deleted: a, ...bk, count: d.voices.length };
   })),
@@ -3260,7 +3495,7 @@ const SEC = { "x-content-type-options": "nosniff", "x-frame-options": "DENY", "r
 const CHAT_RECALL = () => !/^(0|false|off|no)$/i.test(process.env.QQ_RECALL_ENABLED || "");
 for (const m of ["log", "error", "warn"]) { const o = console[m].bind(console); console[m] = (...a) => o(...a.map(x => typeof x === "string" ? redactText(x) : x instanceof Error ? redactText(String(x.message)) : x)); } // HOSINO-REDACT v2：控制台日志也过一遍
 const memSearch = makeMemorySearch({ readCfg: () => JSON.parse(fs.readFileSync(CFG, "utf8")), envFile: path.join(path.dirname(CFG), ".env"), onSecret: rememberSecret, qdrantUrl: QDRANT, collection: MEMCOL, log: (ep, target, ok, msg) => console.log(`[memsearch] ${ep} ${ok ? "ok" : "fail"} ${target}${msg ? " " + msg : ""}`) });
-const qqReplyTiming = createQqReplyTiming({ logDir: LOG_DIR, receiptsDir: process.env.QQ_RECEIPT_DIR || path.join(STATE_DIR, "qqbot/delivery-receipts") });
+const qqReplyTiming = createQqReplyTiming({ logs: consoleLogs, receiptsDir: process.env.QQ_RECEIPT_DIR || path.join(STATE_DIR, "qqbot/delivery-receipts") });
 const chatActions = makeChatActions({ call, readCfg: () => JSON.parse(fs.readFileSync(CFG, "utf8")), receiptsDir: process.env.QQ_RECEIPT_DIR || path.join(STATE_DIR, "qqbot/delivery-receipts"), enabled: CHAT_RECALL });
 const memUserName = uid => { const id = String(uid || "").trim(); let m, key = null; if (!id) return null; /* HOSINO-5FEATURES v2：/api/memory/users 带名字，规则同 memAttr */
   if ((m = /^peer:group:([0-9a-f]+)$/i.exec(id))) key = "group:" + m[1].toLowerCase(); else if ((m = /^peer:(.+)$/i.exec(id))) { const v = m[1].trim(), n2i = memNameToId(); key = isOpenId(v) ? "person:" + v.toLowerCase() : n2i.get(v) ? "person:" + n2i.get(v) : "name:" + v; } else if (isOpenId(id)) key = "person:" + id.toLowerCase(); else key = "name:" + id;
@@ -3286,6 +3521,14 @@ const body = req => new Promise((resolve, reject) => {
 const companion = createCompanionService({
   data: DATA, workspace: WORKSPACE, isOwner: authed, sameOrigin, cookieSid, asr, quietGuard, log: opLog,
   getVoice: () => ({ key: vvKey(), referenceId: vtEffective(vtStored()).fish.referenceId }),
+});
+const weeklyLetters = createWeeklyLetters({
+  assertCurrent:(req,write)=>{
+    if(!authed(req))throw httpErr(401,"登录已失效，请重新登录。");
+    if(write)quietGuard("nook.letters");
+  },
+  file: path.join(DATA, "nook-letters.json"), diary: () => nook.get().diary, opinions: () => opinions.view(),
+  photos: async req => (await companion.handle({ method: "GET", headers: req.headers }, { pathname: "/api/companion/album" })).items,
 });
 const webServer = http.createServer(async (req, res) => {
   try {
@@ -3313,7 +3556,7 @@ const webServer = http.createServer(async (req, res) => {
         clearTimeout(timer); loginPending.delete(ip);
       }
     }
-    if (u.pathname === "/api/logout") { const s = cookieSid(req); if (s) { sessions.delete(s); companion.logout(s); modelAuth.closeOwner(s); } return send(res, 200, { ok: true }, { "set-cookie": "hs_sid=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0" }); }
+    if (u.pathname === "/api/logout") { const s = cookieSid(req); if (s) { sessions.delete(s); historyWindows.logout(s); companion.logout(s); modelAuth.closeOwner(s); } return send(res, 200, { ok: true }, { "set-cookie": "hs_sid=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0" }); }
     if (u.pathname === "/api/me") { const a = !!authed(req); return send(res, 200, { authed: a, isOwner: a }); } // 单密码登录：登录即主人
     if (u.pathname.startsWith("/api/cli/") && !authed(req)) return send(res, 403, { error: "仅主人可用", code: "forbidden" });
     if (u.pathname.startsWith("/api/")) {
@@ -3349,3 +3592,5 @@ const webServer = http.createServer(async (req, res) => {
   } catch (e) { send(res, e.http || 502, { error: e.message, code: e.code, ...(e.body && typeof e.body === "object" ? e.body : {}) }); }
 }).listen(PORT, "127.0.0.1", () => console.log("hosino-console on", PORT));
 companion.attach(webServer);
+webServer.once("listening", () => serviceTrends.start());
+webServer.once("close", () => serviceTrends.stop());

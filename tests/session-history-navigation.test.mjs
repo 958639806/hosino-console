@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
+import { createHistoryWindow } from "../history-window.mjs";
 import { parseHTML } from "linkedom";
 
 const source = name => readFileSync(new URL("../" + name, import.meta.url), "utf8").replace(/\r\n/g, "\n");
@@ -24,12 +25,26 @@ const msg = i => ({ id: "m" + i, ts: 1720000000000 + i, role: "assistant", conte
 function fixture(count = 240) {
   const messages = Array.from({ length: count }, (_, i) => msg(i + 1));
   const requests = [];
+  const historyWindows = createHistoryWindow({
+    isResBlock: () => false, isToolBlock: () => false,
+    senderOf: row => row.sender, messageUsage: () => undefined,
+    redact: v => v, redactText: v => v,
+  });
+  const request = { login: "fixture" };
+  const readHistory = async key => ({
+    sessionKey: key, messages: structuredClone(messages).map(m => ({
+      role: m.role, timestamp: m.ts, content: m.content,
+      __openclaw: { id: m.id, sender: m.sender },
+    })),
+  });
   const getHistory = vm.runInNewContext("({" + route + "})['GET /api/history']", {
     need() {}, qi: (_, k, fallback, max) => Math.min(+_.searchParams.get(k) || fallback, max),
     cached: (_k, _ttl, fn) => fn(),
-    call: async method => method === "chat.history" ? { messages: structuredClone(messages) } : { sessions: [{ key: "demo" }] },
+    call: async () => ({ sessions: [{ key: "demo" }] }),
+    authed: req => req?.login, readHistory, historyWindows,
+    formatHistory: raw => ({ sessionKey: raw.sessionKey }),
     qqAvatars: { sender: (sess, m) => sess.key === "demo" && m.role === "user" ? "a".repeat(24) : null },
-    buildHistory: x => x, chatAttIdx: { merge: (_k, page) => page },
+    chatAttIdx: { merge: (_k, page) => page },
     httpErr: (status, message) => Object.assign(Error(message), { status }),
   });
   const history = vm.runInNewContext("({" + adapter + "}).history", {
@@ -37,7 +52,11 @@ function fixture(count = 240) {
       const url = new URL(path, "http://localhost");
       for (const [k, v] of Object.entries(params)) if (v != null) url.searchParams.set(k, v);
       requests.push(url.search);
-      return getHistory(url);
+      return getHistory(url, null, request).catch(error => {
+        // The HTTP router translates the server's error.http into a response status.
+        error.status ??= error.http;
+        throw error;
+      });
     },
   });
   return { history, messages, requests };

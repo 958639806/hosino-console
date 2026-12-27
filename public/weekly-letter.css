@@ -1,0 +1,143 @@
+/* The personal mailbox shares the room's palette and pixel stationery. */
+.nk.wl {
+  --wl-guide:color-mix(in srgb,var(--nk-line) 54%,transparent);
+  --wl-tape:light-dark(#a8cbbb,#6eafa0);
+  gap:16px;
+  margin-inline:auto;
+  max-width:1176px;
+  align-items:start;
+}
+.wl :is(a,button,select){touch-action:manipulation}
+.wl :is(a,button,span)>.hs-icon,.nk-mailbox .hs-icon{width:18px;height:18px}
+.wl :is(a,button):not([aria-disabled]){cursor:pointer}
+.wl-top,.wl-top h1,.wl-top span,.wl-calendar,.wl-calendar>div,.wl-box-title,.wl-actions,.wl-letterhead,.wl-excerpt>div,.wl-sign b,.wl-fine p{display:flex;align-items:center;gap:10px}
+.wl-top h1{font-size:28px;line-height:1.3;letter-spacing:.02em;flex:1}
+.wl-top h1 .nk-px{height:36px;width:36px;transform:rotate(-8deg)}
+.wl-top>span,.wl-hint,.wl-box-title>span,.wl-calendar small,.wl-fine,.wl-letterhead small,.wl-nothing,.wl-blank span{font-size:13px;color:var(--nk-muted)}
+.wl-top>span{gap:6px}
+.wl-top>a,.wl-calendar a,.wl-calendar label,.wl-tabs button,.wl-actions button,.wl-return,.wl-excerpt>div a,.wl-nothing a,.wl-nothing button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:40px;font-size:14px;font-weight:620;border-radius:12px;color:var(--nk-rose)}
+.wl-top>a,.wl-calendar a,.wl-calendar label{border:1px solid var(--nk-line);background:var(--nk-base);padding:0 13px;white-space:nowrap}
+.wl-top>a,.wl-calendar a[aria-label]{width:40px;padding:0;flex:none;border-radius:50%}
+.wl-calendar a[aria-disabled]{opacity:.36}
+.wl-calendar,.wl-box-title,.wl-letterhead,.wl-excerpt>div{justify-content:space-between}
+.wl-calendar{padding:14px 18px;border:1px solid var(--nk-line);border-radius:20px;background:linear-gradient(95deg,var(--nk-soft),var(--nk-peach),var(--nk-lilac))}
+.wl-calendar>div:first-child{gap:14px}
+.wl-calendar>div>div{text-align:center;min-width:181px}
+.wl-calendar small{display:block;font-size:12px}
+.wl-calendar b{font-weight:700;font-size:17px}
+.wl-calendar label{position:relative}
+.wl-calendar label .hs-icon:last-of-type:not(:first-child){transform:rotate(90deg);width:14px}
+.wl-calendar select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:16px}
+.wl-calendar label:focus-within,.wl-items label:has(:focus-visible){outline:3px solid var(--nk-rose);outline-offset:2px}
+.wl-layout{display:grid;grid-template-columns:minmax(330px,38%) minmax(0,1fr);align-items:start;gap:22px}
+.wl-box{padding:20px;scroll-margin-block-start:22px}
+.wl .wl-box-title h2{white-space:normal;font-size:17px}
+.wl-box-title>span{flex:none;font-size:12px}
+.wl-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;border-radius:14px;padding:4px;background:var(--nk-soft);margin-top:16px}
+.wl-tabs button{gap:5px;font-size:13px;color:var(--nk-muted)}
+.wl-tabs button span{font-size:11px;line-height:1.1}
+.wl-tabs button[aria-pressed=true]{background:var(--nk-base);color:var(--nk-rose);box-shadow:0 1px 5px #6e38552b}
+.wl-hint,.wl-alert,.wl-error{margin-top:12px;line-height:1.7}
+.wl-alert{font-size:13px;background:var(--nk-peach);padding:10px 12px;border-radius:10px}
+.wl-alert button,.wl-cancel{color:var(--nk-rose);font-weight:630;padding:4px}
+.wl-error{color:var(--bad);font-size:13px}
+.wl-error:empty{display:none}
+.wl-items{display:grid;gap:8px;max-height:min(46dvh,490px);min-height:126px;align-content:start;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:5px;margin:7px -5px 0}
+.wl-items label{display:flex;align-items:flex-start;gap:10px;padding:12px;border-radius:15px;border:1px solid var(--nk-line);cursor:pointer;overflow-wrap:anywhere}
+.wl-items input{appearance:auto;flex:none;accent-color:var(--nk-rose);margin:2px 0 0;width:18px;height:18px;cursor:pointer}
+.wl-items img{background:var(--nk-soft);border-radius:8px;width:56px;aspect-ratio:4/5;object-fit:cover;flex:none}
+.wl-items label:has(:checked){border-color:var(--nk-rose);background:color-mix(in srgb,var(--nk-wash) 62%,var(--nk-base))}
+.wl-items label>span{display:grid;gap:3px}
+.wl-items label small{color:var(--nk-rose);font-size:12px}
+.wl-items label b{font-size:15px;line-height:1.5}
+.wl-items label span span{color:var(--nk-muted);font-size:13px;line-height:1.7;white-space:pre-wrap}
+.wl-nothing,.wl-blank{display:grid;justify-items:center;text-align:center;align-content:center;gap:7px;padding:20px 10px}
+.wl-nothing{background:var(--nk-soft);border-radius:16px;min-height:170px}
+.wl-nothing .nk-px{width:36px;height:36px;margin-bottom:3px}
+.wl-nothing a,.wl-nothing button{background:var(--nk-base);padding:0 12px;margin-top:4px}
+.wl-actions{margin-top:16px}
+.wl-actions button,.wl-return{flex:1;min-height:45px;color:var(--nk-rose);background:var(--nk-wash)}
+.wl-actions button.wl-primary{background:var(--nk-ink);color:var(--nk-base);flex:1.4}
+.wl-cancel{display:block;margin:10px auto -6px;font-size:13px;min-height:38px}
+.wl-fine{display:grid;gap:8px;padding:15px 10px 0;font-size:12px;line-height:1.75}
+.wl-fine p{align-items:flex-start;gap:7px}
+.wl-fine svg{flex:none;width:15px;height:15px;margin-top:3px}
+.wl-paper{position:relative;isolation:isolate;padding:34px clamp(26px,4cqw,54px);overflow-wrap:anywhere;scroll-margin-block-start:22px}
+.wl-paper.nk-panel{border-radius:13px 13px 24px 13px;background:
+  linear-gradient(to right,transparent 18px,var(--wl-guide) 18px 19px,transparent 19px),
+  linear-gradient(160deg,var(--nk-base) 55%,var(--nk-soft));box-shadow:0 3px 0 var(--nk-line),0 6px 0 -1px var(--nk-base),0 7px 0 -1px var(--nk-line),0 11px 24px #6e385510}
+.wl-paper::before{content:"";position:absolute;inset:0 0 auto;height:7px;border-radius:12px 12px 0 0;background:repeating-linear-gradient(-58deg,var(--nk-accent) 0 12px,transparent 12px 23px,var(--wl-tape) 23px 35px,transparent 35px 46px);opacity:.72}
+.wl-stamp{position:relative;width:68px;height:78px;flex:none;display:grid;align-content:center;justify-items:center;gap:3px;transform:rotate(8deg);background:var(--nk-peach);outline:2px dashed var(--nk-line);outline-offset:3px;border:1px solid var(--nk-line);color:var(--nk-rose)}
+.wl-stamp i{font:650 11px/1.5 var(--font);letter-spacing:.08em}
+.wl .wl-stamp .nk-px{width:37px;height:37px}
+.wl-stamp::before{content:"";position:absolute;width:54px;height:54px;right:70%;top:44%;border:2px solid var(--nk-rose);border-radius:50%;outline:1px solid var(--nk-rose);outline-offset:-6px;opacity:.23}
+.wl-stamp::after{content:"";position:absolute;width:67px;height:24px;right:66%;top:69%;background:repeating-linear-gradient(var(--nk-rose) 0 1px,transparent 1px 6px);opacity:.26;transform:rotate(-25deg)}
+.wl-letterhead small{font-size:12px;letter-spacing:.07em}
+.wl-paper .wl-letterhead h2{font:680 24px/1.5 "STKaiti","KaiTi","Songti SC",serif;margin-top:18px;white-space:normal}
+.wl-greeting,.wl-excerpt p,.wl-sign{font:500 17px/2 "STKaiti","KaiTi","Songti SC",serif;letter-spacing:.024em}
+.wl-greeting{margin:20px 0}
+.wl-excerpt{margin-top:17px}
+.wl-excerpt>div{font-size:13px;color:var(--nk-rose)}
+.wl-excerpt time{font-weight:650}
+.wl-excerpt>div a{font-size:12px;min-height:36px;gap:0}
+.wl-excerpt>div .hs-icon{width:15px}
+.wl-excerpt p{white-space:pre-wrap;background:repeating-linear-gradient(transparent 0 calc(2em - 1px),var(--wl-guide) calc(2em - 1px) 2em)}
+.wl-print{display:block;position:relative;width:min(78%,292px);margin:16px auto 24px;padding:10px;background:var(--nk-base);border:1px solid var(--nk-line);box-shadow:0 3px 12px #6e385518;transform:rotate(-1.5deg);text-align:center;color:var(--nk-ink)}
+.wl-print img{display:block;width:100%;max-height:370px;object-fit:contain;background:var(--nk-soft)}
+.wl-print span{display:block;font-size:13px;line-height:1.6;padding-top:8px}
+.wl-print::before{content:"";position:absolute;left:36%;top:-8px;width:30%;height:20px;background:var(--wl-tape);opacity:.66;transform:rotate(4deg)}
+.wl-unreadable{min-height:50px;color:var(--nk-muted);font-size:12px}
+.wl-blank{min-height:240px;color:var(--nk-muted)}
+.wl .wl-blank .nk-px{width:70px;height:70px;transform:rotate(-8deg);margin-bottom:10px;filter:drop-shadow(0 5px 0 #8a645215)}
+.wl-sign{text-align:right;margin-top:24px}
+.wl-sign b{justify-content:end;color:var(--nk-rose);gap:8px;font-size:20px}
+.wl-sign .nk-px{width:20px;height:20px;transform:rotate(9deg)}
+.wl-return{margin:20px auto 0;width:100%}
+@media (hover:hover) {
+  .wl :is(a,button:not(:disabled),.wl-items label):hover{filter:brightness(.96)}
+  .wl-items label:hover{border-color:var(--nk-accent)}
+}
+@container (min-width:792px) {
+  .wl [data-wl="preview"],.wl .wl-return{display:none}
+  .wl-layout aside{position:sticky;top:12px}
+}
+@container (max-width:791px) {
+  .wl-layout{grid-template-columns:1fr;gap:18px}
+  .wl-layout:not(:has([data-picker])) aside{display:contents}
+  .wl-layout:not(:has([data-picker])) .wl-fine{order:1;padding-top:2px}
+  .wl-top h1{font-size:24px}
+  .wl-calendar{padding:12px;flex-wrap:wrap}
+  .wl-items{max-height:clamp(126px,100dvh - 520px,40dvh);overscroll-behavior:auto}
+  .wl-box{padding:16px}
+  .wl-paper{padding:26px 22px 24px 28px}
+  .wl-blank{min-height:176px}
+}
+@container (max-width:565px) {
+  .wl-top{gap:8px}.wl-top h1{font-size:22px;gap:6px}
+  .wl-top h1 .nk-px{height:26px;width:26px}
+  .wl-top>span{font-size:12px;gap:3px}
+  .wl-top>a,.wl-calendar a[aria-label]{height:38px;width:38px;min-height:38px}
+  .wl-calendar{justify-content:center;gap:8px}
+  .wl-calendar>div:first-child{gap:6px;width:100%;justify-content:space-between}
+  .wl-calendar>div>div{min-width:0}
+  .wl-calendar b{font-size:15px}
+  .wl-calendar label,.wl-calendar a:not([aria-label]){font-size:13px;min-height:36px}
+  .wl-box-title{gap:5px}
+  .wl .wl-box-title h2{font-size:16px}
+  .wl-stamp{height:61px;width:50px}
+  .wl .wl-stamp .nk-px{width:26px;height:26px}
+  .wl-stamp i{font-size:10px}
+  .wl-stamp::before,.wl-stamp::after{display:none}
+  .wl-paper .wl-letterhead h2{font-size:21px}
+  .wl-greeting,.wl-excerpt p,.wl-sign{font-size:16px}
+  .wl-tabs button{font-size:12px}
+  .wl-items label{padding:10px;gap:8px}
+}
+@container (max-width:335px) {
+  .wl-top h1 .nk-px,.wl .wl-box-title .nk-px{display:none}
+  .wl-top h1{font-size:19px}
+  .wl-box{padding:12px}
+  .wl-paper{padding:24px 16px 18px 24px}
+  .wl-calendar b,.wl-actions button{font-size:13px}
+  .wl-tabs button{gap:3px}
+}

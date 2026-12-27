@@ -59,3 +59,43 @@ export function day(ms,now=Date.now()){
 export function when(ms,now=Date.now()){
  const d=day(ms,now);return !d?"":(d==="今天"?"":d+" ")+clock(ms);
 }
+
+// A page-local turn number can recur after pagination. Only label the elapsed
+// time when a single, contiguous span in this render contains both endpoints.
+export function replyIntervals(rows, toMs) {
+  const groups = new Map(), result = new WeakMap();
+  for (const row of rows) {
+    if (row.turnId == null) continue;
+    const list = groups.get(row.turnId) || [];
+    list.push(row);
+    groups.set(row.turnId, list);
+  }
+  for (const group of groups.values()) {
+    const [start] = group;
+    if (!["user","system"].includes(start.role) || !valid(start.index)) continue;
+    let reply = null, ok = true;
+    for (let i = 1; i < group.length; i++) {
+      const row = group[i];
+      if (row.index !== start.index + i || row.role !== "assistant" || row.turnConflict ||
+          (start.runId && row.runId && start.runId !== row.runId)) { ok = false; break; }
+      if (row.model === "delivery-mirror") continue;
+      if (reply) { ok = false; break; }
+      const content = row.content;
+      if (row.tools?.length && Array.isArray(content) && content.every(b =>
+        b?.type === "thinking" || (b?.type === "text" && !String(b.text || "").trim()))) continue;
+      reply = row;
+    }
+    if (!ok || !reply) continue;
+    const t0 = toMs(start.ts), t1 = toMs(reply.ts);
+    if (Number.isFinite(t0) && Number.isFinite(t1) && t1 >= t0 && t1-t0 <= 1800e3) result.set(reply, t1-t0);
+  }
+  return result;
+}
+export const traceable = m => m?.role === "assistant" && (valid(m.id) || (typeof m.id === "string" &&
+  /^[^\s\x00-\x1f"'\\[\]]{1,256}$/.test(m.id) && m.id !== "unknown"));
+export function replyTraceButton(m, cost = "", fromDelivery = false) {
+  if (!traceable(m)) return cost ? `<span>${safe(cost)}</span>` : "";
+  const label = cost || "回复过程";
+  const title = cost ? "按消息记录时间估算，查看这条回复的过程" : "查看这条回复的过程";
+  return `<button type="button" class="xy-trace-open" data-reply-trace="${safe(m.id)}" aria-haspopup="dialog" aria-label="${safe(label)}，${title}" title="${title}">${fromDelivery ? "查看回复过程" : safe(label)}<span aria-hidden="true">›</span></button>`;
+}

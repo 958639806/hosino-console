@@ -3,7 +3,7 @@ import { setImmediate as settle } from "node:timers/promises";
 import vm from "node:vm";
 import { parseHTML } from "linkedom";
 import { notReady } from "../../public/api.js";
-import { renderHostHealth } from "../../public/monitoring.js";
+import { renderHostHealth, mountServiceTrends } from "../../public/monitoring.js";
 import * as shell from "../../public/rd/shell.js";
 
 const app = readFileSync(new URL("../../public/app.js", import.meta.url), "utf8");
@@ -27,7 +27,8 @@ export async function mountOverview(mem, firstHealth, { api = {}, renderers = {}
     ...api,
   };
   vm.runInNewContext(linkCards + "\n" + overview, {
-    VIEWS: views, current: "overview", api: fixtures, notReady, renderHostHealth,
+    VIEWS: views, current: "overview", api: fixtures, notReady, renderHostHealth, mountServiceTrends,
+    rawReq: async () => { throw Object.assign(new Error("unsupported"), { status: 404 }); },
     $: (selector, parent = root) => parent.querySelector(selector),
     paint: (parent, html) => { parent.innerHTML = html; return parent.firstElementChild; },
     viewInterval: (_parent, callback, interval) => timers.set(interval, [...(timers.get(interval) || []), callback]),

@@ -97,25 +97,26 @@ export function estimateRecord(record, overrides = {}) {
   if (!cost || !costUpper) return gap('unknown_cache_write_price');
   return { status: 'priced', tokens, pricedTokens: tokens.totalTokens, cost, costUpper, priceKind: kind, priceSource: price.source, priceDate: PRICE_DATE, reference: price.reference, assumptions };
 }
-function emptyTotals() {
+export function emptyTotals() {
   return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, pricedTokens: 0, totalCost: 0, totalCostUpper: 0, inputCost: 0, outputCost: 0, cacheReadCost: 0, cacheWriteCost: 0, missingCostEntries: 0, missingTokenBreakdownEntries: 0, missingUsageEntries: 0, invalidUsageEntries: 0, zeroTokenEntries: 0, pricedEntries: 0, unknownTtlEntries: 0, customPriceEntries: 0, customTokens: 0, referencePriceEntries: 0, referenceTokens: 0, referenceCost: 0, referenceCostUpper: 0, inputCostUpper: 0, outputCostUpper: 0, cacheReadCostUpper: 0, cacheWriteCostUpper: 0 };
+}
+export function addUsageEstimate(target, e) {
+  if (e.tokens && !e.tokens.invalid) for (const k of ['input','output','cacheRead','cacheWrite','totalTokens']) target[k] += e.tokens[k];
+  if (e.status === 'priced') {
+    target.pricedTokens += e.pricedTokens; target.pricedEntries++;
+    target.totalCost += e.cost.total; target.totalCostUpper += e.costUpper.total;
+    for (const k of ['input','output','cacheRead','cacheWrite']) { target[k + 'Cost'] += e.cost[k]; target[k + 'CostUpper'] += e.costUpper[k]; }
+    target.unknownTtlEntries += e.assumptions.includes('cache_ttl_unknown') || e.assumptions.includes('openai_cache_ttl_unknown'); target.customPriceEntries += e.priceKind === 'custom'; if (e.priceKind === 'custom') target.customTokens += e.pricedTokens;
+    if (e.priceKind === 'official-variant-reference') { target.referencePriceEntries++; target.referenceTokens += e.pricedTokens; target.referenceCost += e.cost.total; target.referenceCostUpper += e.costUpper.total; }
+  } else if (e.reason === 'missing_usage') target.missingUsageEntries++;
+  else if (e.reason === 'invalid_usage') target.invalidUsageEntries++;
+  else if (e.status === 'zero_tokens') target.zeroTokenEntries++;
+  else { target.missingCostEntries++; if (e.reason === 'missing_token_breakdown') target.missingTokenBreakdownEntries++; }
 }
 export function summarizeRecords(records, { startMs = -Infinity, endMs = Infinity, overrides = {} } = {}) {
   const totals = emptyTotals(), daily = new Map(), models = new Map(), providers = new Map(), sources = new Map(), seen = new Set(), assumptions = new Set(), priceSources = new Map(), agents = new Set();
   let duplicateEntries = 0, untimestampedEntries = 0;
-  const add = (target, e) => {
-    if (e.tokens && !e.tokens.invalid) for (const k of ['input','output','cacheRead','cacheWrite','totalTokens']) target[k] += e.tokens[k];
-    if (e.status === 'priced') {
-      target.pricedTokens += e.pricedTokens; target.pricedEntries++;
-      target.totalCost += e.cost.total; target.totalCostUpper += e.costUpper.total;
-      for (const k of ['input','output','cacheRead','cacheWrite']) { target[k + 'Cost'] += e.cost[k]; target[k + 'CostUpper'] += e.costUpper[k]; }
-      target.unknownTtlEntries += e.assumptions.includes('cache_ttl_unknown') || e.assumptions.includes('openai_cache_ttl_unknown'); target.customPriceEntries += e.priceKind === 'custom'; if (e.priceKind === 'custom') target.customTokens += e.pricedTokens;
-      if (e.priceKind === 'official-variant-reference') { target.referencePriceEntries++; target.referenceTokens += e.pricedTokens; target.referenceCost += e.cost.total; target.referenceCostUpper += e.costUpper.total; }
-    } else if (e.reason === 'missing_usage') target.missingUsageEntries++;
-    else if (e.reason === 'invalid_usage') target.invalidUsageEntries++;
-    else if (e.status === 'zero_tokens') target.zeroTokenEntries++;
-    else { target.missingCostEntries++; if (e.reason === 'missing_token_breakdown') target.missingTokenBreakdownEntries++; }
-  };
+  const add = addUsageEstimate;
   for (const r of records) {
     const t = typeof r.timestamp === 'number' ? r.timestamp : Date.parse(r.timestamp);
     if (!Number.isFinite(t)) { untimestampedEntries++; continue; }

@@ -39,7 +39,7 @@ test("every persona section has a single place and new sections remain reachable
   assert.equal(sectionLabel(topic, "conversation-lab"), "");
   const links = root(homeHeader(() => false)).querySelectorAll(".nav-daily a");
   assert.deepEqual(Array.from(links, a => a.getAttribute("href")), [
-    "#/persona#conversation-lab", "#/persona#humanlike/c2c", "#/persona#proactive", "#/voice#tts/voice", "#/groups#digest"
+    "#/nook/letters", "#/persona#conversation-lab", "#/persona#humanlike/c2c", "#/persona#proactive", "#/voice#tts/voice", "#/groups#digest"
   ]);
 });
 

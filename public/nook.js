@@ -1,7 +1,7 @@
-import { ic } from "./icons.js?v=2026.12.26";
-import { drawRoom } from "./nook-room.js?v=2026.12.26";
-import { drawCat, drawPortrait } from "./nook-cat.js?v=2026.12.26";
-import { pixel } from "./nook-pixels.js?v=2026.12.26";
+import { ic } from "./icons.js?v=2026.12.27";
+import { drawRoom } from "./nook-room.js?v=2026.12.27";
+import { drawCat, drawPortrait } from "./nook-cat.js?v=2026.12.27";
+import { pixel } from "./nook-pixels.js?v=2026.12.27";
 
 const periods = { morning: "清晨", day: "白天", dusk: "黄昏", night: "夜晚" };
 const outfits = { pink: "樱花粉", blue: "晴空蓝", mint: "薄荷绿" };
@@ -73,6 +73,11 @@ function layout(dark) {
         <div class="nk-actions">${["pet","feed","play","read","sleep","outfit"].map(id => `<button data-do="${id}">${buttonFace(id)}</button>`).join("")}</div>
       </section>
     </div>
+    <a class="nk-mailbox" href="#/nook/letters">
+      <span class="nk-mailmark">${pixel("note")}</span>
+      <span><b>每周来信</b><small>挑几篇日记、收藏照和新观点，留一封给你的信。</small></span>
+      <span>打开信箱${ic("chev")}</span>
+    </a>
     <div class="nk-pages">
       <section class="nk-panel nk-paper">
         <div class="nk-row"><h2>${pixel("read")}星野日记</h2>
@@ -160,8 +165,13 @@ function showSheet(sheet, title, body, bind) {
   },"nook");
 }
 
-export async function mountNook(view, { request, sheet, toast, isDark }) {
+export async function mountNook(view, { request, sheet, toast, isDark, sub="" }) {
   const doc = view.ownerDocument, win = doc.defaultView;
+  const diaryLink = /^diary\/(\d{4}-\d{2}-\d{2})$/.exec(sub)?.[1];
+  if ((sub==="diary" || sub.startsWith("diary/")) && !diaryLink) {
+    view.innerHTML = '<div class="nk-load" role="status">日记链接无效。<a class="btn" href="#/nook/letters">回到信箱</a></div>';
+    return;
+  }
   const motion = win.matchMedia("(prefers-reduced-motion: reduce)");
   const q = s => view.querySelector(s);
   const ask = body => request("POST", "/api/nook/action", body);
@@ -472,13 +482,18 @@ export async function mountNook(view, { request, sheet, toast, isDark }) {
     view.innerHTML = '<div class="nk-load" role="status">正在打开小窝…</div>';
     try {
       let snap;
-      try { snap = await ask({action:"visit"}); quiet = false; }
+      try { snap = diaryLink ? await request("GET","/api/nook") : await ask({action:"visit"}); quiet = false; }
       catch (err) {
         if (err.status !== 423 || disposed) throw err;
         quiet = true;
         snap = await request("GET","/api/nook");
       }
       if (disposed) return;
+      if (diaryLink && !snap?.diary?.some(entry=>entry.date===diaryLink)) {
+        view.innerHTML = '<div class="nk-load" role="status">原来那篇日记已经不在了。<a class="btn" href="#/nook/letters">回到信箱</a></div>';
+        return;
+      }
+      page = diaryLink;
       if (!Array.isArray(snap?.diary) || (!quiet && !snap.diary[0]) || !snap.stats || snap.history?.length !== 7) throw new Error("没有读到完整的小窝记录。");
       data = snap;
     } catch (err) {
@@ -498,6 +513,13 @@ export async function mountNook(view, { request, sheet, toast, isDark }) {
     motion.addEventListener("change",play);
     readOnly(quiet); render(); greet();
     if (!paused) resume(false);
+    if (diaryLink) win.requestAnimationFrame(() => {
+      const paper=q(".nk-paper");
+      if (!paper || disposed || paused || !view.isConnected) return;
+      paper.tabIndex=-1;
+      paper.focus({preventScroll:true});
+      paper.scrollIntoView({block:"center"});
+    });
   }
   return open();
 }

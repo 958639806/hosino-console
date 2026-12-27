@@ -29,3 +29,28 @@ test('unpriced usage is not zero, and paid and known-free entries retain their a
   assert.match(value({ ...missing, pricedEntries: 1, missingCostEntries: 0 }), /<\/span>0\.00<small>/);
   assert.match(value({ ...missing, pricedTokens: 100, totalCost: 0.000001 }), /<\/span>0\.000001<small>/);
 });
+
+test('detail page sends the selected period, exact model and anonymous scope through the shared helper', async () => {
+  const line = app.split('\n').find(text => text.includes('await openUsageDetailPage('));
+  assert.ok(line);
+  const calls = [];
+  let load;
+  const route = vm.runInNewContext('(async (v, rest) => { ' + line + ' })', {
+    URLSearchParams,
+    openUsageDetailPage: (root, rest, request) => { load = request; },
+    rawReq: (method, url) => {
+      const [pathname, query] = url.split('?');
+      calls.push({ method, pathname, params: Object.fromEntries(new URLSearchParams(query)) });
+    },
+  });
+  await route({}, 'cost');
+  await load(false);
+  const endpoint = { method: 'GET', pathname: '/api/usage/cost' };
+  assert.deepEqual(calls.shift(), { ...endpoint, params: { days: '30', detail: '1' } });
+  const filters = {
+    startDate: '2026-11-14', endDate: '2026-11-14',
+    model: 'example/fixture+variant&sample', scope: 'group.' + 'c'.repeat(24),
+  };
+  await load(true, filters);
+  assert.deepEqual(calls.shift(), { ...endpoint, params: { ...filters, detail: '1', refresh: '1' } });
+});

@@ -1,3 +1,4 @@
+@import url("./weekly-letter.css?v=2026.12.27");
 /* 星野の小窝 · 暖色手账。所有组件仅作用于小窝及其弹层。 */
 .nk,.nk-entry,.nk-dialog,.nk-load{
   --nk-base:light-dark(#fffcf7,#201d31);--nk-ink:light-dark(#493243,#f6e8f0);
@@ -33,6 +34,18 @@
 .nk-hero,.nk-pages{display:grid;gap:var(--nk-gap);grid-template-columns:minmax(0,1fr) 29%}
 .nk-pages{grid-template-columns:1.18fr 1fr}
 .nk-panel{border:1px solid var(--nk-line);background:var(--nk-base);border-radius:22px;box-shadow:0 3px 0 #7245560b,0 8px 24px #66364606}
+.nk-mailbox{display:flex;gap:16px;align-items:center;min-height:88px;padding:14px 21px;border-radius:20px;color:var(--nk-ink);background:linear-gradient(112deg,var(--nk-wash),var(--nk-soft) 53%,var(--nk-lilac));border:1px solid var(--nk-line)}
+.nk-mailbox .nk-mailmark{display:grid;place-items:center;flex:none;transform:rotate(-7deg);background:var(--nk-base);border-radius:14px;width:50px;height:50px;box-shadow:0 3px 0 #8957731c}
+.nk-mailbox .nk-px{width:34px;height:34px}
+.nk-mailbox b{font-size:18px}.nk-mailbox small{display:block;font-size:13px;color:var(--nk-muted);margin-top:3px;line-height:1.6}
+.nk-mailbox>span:last-child{display:flex;align-items:center;gap:5px;flex:none;margin-left:auto;color:var(--nk-rose);font-size:14px;font-weight:650}
+.nk-mailbox:hover{border-color:var(--nk-accent)}
+@container (max-width:530px){
+  .nk-mailbox{min-height:76px;gap:10px;padding:12px;border-radius:18px}
+  .nk-mailbox .nk-mailmark{width:38px;height:38px;border-radius:11px}
+  .nk-mailbox .nk-px{width:26px;height:26px}.nk-mailbox b{font-size:16px}
+  .nk-mailbox>span:last-child{font-size:12px;gap:1px}.nk-mailbox small{font-size:12px}
+}
 .nk-room{overflow:hidden;display:flex;flex-direction:column;align-self:start}
 .nk-scene{aspect-ratio:384/176;position:relative;background:var(--nk-wash);isolation:isolate}
 .nk canvas,.nk-dialog canvas{display:block;image-rendering:pixelated;width:100%;height:auto}

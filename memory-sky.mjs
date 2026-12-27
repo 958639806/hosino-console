@@ -13,12 +13,12 @@ const clip = (s,n) => {
   const chars = Array.from(s);
   return chars.length > n ? chars.slice(0,n-1).join("").trimEnd()+"…" : s;
 };
-function clean(value) {
+function clean(value,whole=false) {
   if (typeof value !== "string") return "";
-  const line = value.slice(0,2048)
+  const line = (whole ? value : value.slice(0,2048))
     .replace(/^\s*\[\s*(?:[^\]()]{0,40}?\s*\(\s*)?[0-9a-f]{32}\s*\)?\s*\]\s*/i, "")
     .replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069\s]+/g," ").trim();
-  return redact(line)
+  return redact(line,[],whole ? Infinity : 300)
     .replace(/(?:https?|file):\/\/\S+/gi,"〔链接〕")
     .replace(/(?:agent|session|qqbot):[^\s，。！、；：]+/gi,"〔会话〕")
     .replace(/[0-9a-f]{32,}/gi,"〔标识〕")
@@ -34,7 +34,7 @@ function atOf(value) {
   return Number.isSafeInteger(n) && n > 0 && n < 253402272000000 ? n : null;
 }
 
-function origin(payload, attr, nameOf) {
+function identity(payload, attr) {
   const keys = [...new Set(attr?.keys || [])];
   const groups = keys.filter(k => /^group:[0-9a-f]{32}$/i.test(k));
   const groupIds = new Set(groups.map(k => k.slice(6).toLowerCase()));
@@ -47,20 +47,74 @@ function origin(payload, attr, nameOf) {
   // never establish a person-to-person link. A real group may still be known.
   const person = people.length === 1 && !inferred ? people[0] : "";
   const group = groups.length === 1 ? groups[0] : "";
+  const visible = payload.oc_visibility || payload.channel;
+  const visibility = group || visible === "group" ? "group" : visible === "private" || visible === "direct" ||
+    /:direct:[a-f0-9]{32}$/i.test(payload.source_session_key) ? "private" : "";
+  return {person,group,inferred,visibility};
+}
+
+function origin(payload, attr, nameOf, sourceKeys=identity(payload,attr)) {
+  const {person,group,inferred,visibility}=sourceKeys;
   const tag = key => key ? digest(key.toLowerCase()) : "";
   const name = key => key ? clip(clean(nameOf(key)),20) : "";
   const groupName = group ? name(group) || "群聊 " + tag(group).slice(0,4) : "";
   const personName = person ? name(person) || "朋友 " + tag(person).slice(0,4) : "";
-  const visible = payload.oc_visibility || payload.channel;
-  const channel = groupName || (visible === "group" ? "群聊" : visible === "private" || visible === "direct" ||
-    /:direct:[a-f0-9]{32}$/i.test(payload.source_session_key) ? "私聊" : "");
+  const channel = groupName || (visibility==="group" ? "群聊" : visibility==="private" ? "私聊" : "");
   const inferredName = inferred ? clip(clean(attr.inferredName),16) : "";
   const who = personName || (inferredName ? inferredName + "（推测）" : "");
   return {
     subject: tag(person || group), subjectType: person ? "person" : group ? "group" : "unknown",
-    group: tag(group), groupName, inferred,
+    group: tag(group), groupName, personName, inferred, visibility,
     source: [channel,who].filter(Boolean).join(" · ") || "未归属的记忆",
   };
+}
+
+// Full-library keyword search uses the existing text cache, never the embedding
+// client. Keep the same identity, flag, timestamp and redaction rules as the sky.
+export async function keywordMemories(body,{read,projection,now=Date.now()}) {
+  const {q,days=0,scope="",offset=0}=body || {};
+  if (!body || typeof body!=="object" || Array.isArray(body) ||
+      Object.keys(body).some(k=>!["q","days","scope","offset"].includes(k)) ||
+      typeof q!=="string" || !q.trim() || q.length>500 ||
+      ![0,7,30,90].includes(days) || typeof scope!=="string" ||
+      !/^(?:private|group|[0-9a-f]{20})?$/.test(scope) ||
+      !Number.isSafeInteger(offset) || offset<0)
+    throw Object.assign(new Error("请检查关键词、来源和时间范围。"),{http:400,code:"bad_params"});
+  const needle=q.trim().toLowerCase(), limit=30, items=[];
+  let total=0;
+  try {
+    const rows=await read();
+    const {flags,attribute,nameOf}=projection();
+    // Hash repeated source IDs once per query. Only resolve names for visible hits.
+    const matches=new Map();
+    function matchesScope(key) {
+      if (!key || scope==="private" || scope==="group") return false;
+      if (matches.has(key)) return matches.get(key);
+      const hit=digest(key.toLowerCase())===scope;
+      if (matches.size<512) matches.set(key,hit);
+      return hit;
+    }
+    let scanned=0;
+    for (const p of rows) {
+      if (++scanned%512===0) await new Promise(setImmediate);
+      if (typeof p.data!=="string" || (Object.hasOwn(flags,p.id) && flags[p.id])) continue;
+      if (!p.data.toLowerCase().includes(needle)) continue;
+      const at=days ? atOf(p.createdAt) : null;
+      if (days && (!at || at>now || at<now-days*86400000)) continue;
+      const attr=scope ? attribute(p) : null;
+      const keys=scope ? identity(p,attr) : undefined;
+      if (scope && keys.visibility!==scope && !matchesScope(keys.person) && !matchesScope(keys.group)) continue;
+      // Never reveal a match on a hidden identifier, link or credential.
+      const text=clean(p.data,true), pos=text.toLowerCase().indexOf(needle);
+      if (pos<0) continue;
+      total++;
+      if (total<=offset || items.length>=limit) continue;
+      const start=Math.max(0,pos-100), end=start+Math.max(360,needle.length+200);
+      const {source}=origin(p,attr || attribute(p),nameOf,keys);
+      items.push({text:(start?"…":"")+text.slice(start,end)+(end<text.length?"…":""),source,at:at??atOf(p.createdAt)});
+    }
+  } catch { throw unavailable(); }
+  return {items,total,offset};
 }
 
 function project(points,{flags,attribute,nameOf}) {

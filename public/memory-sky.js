@@ -1,6 +1,6 @@
-import { mountConstellation } from "./memory-constellation.js?v=2026.12.26";
-import { skyEdges } from "./sky-edges.js?v=2026.12.26";
-import { ic } from "./icons.js?v=2026.12.26";
+import { mountConstellation } from "./memory-constellation.js?v=2026.12.27";
+import { skyEdges } from "./sky-edges.js?v=2026.12.27";
+import { ic } from "./icons.js?v=2026.12.27";
 
 const symbols={memory:"记忆",opinion:"观点",diary:"小窝"};
 const stages={forming:"初步印象",settled:"已形成",shifting:"在动摇",fading:"已淡化"};
@@ -14,23 +14,48 @@ const timeline=(o,limit=12)=>`<ol class="ms-history">${o.evidence.slice(0,limit)
 const linkToOpinion=id=>"#/sky/opinions/"+encodeURIComponent(id);
 const indexTitle=n=>n.kind==="opinion"?n.opinion.summary:n.title;
 const batch=24;
-export function skySelection(nodes,{kind="all",query="",days=0,now=Date.now()}={}) {
+export function skySelection(nodes,{kind="all",query="",days=0,scope="",now=Date.now()}={}) {
   const q=query.trim().toLowerCase();
   return nodes.filter(n=>(kind==="all"||n.kind===kind) &&
+    (!scope || (n.kind==="memory" && [n.subject,n.group,n.visibility].includes(scope))) &&
     (!days || (Number.isFinite(n.at) && n.at<=now && n.at>=now-days*86400000)) &&
     (!q || [n.title,n.text,n.source,n.topic,...Object.values(n.topicLabels||{})].some(s=>String(s||"").toLowerCase().includes(q))));
 }
-function mountMap(host,data,{sub}) {
+export function skySources(nodes) {
+  const options=new Map([["","全部人物与来源"],["private","私聊"],["group","群聊"]]);
+  for (const n of nodes) {
+    if (n.kind!=="memory") continue;
+    if (n.subjectType==="person" && !n.inferred && /^[0-9a-f]{20}$/.test(n.subject))
+      options.set(n.subject,"人物 · "+(n.personName || n.source));
+    if (/^[0-9a-f]{20}$/.test(n.group)) options.set(n.group,"群 · "+n.groupName);
+  }
+  const counts=new Map();
+  for (const label of options.values()) counts.set(label,(counts.get(label)||0)+1);
+  return [...options].map(([id,label])=>[id,counts.get(label)>1?label+" · "+id.slice(0,4):label]);
+}
+function mountMap(host,data,{sub,draft={},searchLibrary}) {
   const {nodes,unavailable=[]}=data;
-  let map,selected,page=0,kind="all",days=0,query="",shown=[],edges=[],all=[],open=false;
+  let map,shown=[],edges=[],all=[];
+  let {selected,page=0,kind="all",days=0,scope="",query="",open=false}=draft;
+  const sources=skySources(nodes);
+  if (scope && !sources.some(([id])=>scope===id)) sources.push([scope,draft.label||"上次选择的来源"]);
+  const longCount=nodes.filter(n=>n.kind==="memory").length;
+  const coverage=unavailable.includes("memory")?"长期记忆暂不可读":`已载入 ${longCount} 条长期记忆`;
+  const libraryButton=()=>`<button type="button" class="ms-library" data-library>${query.trim()?"带关键词去记忆库":"去记忆库搜索"} ${ic("chev")}</button>`;
+  function remember() {
+    const label=sources.find(([id])=>scope===id)?.[1];
+    Object.assign(draft,{kind,days,query,scope,label,selected,page,open});
+  }
   const q=s=>host.querySelector(s);
   const first=sub?.split("/")[1];
-  if (first && nodes.some(n=>n.id===first)) selected=first;
+  if (!selected && first && nodes.some(n=>n.id===first)) selected=first;
   const unavailableText=unavailable.length?`<div class="ms-notice">${unavailable.map(k=>symbols[k]).join("、")}暂时无法读取。已显示其他可用记录。<button data-reload>重试</button></div>`:"";
   host.innerHTML=`${unavailableText}<div class="ms-tools">
     <div class="ms-filters" role="group" aria-label="星星类型">${["all",...Object.keys(symbols)].map(k=>`<button data-kind="${k}" aria-pressed="${k==="all"}">${k==="all"?"全部":dot(k)+symbols[k]}<small>${k==="all"?nodes.length:nodes.filter(n=>n.kind===k).length}</small></button>`).join("")}</div>
-    <div class="ms-find"><label>${ic("search")}<input type="search" placeholder="搜话题、朋友或内容" aria-label="搜索星空" maxlength="80" autocomplete="off"></label>
-    <select aria-label="按时间筛选"><option value="0">全部时间</option><option value="7">近 7 天</option><option value="30">近 30 天</option><option value="90">近 90 天</option></select></div></div>
+    <div class="ms-find"><label>${ic("search")}<input type="search" placeholder="搜话题、朋友或内容" aria-label="搜索星空" aria-describedby="ms-coverage" maxlength="80" autocomplete="off" spellcheck="false"></label>
+    <select data-days aria-label="按时间筛选"><option value="0">全部时间</option><option value="7">近 7 天</option><option value="30">近 30 天</option><option value="90">近 90 天</option></select>
+    <select data-source aria-label="按人物或来源筛选长期记忆">${sources.map(([id,label])=>`<option value="${esc(id)}">${esc(label)}</option>`).join("")}</select></div>
+    <div class="ms-coverage"><span id="ms-coverage"><strong>仅搜当前星图</strong> · ${coverage}</span>${libraryButton()}</div></div>
     <section class="ms-space"><div class="ms-cosmos"><div class="ms-canvas"></div><div class="ms-pager"></div></div>
       <aside class="ms-info" aria-live="polite" aria-label="星星详情"></aside></section>
     <div class="ms-line"><h2>星图索引</h2><span data-stats></span><button class="ms-subtle" data-expand></button></div>
@@ -39,7 +64,9 @@ function mountMap(host,data,{sub}) {
   function detail() {
     const n=shown.find(x=>x.id===selected);
     if (!n) {
-      info.innerHTML=`<div class="ms-empty">${orbit}<h2>${nodes.length?"没有符合条件的星星":unavailable.length?"数据还没准备好":"还没有点亮的星星"}</h2><p>${nodes.length?"换一个关键词，或看看全部时间。":unavailable.length?"稍后可以重新读取。":"去小窝坐坐，第一篇日记就会出现在这里。"}</p>${nodes.length?'<button data-reset>清除筛选</button>':unavailable.length?'<button data-reload>重新读取</button>':'<a href="#/nook">去小窝 ↗</a>'}</div>`;
+      const failed=unavailable.includes("memory") && (scope || kind==="memory" || kind==="all");
+      const hint=failed?"长期记忆还没读到，可以稍后重试。":scope && !["all","memory"].includes(kind)?"人物和来源只用于长期记忆。":"可以换个关键词，或到记忆库搜索全部长期记忆。";
+      info.innerHTML=`<div class="ms-empty">${orbit}<h2>${failed?"部分记忆暂时无法读取":nodes.length?"当前星图里没找到":"还没有点亮的星星"}</h2><p>${hint}</p>${nodes.length?'<button data-reset>清除筛选</button>':unavailable.length?'<button data-reload>重新读取</button>':'<a href="#/nook">去小窝 ↗</a>'}${libraryButton()}</div>`;
       return;
     }
     const links=edges.filter(e=>e.from===n.id||e.to===n.id);
@@ -61,11 +88,11 @@ function mountMap(host,data,{sub}) {
   }
   function choose(id) {
     if (!shown.some(n=>n.id===id)) return;
-    selected=id;map?.select(id);detail();
+    selected=id;map?.select(id);detail();remember();
     for (const b of index.querySelectorAll("[data-index]")) b.setAttribute("aria-pressed",String(b.dataset.index===id));
   }
   function render(focusId) {
-    all=skySelection(nodes,{kind,query,days});
+    all=skySelection(nodes,{kind,query,days,scope});
     const pos=all.findIndex(n=>n.id===focusId);
     if (pos!==-1) page=Math.floor(pos/batch);
     const pages=Math.ceil(all.length/batch);
@@ -79,12 +106,20 @@ function mountMap(host,data,{sub}) {
     pager.innerHTML=`<span>${shown.length?"点亮一颗星，查看回忆":"暂无记录"}</span>${pages>1?`<button data-pg="-1" aria-label="上一页" ${page===0?"disabled":""}>‹</button><b>${count}</b><button data-pg="1" aria-label="下一页" ${page+1>=pages?"disabled":""}>›</button>`:`<b>${shown.length} 颗星 · ${edges.length} 条连线</b>`}`;
     q("[data-stats]").textContent=all.length+" 条";
     for (const b of host.querySelectorAll("[data-kind]")) b.setAttribute("aria-pressed",String(kind===b.dataset.kind));
-    detail();catalog();
+    q(".ms-space").classList.toggle("ms-no-hits",!all.length);
+    q(".ms-coverage [data-library]").firstChild.textContent=query.trim()?"带关键词去记忆库 ":"去记忆库搜索 ";
+    detail();catalog();remember();
   }
   function filter(){open=false;page=0;render();}
-  const input=q("input"), select=q("select");
+  const input=q("input"), select=q("[data-days]"), source=q("[data-source]");
+  const selectItem=(el,value)=>{
+    const item=[...el.querySelectorAll("option")].find(o=>o.value===value);
+    if(item)item.selected=true;
+  };
+  input.value=query;selectItem(select,String(days));selectItem(source,scope);
   input.oninput=()=>{query=input.value;filter();};
   select.onchange=()=>{days=Number(select.value);filter();};
+  source.onchange=()=>{scope=source.value;filter();};
   host.onclick=e=>{
     const b=e.target.closest("button");
     if (!b || b.disabled) return;
@@ -95,8 +130,12 @@ function mountMap(host,data,{sub}) {
     else if (d.index) {
       if (shown.some(n=>n.id===d.index)) choose(d.index); else render(d.index);
       info.scrollIntoView?.({block:"nearest"});
-    } else if (d.expand!=null) {open=!open;catalog();}
-    else if (d.reset!=null) {query=input.value="";days=0;select.value="0";kind="all";filter();}
+    } else if (d.expand!=null) {open=!open;catalog();remember();}
+    else if (d.library!=null) {
+      if (searchLibrary) searchLibrary({query,days,scope,sources});
+      else location.hash="#/memory#search";
+    }
+    else if (d.reset!=null) {query=input.value="";scope="";selectItem(source,scope);days=0;selectItem(select,"0");kind="all";filter();}
   };
   render(selected);
   return ()=>{map?.destroy();host.onclick=null;};

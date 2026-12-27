@@ -14,7 +14,7 @@ async function jsonl(p,a,n,rows){const dir=path.join(p,'agents',a,'sessions');aw
 test('all agents and reset/deleted JSONL included; message usage wins, body excluded',async t=>{
  const p=await root(t);const e=event('a');e.usage={input:99999,output:1};await jsonl(p,'main','a.jsonl',[e]);await jsonl(p,'text-api','b.jsonl.deleted.date',[event('b',2000)]);
  const s=await readUsageTranscripts({stateDir:p});assert.equal(s.records.length,2);assert.deepEqual(s.agents,['main','text-api']);assert.equal(s.records[0].usage.input,1000);assert.ok(!JSON.stringify(s).includes('PRIVATE_BODY'));
- const r=await loadUsageEstimate({stateDir:p,days:30,now:Date.parse('2026-11-14T05:00Z')});assert.equal(r.totals.totalTokens,3020);assert.equal(r.totals.tokenCoverage,1);
+ const r=await loadUsageEstimate({stateDir:p,ledgerDir:path.join(p,'empty-ledger'),days:30,now:Date.parse('2026-11-14T05:00Z')});assert.equal(r.totals.totalTokens,3020);assert.equal(r.totals.tokenCoverage,1);
 });
 test('SQLite compressed rows and deleted zstd archives included, file mirrors deduplicated',async t=>{
  const p=await root(t),dir=path.join(p,'agents','main','agent');await fs.mkdir(dir,{recursive:true});
@@ -26,12 +26,12 @@ test('SQLite compressed rows and deleted zstd archives included, file mirrors de
  const before=(await fs.stat(dbp)).mtimeMs,s=await readUsageTranscripts({stateDir:p});assert.equal(s.records.length,2);assert.equal(s.sourceErrors.length,0);assert.equal((await fs.stat(dbp)).mtimeMs,before);
 });
 test('same event copied into archives counted once, distinct IDs both counted',async t=>{
- const p=await root(t);await jsonl(p,'main','s.jsonl',[event('a'),event('b')]);await jsonl(p,'main','s.jsonl.reset.x',[event('a')]);const r=await loadUsageEstimate({stateDir:p,now:Date.parse('2026-11-14T05:00Z')});assert.equal(r.totals.totalTokens,2020);
+ const p=await root(t);await jsonl(p,'main','s.jsonl',[event('a'),event('b')]);await jsonl(p,'main','s.jsonl.reset.x',[event('a')]);const r=await loadUsageEstimate({stateDir:p,ledgerDir:path.join(p,'empty-ledger'),now:Date.parse('2026-11-14T05:00Z')});assert.equal(r.totals.totalTokens,2020);
 });
 test('corrupt source is visible rather than a silently successful zero',async t=>{
- const p=await root(t);await jsonl(p,'main','s.jsonl',[event('a')]);await fs.appendFile(path.join(p,'agents','main','sessions','s.jsonl'),'{BROKEN SECRET_FAKE_BODY');const r=await loadUsageEstimate({stateDir:p,now:Date.parse('2026-11-14T05:00Z')});assert.equal(r.complete,false);assert.equal(r.sourceErrors.length,1);assert.ok(!JSON.stringify(r).includes('SECRET_FAKE_BODY'));
+ const p=await root(t);await jsonl(p,'main','s.jsonl',[event('a')]);await fs.appendFile(path.join(p,'agents','main','sessions','s.jsonl'),'{BROKEN SECRET_FAKE_BODY');const r=await loadUsageEstimate({stateDir:p,ledgerDir:path.join(p,'empty-ledger'),now:Date.parse('2026-11-14T05:00Z')});assert.equal(r.complete,false);assert.equal(r.sourceErrors.length,1);assert.ok(!JSON.stringify(r).includes('SECRET_FAKE_BODY'));
 });
-test('missing state root reports unavailable source, not complete empty usage',async()=>{const r=await loadUsageEstimate({stateDir:'/not-a-real-state-dir-for-test'});assert.equal(r.complete,false);assert.ok(r.sourceErrors.length);});
+test('missing state root reports unavailable source, not complete empty usage',async t=>{const p=await root(t);const r=await loadUsageEstimate({stateDir:path.join(p,'absent'),ledgerDir:path.join(p,'empty-ledger')});assert.equal(r.complete,false);assert.ok(r.sourceErrors.length);});
 test('SGT date boundaries include local midnight, explicit end date inclusive',()=>{
  const r=usageDateRange({days:30,now:Date.parse('2026-11-14T05:00Z')});assert.equal(new Date(r.startMs).toISOString(),'2026-10-15T16:00:00.000Z');
  const e=usageDateRange({startDate:'2026-11-14',endDate:'2026-11-14'});assert.equal(e.endMs-e.startMs,864e5);assert.throws(()=>usageDateRange({startDate:'2026-02-30',endDate:'2026-03-01'}),/date/);

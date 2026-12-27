@@ -34,7 +34,7 @@ async function harness(t) {
     const record = {type:"delivery",state,messageId,preparedAt:begin+401,confirmedAt:begin+560,...override};
     await fs.writeFile(path.join(dir,key+".json"), JSON.stringify({v:1,key,operations:{[sha("example")]:record}}));
   };
-  return {dir,log,receipt,read:createQqReplyTiming({logDir:dir,receiptsDir:dir})};
+  return {dir,log,receipt,read:createQqReplyTiming({logDir:dir,receiptsDir:dir,now:()=>begin+1000})};
 }
 
 function row(phase, ms, delta=0, account="example") {
@@ -48,7 +48,7 @@ test("Cross-day records, matching account and receipt produce a strictly numeric
   const {log,receipt,read}=await harness(t);
   const queue={schema:1,layer:"sdk",phase:"preflight-end",resolvedDisposition:"acquired",
     messageHash:sha(inbound).slice(0,16),keyHash:sha(peer).slice(0,16),waitMs:21};
-  await log("2025-01-01",[row("received",0),{message:"[example] [qq-queue] "+JSON.stringify(queue)}]);
+  await log("2025-01-01",[row("received",0),{time:new Date(begin+21).toISOString(),message:"[example] [qq-queue] "+JSON.stringify(queue)}]);
   await log("2025-01-02",[row("first-partial",190), row("qq-send-ok",450),row("first-partial",160,0,"other")]);
   await receipt(outbound);
   const result=await read(query());

@@ -30,19 +30,23 @@ export async function readMemoryUsageLedger({ ledgerDir: dir, env = process.env 
         if (seen.has(id)) continue;
         seen.add(id);
       }
-      const timestamp = typeof raw.timestamp === 'number' && Number.isFinite(raw.timestamp) ? raw.timestamp : Date.parse(raw.timestamp);
-      const usage = raw.usageMissing || raw.usage == null ? null : normalizeUsage(raw.usage);
-      records.push({
-        source: 'memory-extract',
-        purpose: raw.purpose === 'add-extract' ? 'add-extract' : 'bounded-extract',
-        provider: resolveOfficialProvider(raw.provider, raw.model),
-        model: typeof raw.model === 'string' && raw.model.trim() ? raw.model.trim() : 'unknown',
-        timestamp,
-        usage,
-        dedupeKey: id ? `memory-ledger:${id}` : undefined,
-      });
+      records.push(memoryUsageRecord(raw, id));
     }
     if (invalid) sourceErrors.push({ source: 'memory-ledger', code: 'invalid_json_records', file: name });
   }
   return { records, sourceErrors };
+}
+
+export function memoryUsageRecord(raw, id) {
+  const timestamp = typeof raw.timestamp === 'number' && Number.isFinite(raw.timestamp) ? raw.timestamp : Date.parse(raw.timestamp);
+  const usage = raw.usageMissing || raw.usage == null ? null : normalizeUsage(raw.usage);
+  return {
+    source: 'memory-extract',
+    purpose: raw.purpose === 'add-extract' ? 'add-extract' : 'bounded-extract',
+    provider: resolveOfficialProvider(raw.provider, raw.model),
+    model: typeof raw.model === 'string' && raw.model.trim() ? raw.model.trim() : 'unknown',
+    timestamp,
+    usage,
+    dedupeKey: id ? `memory-ledger:${id}` : undefined,
+  };
 }

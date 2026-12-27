@@ -9,7 +9,7 @@ const SECRET_PATTERNS = [
   /\bbce-v3\/[\w\/-]+/gi,
   /(\\?"?(?:api[_-]?key|apikey|access[_-]?token|key|token|secret|password|authorization|bearer|value|ak|sk|[A-Za-z0-9]+[_-](?:key|ak|sk))\\?"?\s*[:=]\s*)(\\?"[^"\\]*\\?"|[^\s,;&}]+)/gi,
 ];
-export function redact(s, secrets = []) {
+export function redact(s, secrets = [], limit = 300) {
   let out = String(s ?? "");
   const forms = new Set();
   for (const v of secrets) if (v != null && String(v)) {
@@ -19,7 +19,7 @@ export function redact(s, secrets = []) {
   }
   for (const value of [...forms].sort((a, b) => b.length - a.length)) out = out.split(value).join("<redacted>");
   for (const re of SECRET_PATTERNS) out = out.replace(re, (m, a) => (a !== undefined && typeof a === "string" && m.startsWith(a) ? a + "<redacted>" : "<redacted>"));
-  return out.slice(0, 300);
+  return out.slice(0, limit);
 }
 const err = (http, msg, code) => Object.assign(new Error(msg), { http, code });
 

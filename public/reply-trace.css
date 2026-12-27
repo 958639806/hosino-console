@@ -1,0 +1,72 @@
+/* Conversation metadata and a single reply's read-only process sheet. */
+.shell .msg .meta button.xy-trace-open {
+  display:inline-flex; align-items:center; gap:4px; min-height:26px; min-width:0;
+  padding:2px 3px; border:0; background:transparent; border-radius:6px;
+  font:600 12px/1.5 var(--font); color:var(--accent); cursor:pointer;
+  font-variant-numeric:tabular-nums; white-space:normal;
+}
+.shell .msg .meta button.xy-trace-open span { font:600 17px/1 var(--font) }
+.shell .msg .meta .dvn button.xy-trace-open { margin-inline-start:6px }
+.shell .msg .meta button.xy-trace-open:hover,
+[data-sheet="reply-trace"] .rt-head button:hover { background:var(--accent-soft) }
+.shell .msg .meta button.xy-trace-open:focus-visible,
+[data-sheet="reply-trace"] button:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+@media (pointer:coarse) {
+  .shell .msg .meta button.xy-trace-open { min-height:36px; padding:4px 6px }
+}
+[data-sheet="reply-trace"] .sheet {
+  color:var(--ink); font:14px/1.5 var(--font); font-variant-numeric:tabular-nums;
+  --trace-sub:color-mix(in srgb,var(--ink2) 88%,var(--ink));
+  --trace-mark:color-mix(in srgb,var(--xy-teal) 70%,var(--ink));
+  overflow-wrap:anywhere; overscroll-behavior:contain;
+}
+@media (min-width:880px) {
+  [data-sheet="reply-trace"] .sheet { width:504px; padding:14px 24px 22px }
+}
+.rt-head { display:flex; gap:8px; align-items:center; margin-bottom:9px; position:sticky; top:-10px; background:var(--card-solid); z-index:1 }
+@media (min-width:880px) { .rt-head { top:-14px } }
+[data-sheet="reply-trace"] .rt-head h2 { font:720 21px/1.4 var(--font); margin:0 auto 0 0 }
+.rt-head button {
+  border:none; background:none; color:var(--accent); font:620 14px/1.5 var(--font); min-height:44px;
+  padding:6px 12px; margin-inline-end:-6px; border-radius:10px; cursor:pointer;
+}
+.rt-top { display:flex; flex-wrap:wrap; gap:3px 12px; align-items:baseline; padding:12px 14px; background:var(--sunken); border-radius:14px }
+.rt-top strong { font:660 14px/1.5 var(--mono); overflow-wrap:anywhere; min-width:0 }
+.rt-top time,.rt-top span,.rt-method,.rt-usage p,.rt-notice,.rt-list small,.rt-state {
+  color:var(--trace-sub); font-size:12.5px; line-height:1.6; margin:0;
+}
+.rt-top span { flex-basis:100% }
+.rt-notice { margin:10px 1px 0; color:var(--trace-sub) }
+.rt-list { list-style:none; margin:13px 0 5px 3px; padding:0 }
+.rt-stage {
+  position:relative; display:grid; grid-template-columns:minmax(7em,auto) minmax(0,1fr);
+  gap:0 12px; padding:5px 0 5px 18px; align-items:baseline;
+}
+.rt-stage::before {
+  content:""; box-sizing:border-box; position:absolute; top:12px; left:0;
+  width:8px; height:8px; border-radius:50%; background:var(--trace-mark);
+}
+.rt-stage.rt-missing::before { background:none; border:1.5px solid var(--ink2) }
+.rt-stage:not(:last-child)::after {
+  content:""; position:absolute; top:22px; bottom:-10px; left:3px; width:2px; background:var(--line);
+}
+.rt-stage b { text-align:right; font-weight:640 }
+.rt-stage.rt-missing b { color:var(--trace-sub); font-weight:450 }
+.rt-stage small { grid-column:1/-1; text-align:right; margin-top:1px; text-wrap:pretty }
+.rt-usage { padding:14px 0 0; border-top:1px solid var(--line); margin-top:14px }
+.rt-usage h3 { margin:0; font:670 15px/1.5 var(--font); display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 10px; justify-content:space-between }
+.rt-usage h3 b { color:var(--accent); font-size:17px }
+.rt-counts { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); margin:9px 0 11px; gap:4px }
+.rt-counts div { background:var(--sunken); text-align:center; border-radius:9px; padding:7px 2px }
+.rt-counts dt { color:var(--trace-sub); font-size:12.5px }
+.rt-usage dd { margin:0; font-weight:600 }
+.rt-price { margin:0 0 6px }
+.rt-price div { display:flex; flex-wrap:wrap; gap:2px 10px; justify-content:space-between; margin-top:4px }
+.rt-price dd { margin-left:auto; text-align:right }
+.rt-state { padding:16px 0 }
+[data-sheet="reply-trace"] [data-rt-retry] { color:var(--trace-sub); font-weight:500; font-size:13px }
+@media (max-width:365px) {
+  .rt-counts { grid-template-columns:1fr 1fr }
+  .rt-head button { padding-inline:9px }
+  .rt-stage { gap:0 6px; grid-template-columns:minmax(6em,auto) minmax(0,1fr) }
+}

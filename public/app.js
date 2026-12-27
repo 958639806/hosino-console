@@ -1,29 +1,35 @@
-import * as xyChat from "./rd/conversation.js?v=2026.12.26";
-import * as xy from "./rd/life.js?v=2026.12.26";
-import {chartHTML,bindChart} from "./rd/charts.js?v=2026.12.26";
-import * as rd from "./rd/shell.js?v=2026.12.26";
-import {latency,readDraft,saveDraft,scheduleDraft,clearDrafts,hasDrafts,guardComposition} from "./rd/signals.js?v=2026.12.26";
-import { modelCollapse, modelSummary, modelBodyId } from "./model-collapse.js?v=2026.12.26";
-import { openUsageDetailPage } from "./usage-detail.js?v=2026.12.26";
-import { renderServerStatusCard } from "./server-status-card.js?v=2026.12.26";
-import { renderSub2apiStatusCard } from "./sub2api-status-card.js?v=2026.12.26";
-import { todayMoodLine, watchMood } from "./today-mood.js?v=2026.12.26";
+import { hbPanel, hbModeHint, hbLogSummary, bindHeartbeat, morningGuide } from "./heartbeat-view.js?v=2026.12.27";
+import { installRehearsal, exposeHumanDraft } from "./persona-rehearsal.js?v=2026.12.27";
+import * as xyChat from "./rd/conversation.js?v=2026.12.27";
+import * as xy from "./rd/life.js?v=2026.12.27";
+import {chartHTML,bindChart} from "./rd/charts.js?v=2026.12.27";
+import * as rd from "./rd/shell.js?v=2026.12.27";
+import {latency,readDraft,saveDraft,scheduleDraft,clearDrafts,hasDrafts,guardComposition} from "./rd/signals.js?v=2026.12.27";
+import { voicePreviewPanel, bindVoicePreview } from "./voice-preview.js?v=2026.12.27";
+import { modelCollapse, modelSummary, modelBodyId } from "./model-collapse.js?v=2026.12.27";
+import { openUsageDetailPage } from "./usage-detail.js?v=2026.12.27";
+import { renderServerStatusCard } from "./server-status-card.js?v=2026.12.27";
+import { renderSub2apiStatusCard } from "./sub2api-status-card.js?v=2026.12.27";
+import { todayMoodLine, watchMood } from "./today-mood.js?v=2026.12.27";
 
-import { api, setUnauthedHandler, notReady, mediaOf, rawReq } from "./api.js?v=2026.12.26";
-import { renderHostHealth, renderLinkHistory, renderQqTiming } from "./monitoring.js?v=2026.12.26";
-import { makeCred } from "./cred-adapter.js?v=2026.12.26";
+import { api, setUnauthedHandler, notReady, mediaOf, rawReq } from "./api.js?v=2026.12.27";
+import { showReplyTrace } from "./reply-trace.js?v=2026.12.27";
+import { renderHostHealth, renderLinkHistory, mountServiceTrends } from "./monitoring.js?v=2026.12.27";
+import { makeCred } from "./cred-adapter.js?v=2026.12.27";
 const cred = makeCred(rawReq);
-import { makeMemSearch, ALL as MS_ALL, pickDefaultScope } from "./memsearch-adapter.js?v=2026.12.26";
-const memSearch = makeMemSearch(rawReq);
-import { md } from "./md.js?v=2026.12.26";
-import { pluginCenter } from "./plugin-center.js?v=2026.12.26";
-import { ic, fileIcon } from "./icons.js?v=2026.12.26";
+import { makeGroupScenes } from "./group-scenes.js?v=2026.12.27";
+import { makeMemSearch, makeMemoryTrail, mountMemoryLookup, ALL as MS_ALL, pickDefaultScope } from "./memsearch-adapter.js?v=2026.12.27";
+const memSearch = makeMemSearch(rawReq), memoryTrail = makeMemoryTrail();
+import { md } from "./md.js?v=2026.12.27";
+import { pluginCenter } from "./plugin-center.js?v=2026.12.27";
+import { ic, fileIcon } from "./icons.js?v=2026.12.27";
 
 // ---------- 小工具 ----------
 const $ = (s, el = document) => el.querySelector(s);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const h = (strs, ...vals) => strs.reduce((a, s, i) => a + s + (i < vals.length ? (vals[i]?.__raw ?? esc(vals[i])) : ""), "");
 const raw = s => ({ __raw: s });
+const groupScenes = makeGroupScenes({ read: rawReq, sheet, confirm: confirmDialog, esc, icon: ic });
 const bytes = n => { if (n == null || isNaN(n)) return "—"; const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toFixed(n < 10 && i ? 1 : 0) + " " + u[i]; };
 const dur = s => { if (s == null) return "—"; s = Math.floor(s); const d = Math.floor(s / 86400), hh = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return d ? `${d} 天 ${hh} 小时` : hh ? `${hh} 小时 ${m} 分` : m ? `${m} 分钟` : `${s} 秒`; };
 const toMs = t => t == null ? null : typeof t === "number" ? (t < 1e12 ? t * 1000 : t) : Date.parse(t);
@@ -226,6 +232,7 @@ let suspendedUi = null, loggingOut = false;
 const authOverlays = "[data-v3sheet], .lightbox, .undo";
 function discardSuspendedUi() {
   if (!suspendedUi) return;
+  memoryTrail.clear(); CP_MSCACHE.clear();
   cxDrafts.clear();
   for (const node of [...suspendedUi.overlays.childNodes].reverse()) { if (node._v3close) node._v3close(true); else node.remove(); }
   suspendedUi.content.querySelector("#view")?._releaseNook?.();
@@ -261,6 +268,7 @@ async function logout() {
 
 // ---------- 登录 ----------
 function showLogin({ preserve = true } = {}) {
+  if (!preserve) { memoryTrail.clear(); CP_MSCACHE.clear(); }
   vvStop();
   if(!preserve) for(const ref of faceRetries.keys()) discardFaceRetry(ref);
   if (preserve && $(".login", app)) return;
@@ -310,7 +318,7 @@ async function route() {
   if(!(p.name==="system"&&p.sec==="config"))pendingConfigPath=null;
   const prevName = v3parse(v3pageHash).name;
   // 系统返回/手势离开时，有没保存的改动先问一句
-  if (v3pageHash && h !== v3pageHash && !v3skip && v3dirty() && v3parse(v3pageHash).name !== p.name) {
+  if (v3pageHash && h !== v3pageHash && !v3skip && v3dirty() && (v3parse(v3pageHash).name !== p.name || document.querySelector("#view [data-letter-dirty]"))) {
     const ok = await confirmDialog({ title: "还有改动没保存", body: "确定离开吗？没保存的改动会丢掉。", ok: "离开", danger: true });
     if (generation !== routeGeneration) return;
     if (!ok) { history.replaceState(history.state, "", v3pageHash); return; }
@@ -380,24 +388,40 @@ VIEWS.companion = async (v, sub) => {
   const controller = new AbortController(), { signal } = controller;
   v._releaseCompanion = () => controller.abort();
   const [{ mountCompanion }, { createCallAudio }] = await Promise.all([
-    import("./companion.js?v=2026.12.26"), import("./call-audio.js?v=2026.12.26"),
+    import("./companion.js?v=2026.12.27"), import("./call-audio.js?v=2026.12.27"),
   ]);
   if (!v.isConnected || signal.aborted) return;
   const request = companionRequest(signal);
-  const initialTab = ["selfie", "album"].includes(sub) ? sub : "call";
+  const initialPhoto = /^album\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.exec(sub)?.[1];
+  const initialTab = initialPhoto ? "album" : ["selfie", "album"].includes(sub) ? sub : "call";
   document.title = "星野电话与自拍 · 星野控制台";
-  await mountCompanion(v, { signal, initialTab, request, confirm:confirmDialog, toast, canAdjustVoice: !hidden("companion"),
+  await mountCompanion(v, { signal, initialTab, initialPhoto, request, confirm:confirmDialog, toast, canAdjustVoice: !hidden("companion"),
     avatarUrl:"/api/companion/avatar", makeCall:handlers => createCallAudio({ ...handlers, request, signal }) });
 };
 VIEWS.sky = async (v, sub) => {
   if (hidden("sky")) return paint(v, top("记忆星空") + '<div class="card empty">只有主人可以打开记忆星空。</div>');
-  const { mountMemorySky } = await import("./memory-sky.js?v=2026.12.26");
-  if (v.isConnected) await mountMemorySky(v,{ request:rawReq, toast, confirmDialog, sub });
+  const { mountMemorySky } = await import("./memory-sky.js?v=2026.12.27");
+  if (v.isConnected) await mountMemorySky(v,{
+    request:rawReq, toast, confirmDialog, sub,
+    draft:memoryTrail.page("sky",history.state?.i),
+    searchLibrary:filters=>{
+      if (!v.isConnected || hidden("sky") || current!=="sky") return;
+      history.pushState({},"","#/memory#search");
+      v3stamp();
+      Object.assign(memoryTrail.page("lookup",history.state.i),filters,{fromSky:true,runOnce:true});
+      void route();
+    }
+  });
 };
-VIEWS.nook = async v => {
+VIEWS.nook = async (v, sub="") => {
   if (hidden("nook")) return paint(v, top("星野の小窝") + '<div class="card empty">只有主人可以打开小窝。</div>');
-  const { mountNook } = await import("./nook.js?v=2026.12.26");
-  if (v.isConnected) await mountNook(v, { request: rawReq, sheet, toast, isDark });
+  if (sub==="letters" || sub.startsWith("letters/")) {
+    const { mountWeeklyLetter } = await import("./weekly-letter.js?v=2026.12.27");
+    if (v.isConnected) await mountWeeklyLetter(v, { request:rawReq, confirm:confirmDialog, toast, sub });
+    return;
+  }
+  const { mountNook } = await import("./nook.js?v=2026.12.27");
+  if (v.isConnected) await mountNook(v, { request: rawReq, sheet, toast, isDark, sub });
 };
 
 VIEWS.overview = async v => {
@@ -510,7 +534,7 @@ VIEWS.overview = async v => {
     if (el) el.innerHTML = sub2apiHtml;
   };
   v.addEventListener("click", e => {
-    if (e.target.closest("[data-ss-refresh]")) { e.preventDefault(); loadServer(); loadHost(); }
+    if (e.target.closest("[data-ss-refresh]")) { e.preventDefault(); loadServer(); loadHost(); loadTrends(); }
     if (e.target.closest("[data-link-history]")) {
       sheet(`<h2>双向线路历史 · 24 小时</h2><div data-history-content class="faint">正在读取采样…</div>`, async el => {
         const content = el.querySelector("[data-history-content]");
@@ -554,6 +578,9 @@ VIEWS.overview = async v => {
     la:hostHtml,bj:beijingHtml,links:linkHtml,server:serverHtml,sub2:sub2apiHtml,
   }));
   rd.paintArt(home);
+  const loadTrends = mountServiceTrends(home, { request: rawReq });
+  loadTrends();
+  viewInterval(v, loadTrends, 5 * 60e3);
   let recentBusy=false, pendingBusy=false;
   async function refreshRecent(){
     if(recentBusy||!home.isConnected)return;
@@ -903,6 +930,12 @@ VIEWS.sessions = async (v, key) => {
   };
   msgs.addEventListener("toggle", e => { const k = e.target.dataset?.k; if (k) e.target.open ? openK.add(k) : openK.delete(k); }, true);
   msgs.addEventListener("click", async e => {
+    const trace = e.target.closest("button[data-reply-trace]");
+    if (trace) {
+      const m = lastMs[trace.closest(".msg[data-mi]")?.dataset.mi];
+      if (xyChat.traceable(m) && String(m.id) === trace.dataset.replyTrace) showReplyTrace({sheet,rawReq,key,m});
+      return;
+    }
     const token=e.target.closest("[data-show-tokens]");
     if(token){
       const step=token.closest("[data-usage-idx]");
@@ -1155,7 +1188,7 @@ function deliveryBadge(m, ctx) {
   const inf = d === "sent" && m.deliveryConfidence !== "high";
   const st = d === "sent" ? { c: inf?"warn":"ok", t: inf ? "已发到 QQ（推断）" : "已发到 QQ" } : d === "silent" ? { c: "bad", t: "没发到 QQ" } : { c: "warn", t: "无法确认是否发到 QQ" };
   const k = "dv" + (m.id || m.ts);
-  return `<details class="dvd" data-k="${esc(k)}" ${ctx.openK.has(k) ? "open" : ""}><summary role="button" aria-label="${esc(st.t)}，点开看原因" title="${esc(st.t)}"><i class="dot ${st.c}" aria-hidden="true"></i><span class="xy-delivery ${st.c}">${inf?"推断已发":d==="sent"?(r==="qq-send-ok"?"日志确认":"已发 QQ"):d==="silent"?"未发 QQ":"未确认"}</span></summary><span class="dvn" role="note"><b>${esc(st.t)}</b>${why ? "：" + esc(why) : ""}</span></details>`;
+  return `<details class="dvd" data-k="${esc(k)}" ${ctx.openK.has(k) ? "open" : ""}><summary role="button" aria-label="${esc(st.t)}，点开看原因" title="${esc(st.t)}"><i class="dot ${st.c}" aria-hidden="true"></i><span class="xy-delivery ${st.c}">${inf?"推断已发":d==="sent"?(r==="qq-send-ok"?"日志确认":"已发 QQ"):d==="silent"?"未发 QQ":"未确认"}</span></summary><span class="dvn" role="note"><b>${esc(st.t)}</b>${why ? "：" + esc(why) : ""}${xyChat.replyTraceButton(m,"",true)}</span></details>`;
 }
 function blk(label, o, k, ctx) {
   if (!o || o.text == null || o.text === "") return "";
@@ -1295,8 +1328,7 @@ const HM = ms => xyChat.clock(ms);
 // 拿不到触发消息（在翻页之外）、时间倒挂、超过 30 分钟（多半是排队 / 恢复）、投递镜像消息，都不显示，绝不编数字。
 const costText = (m, ctx) => {
   if (m.role !== "assistant" || m.model === "delivery-mirror") return "";
-  const t0 = ctx.trig?.get(m.turnId), t1 = toMs(m.ts); if (t0 == null || t1 == null) return "";
-  const d = t1 - t0; if (!(d >= 0) || d > 30 * 60e3) return "";
+  const d = ctx.replyIntervals?.get(m); if (d == null) return "";
   const sec = Math.round(d / 1000); if (sec < 1) return "用时不到 1 秒";
   return sec < 60 ? `用时约 ${sec} 秒` : `用时约 ${Math.floor(sec / 60)} 分${sec % 60 ? " " + (sec % 60) + " 秒" : ""}`;
 };
@@ -1371,7 +1403,7 @@ function foldHtml(m, ctx) {
 }
 function renderList(ms, ctx) {
   let out = "", prev = null, open = false;
-  ctx.trig = new Map(); for (const m of ms) if ((m.role === "user" || m.role === "system") && m.turnId != null && !ctx.trig.has(m.turnId) && toMs(m.ts) != null) ctx.trig.set(m.turnId, toMs(m.ts));
+  ctx.replyIntervals = xyChat.replyIntervals(ms, toMs);
   ctx.messageParts=new WeakMap();
   ms = foldMsgs(ms, ctx);
   const close = () => { if (open) { out += "</section>"; open = false; } };
@@ -1410,7 +1442,7 @@ function renderMsg(m, ctx = { openK: new Set() }, pos = { first: true, last: tru
   const mact = m._i != null && role !== "tool" ? `<button type="button" class="cx-mact" data-mact aria-label="这条消息的操作">${ic("more")}</button>` : ""; const cxRc = m.id && CX_RECALLED.has(m.id) ? `<span class="cx-recalled">已在 QQ 撤回</span>` : "";
   const quote=split.quote?`<details class="xy-quote" data-k="${esc('qt'+(m.id||m.ts))}" ${ctx.openK?.has('qt'+(m.id||m.ts))?"open":""}><summary>引用消息 · ${esc(split.quote.split("\n").map(x=>x.trim()).filter(Boolean).at(-1)?.slice(0,58)||"查看")}</summary><div>${esc(split.quote)}</div></details>`:"";
   const inside = `${quote}${hasTools ? chainHtml(m, ctx) : ""}${role === "tool" ? esc(t.slice(0, 2000)) : t.trim() ? grayPaths(md(t), seen) : ""}${renderMedia(media, seen)}${atts}`;
-  const render = pos => (pos.first ? spk : "") + `<div ${m._i != null ? `data-mi="${m._i}"` : ""} class="msg ${role} ${pos.first ? "gf" : ""} ${pos.last ? "gl" : ""} ${role === "user" && !m.owner ? "other" : ""} ${m.isError ? "err" : ""} ${role === "tool" ? "" : "md"}">${inside}${role === "assistant" || pos.last ? `<span class="meta">${role==="assistant"?`${metaParts[0]?`<span class="xy-model-id">${esc(metaParts[0])}</span>`:""}${xyChat.usageOf(m.tokenUsage)}${cost?`<span>${esc(cost)}</span>`:""}`:metaParts.filter(Boolean).map(x=>`<span>${esc(x)}</span>`).join("")}<span class="tm">${HM(toMs(m.ts))}</span>${deliveryBadge(m, ctx)}</span>` : ""}${cxRc}${mact}</div>`;
+  const render = pos => (pos.first ? spk : "") + `<div ${m._i != null ? `data-mi="${m._i}"` : ""} class="msg ${role} ${pos.first ? "gf" : ""} ${pos.last ? "gl" : ""} ${role === "user" && !m.owner ? "other" : ""} ${m.isError ? "err" : ""} ${role === "tool" ? "" : "md"}">${inside}${role === "assistant" || pos.last ? `<span class="meta">${role==="assistant"?`${metaParts[0]?`<span class="xy-model-id">${esc(metaParts[0])}</span>`:""}${xyChat.usageOf(m.tokenUsage)}${xyChat.replyTraceButton(m,cost)}`:metaParts.filter(Boolean).map(x=>`<span>${esc(x)}</span>`).join("")}<span class="tm">${HM(toMs(m.ts))}</span>${deliveryBadge(m, ctx)}</span>` : ""}${cxRc}${mact}</div>`;
   ctx.messageParts?.set(m,render);
   return render(pos);
 }
@@ -1666,13 +1698,13 @@ function msgMenu(m, { ta, isGroup, key, after }) {
   const txt = cxPlain(m), sid = senderId(m), isA = m.role === "assistant", isU = m.role === "user";
   const showRegen = CXF.chatRegenerate === true && (isA || isU) && !!m.id;
   const showRecall = CXF.chatRecall === true && (isA || (isU && isGroup));
-  const showTiming = isA && m.id && /:qqbot:/i.test(key);
+  const showTiming = xyChat.traceable(m);
   const mode = isA ? "self" : "admin";
   sheet(`<h2>消息操作</h2>${txt ? `<div class="cx-prev">${esc(txt.slice(0, 120))}${txt.length > 120 ? "…" : ""}</div>` : ""}<div class="cx-menu">
     ${cxItem("copy", "⧉", "复制全文", "", "", txt ? "" : "没有文字")}
     ${cxItem("quote", ic("quote"), "引用到输入框", "", "", txt ? "" : "没有文字")}
     ${m.tools?.length ? cxItem("tools", ic("wrench"), "看工具详情", `${m.tools.length} 个工具`) : ""}
-    ${showTiming ? cxItem("qq-timing", ic("clock"), "查看 QQ 回复耗时") : ""}
+    ${showTiming ? cxItem("reply-trace", ic("clock"), "查看回复过程", "用时、工具、QQ 回执和模型用量") : ""}
     ${isGroup && isU && isOpenId(sid) ? cxItem("prof", ic("user"), "看发言人资料", senderLabel(m)) : ""}
     ${showRegen ? cxItem("regenerate", "⟳", "重新生成", "默认只在控制台，可选同时发到 QQ") : ""}
     ${showRecall ? `<div class="cx-rc" id="cxrc"><div class="cx-rcst faint" id="cxrcst">正在查能不能撤回…</div>
@@ -1696,11 +1728,7 @@ function msgMenu(m, { ta, isGroup, key, after }) {
       const b = e.target.closest("[data-m]:not([disabled])"); if (!b) return; const k = b.dataset.m; clearInterval(tick); await close(true);
       if (k === "copy") { const ok = await copyText(txt); return toast(ok ? "已复制" : "复制没成功，可以长按选中后再复制"); }
       if (k === "quote") { const q = txt.slice(0, 300).split("\n").map(l => "> " + l).join("\n") + (txt.length > 300 ? "…" : "") + "\n\n"; ta.value = q + ta.value; ta.dispatchEvent(new Event("input")); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); return; }
-      if (k === "qq-timing") return sheet(`<h2>QQ 回复耗时</h2><div data-qq-timing-content class="faint">正在读取这条回复的记录…</div>`, async panel => {
-        const content = panel.querySelector("[data-qq-timing-content]");
-        try { content.innerHTML = renderQqTiming(await api.qqReplyTiming(key, m.id), { esc, fmtTime }); }
-        catch (error) { content.textContent = notReady(error) ? "当前后端尚未提供耗时记录。" : "读取失败，请稍后重试。"; }
-      }, "qq-timing");
+      if (k === "reply-trace") return showReplyTrace({sheet,rawReq,key,m});
       if (k === "tools") { if (m.tools.length === 1) { const tk = "t" + (++TOOLSEQ); TOOLS.set(tk, m.tools[0]); return toolSheet(tk); } return sheet(`<h2>工具详情</h2><div class="cx-menu">${m.tools.map(t => { const tk = "t" + (++TOOLSEQ); TOOLS.set(tk, t); return `<button type="button" class="cx-mi ${t.isError ? "danger" : ""}" data-tool="${tk}"><span class="cx-mic">${t.isError ? "✕" : t.status === "pending" ? "…" : "✓"}</span><span class="grow"><b class="mono">${esc(String(t.name || "").replace(/^mcp__[^_]+__/, ""))}</b><small>${esc(tdur(t.durationMs))}</small></span></button>`; }).join("")}</div>`, (el2, c2) => el2.addEventListener("click", async ev => { const tb = ev.target.closest("[data-tool]"); if (tb) { await c2(true); toolSheet(tb.dataset.tool); } })); }
       if (k === "prof") return profileSheet(sid, null, isGroup ? key : null);
       if (k === "regenerate") return cxRegen(m, key, after);
@@ -2199,6 +2227,7 @@ function cxManage(host, models, credentials = () => api.modelAuth()) {
     const form = host.querySelector("#cxaddf"), draft = form && ["provider", "id", "name", "contextWindow"].map(name => [name, form.querySelector(`[name="${name}"]`)?.value]);
     const prov = ov.providers || [];
     host.innerHTML = `<div class="section">模型管理</div>
+      ${ov.logSource && !ov.logSource.complete ? `<div class="hl-need soft" role="status">部分账号的运行异常可能未被记录。${hbLogSummary(ov)}</div>`:""}
       ${ov.pendingRestart ? `<div class="cx-restart" role="status">⚠ 网关有改动在等重启，重启后才完全生效。重启要由<b>管理员</b>批准，控制台不会自己重启。${ov.pendingRestartReason ? `<div class="faint">${esc(ov.pendingRestartReason)}</div>` : ""}</div>` : ""}
       <div class="card cx-mmcard"><div class="cx-mmh"><b>默认模型</b><span class="mono">${esc(ov.primary || "（未设置）")}</span></div>
         <div class="cx-mmh"><b>备用顺序</b><span class="faint">拖动或用 ↑↓ 调整，跨供应商的回退顺序</span></div>
@@ -2387,7 +2416,7 @@ async function cxLoginSheet(provider, ctx, method) {
   }, "cxlogin");
 }
 VIEWS.models = async (v, rest) => {
-  if (rest === "cost") { await openUsageDetailPage(v, rest, refresh => rawReq("GET", "/api/usage/cost?days=30" + (refresh ? "&refresh=1" : ""))); return; }
+  if (rest === "cost") { await openUsageDetailPage(v, rest, (refresh, filters = { days: 30 }) => rawReq("GET", "/api/usage/cost?" + new URLSearchParams({ ...filters, detail: "1", ...(refresh ? { refresh: "1" } : {}) }))); return; }
   const areas = [
     ["quota", "配额", "xyQuota"], ["trend", "用量趋势", "xyTrend"], ["catalog", "模型列表", "xyModels"],
     ["manage", "模型管理", "cxmm"], ["accounts", "凭据与测试", "auth"],
@@ -3373,11 +3402,11 @@ const HL_SEC = [
   ["followup", "追问近况", "过几天问问群友之前说的事后来怎么样了", [["enabled", "开启", "b"], ["perPersonDailyCap", "每人每天最多追问", "n", 0, 5, "次"], ["onceOnly", "每件事只追问一次", "b"], ["minWaitHours", "事件到期后至少等", "n", 0, 168, "小时再问"], ["maxAgeDays", "超过多少天就不问了", "n", 1, 90, "天"]]],
   ["opinion", "有主见", "不再什么都附和", [["enabled", "开启", "b"], ["strength", "坚持程度", "seg", [["gentle", "温和"], ["firm", "坚定"]]], ["yieldWhenCares", "对方真在意时让步", "b"], ["techDisagree", "技术方案有问题时直说", "b"]]],
   ["dontKnow", "老实说不知道", "拿不准就说拿不准", [["enabled", "开启", "b"], ["maxHedgePerReply", "每条回复最多几个「不确定」用语", "n", 1, 3, "个"], ["inTechMode", "技术模式下也保留", "b"]]],
-  ["proactive", "群聊触发方式", "被动模式等群友开口，心跳模式按设定间隔检查", [["mode", "模式", "seg", [["off", "关"], ["passive", "被动"], ["heartbeat", "心跳"]]], ["quietThresholdMin", "冷场多久才算「冷场后」", "n", 10, 4320, "分钟"], ["triggerProbability", "冷场后有人发言时考虑接话的概率", "p"], ["minIntervalMin", "同一个群两次主动接话至少间隔", "n", 10, 4320, "分钟"], ["perGroupDailyCap", "每群每天最多", "n", 0, 10, "次"], ["requireReason", "没有理由（记忆、时间、兴趣、纪念日）就不接", "b"], ["backoffAfterIgnored", "连续几次没人理就把频率减半", "n", 0, 10, "次（0 = 不减）"], ["quietHoursStart", "安静时段从", "hr"], ["quietHoursEnd", "安静时段到", "hr"], ["heartbeatIntervalMin", "心跳间隔（只在心跳模式下用）", "n", 10, 1440, "分钟"]]],
+  ["proactive", "群聊触发方式", "被动模式等群友开口，心跳模式按设定间隔检查", [["mode", "模式", "seg", [["off", "关"], ["passive", "被动"], ["heartbeat", "心跳"]]], ["quietThresholdMin", "冷场多久才算「冷场后」", "n", 10, 4320, "分钟"], ["triggerProbability", "满足其他条件后，考虑搭话的概率", "p"], ["minIntervalMin", "同一个群两次主动接话至少间隔", "n", 10, 4320, "分钟"], ["perGroupDailyCap", "每群每天最多", "n", 0, 10, "次"], ["requireReason", "没有理由（记忆、时间、兴趣、纪念日）就不接", "b"], ["backoffAfterIgnored", "连续几次没人理就把频率减半", "n", 0, 10, "次（0 = 不减）"], ["quietHoursStart", "安静时段从", "hr"], ["quietHoursEnd", "安静时段到", "hr"], ["heartbeatIntervalMin", "心跳间隔（只在心跳模式下用）", "n", 10, 1440, "分钟"]]],
   ["quirk", "口癖", "偶尔带点小口头禅、小瑕疵", [["enabled", "开启", "b"], ["probability", "每轮出现的概率", "p"], ["phrases", "口癖表", "tags", 10, 20], ["selfCorrect", "用 * 自我更正", "b"], ["trailOff", "说一半", "b"]]],
   ["mood", "察觉情绪", "群友情绪和平时不一样时关心一下", [["enabled", "开启", "b"], ["perPersonDailyCap", "每人每天最多关心", "n", 0, 3, "次"], ["deviation", "偏离平时多少算异常", "p"], ["minBaselineMsgs", "至少攒够多少条消息才开始判断", "n", 5, 500, "条"]]],
   ["protect", "护短", "有人被一群人损过头时，站出来帮他说句话", [["enabled", "开启", "b"], ["roastWindowMin", "统计损话的时间窗口", "n", 1, 60, "分钟"], ["roastMinHits", "窗口里针对同一个人的损话至少", "n", 1, 20, "条"], ["roastMinPeople", "至少几个人在损他", "n", 1, 10, "人"], ["probability", "达到门槛后出手的概率", "p"], ["perGroupDailyCap", "每群每天最多", "n", 0, 10, "次"], ["perTargetDailyCap", "同一个人每天最多被护", "n", 0, 5, "次"], ["mediateRealFights", "真吵起来时改为劝和，不护短", "b"], ["roastKeywords", "损话词", "tags", 50, 20], ["fightKeywords", "真吵架词", "tags", 50, 20]]],
-  ["morning", "抢早安沙发", "有早安习惯的群，早上抢先道一声早", [["enabled", "开启", "b"], ["mode", "模式", "seg", [["passive", "被动"], ["heartbeat", "心跳"]]], ["greetingKeywords", "早安词", "tags", 20, 20], ["windowStartHour", "早安时段从", "hr", 0, 23], ["windowEndHour", "到", "hr", 1, 24], ["habitWindowDays", "看最近多少天", "n", 3, 60, "天"], ["habitMinDays", "其中至少几天有人说早安", "n", 0, 60, "天"], ["perGroupDailyCap", "每群每天最多", "n", 0, 1, "次"], ["heartbeatHour", "心跳模式在几点抢", "hr", 0, 23]]],
+  ["morning", "抢早安沙发", "有早安习惯的群，早上抢先道一声早", [["enabled", "开启", "b"], ["mode", "模式", "seg", [["passive", "被动"], ["heartbeat", "心跳"]]], ["greetingKeywords", "早安词", "tags", 20, 20], ["windowStartHour", "早安时段从", "hr", 0, 23], ["windowEndHour", "到", "hr", 1, 24], ["habitWindowDays", "看最近多少天", "n", 3, 60, "天"], ["habitMinDays", "其中至少几天有人说早安", "n", 0, 60, "天"], ["perGroupDailyCap", "每群每天最多", "n", 0, 1, "次"], ["heartbeatHour", "最早几点主动道早", "hr", 0, 23]]],
   ["robotBit", "被叫人机就破防", "被叫「人机」时小小破防一下", [["enabled", "开启", "b"], ["keywords", "触发词", "tags", 30, 20], ["sincereKeywords", "认真问的信号", "tags", 30, 30], ["segmentGapMin", "沉默多久算新的一段对话（每段最多破防一次）", "n", 5, 720, "分钟"], ["perGroupDailyCap", "每群每天最多", "n", 0, 20, "次"]]],
   ["mbti", "盲猜 MBTI", "只在有人请她猜的时候才猜", [["enabled", "开启", "b"], ["includeZodiac", "也接受「猜星座」", "b"], ["minPublicMsgs", "群消息少于这个数就说素材不够", "n", 0, 500, "条"], ["perPersonDailyCap", "每人每天最多", "n", 0, 5, "次"], ["perGroupDailyCap", "每群每天最多", "n", 0, 20, "次"], ["forbiddenTopics", "绝不涉及的话题", "tags", 30, 20]]],
   /* HOSINO-HUMANLIKE-FUN7 v1 */
@@ -3412,7 +3441,18 @@ const c2cMsView = ms => Math.round(Number(ms) / 1000 * 10) / 10;
 const c2cMsToApi = s => Math.round(Number(s) * 1000);
 const c2cEnsure = H => { for (const k of C2C_KEYS) H[k] = { ...C2C_DEF[k], ...(H[k] && typeof H[k] === "object" ? H[k] : {}) }; return H; };
 // A selected switch, its prerequisites and a recent observation are different facts.
-function privateChoice(sec,H,saved,RT,installed) {
+function privateResumeBlock(saved,RT,installed) {
+  if(RT?.ownerConfigured!==true)return "请先配置并核对 HOSINO_OWNER_OPENID。";
+  // The gateway reads resume requests only when the saved c2cProactive switch and its parents are on.
+  if(!saved.enabled || !saved.c2c?.enabled || !saved.c2cProactive?.enabled)
+    return "已保存的私聊主动搭话未开启。重新启用后，网关才会处理恢复请求。";
+  if(RT?.optedOut || RT?.proactive?.optedOut)
+    return "已退出私聊主动搭话。取消退出后，网关才会处理恢复请求。";
+  if(installed===false || RT?.installed!==true || RT.loadFailed || RT.unavailable || RT.proactive?.exitKnown!==true)
+    return "尚未确认私聊模块和退出状态，请稍后刷新记录。";
+  return "";
+}
+function privateChoice(sec,H,saved,RT,installed,evidence) {
   const selected=H[sec]?.enabled===true;
   const changed=k=>JSON.stringify(H[k])!==JSON.stringify(saved[k]);
   const pending=[sec,"enabled","c2c","optOut",...(sec==="c2cFollowup"?["followup"]:[])].some(changed);
@@ -3429,12 +3469,20 @@ function privateChoice(sec,H,saved,RT,installed) {
   }
   if(sec==="c2cProactive"&&H[sec].dailyCap===0)return status("每天主动消息上限为 0","","paused");
   if(pending)return status("保存后再核对状态");
+  if(RT?.ownerConfigured===false)return status("未配置私聊对象","","paused");
   if(RT?.optedOut)return status("主人已退出拟人效果","optout","paused");
+  if(sec==="c2cProactive" && RT?.proactive?.optedOut)return status("已单独退出，暂停","optout","paused");
   const f=RT?.features?.[sec];
   if(installed===false||RT?.installed===false||f?.status==="pending")return status("私聊模块未就绪","","paused");
   if(RT?.loadFailed)return status("私聊模块加载失败","","paused");
   if(!RT||RT.unavailable)return status("运行记录暂不可用");
   if(sec==="c2c")return status();
+  if(sec==="c2cProactive"){
+    if(evidence?.retryHold===true)return status("送达未确认，今天暂停","","paused");
+    if(RT.proactive?.circuit?.open)return status("多次发送失败，暂时停发","","paused");
+    if(RT.proactive?.resumePending)return status("恢复请求待处理","","paused");
+    if(RT.proactive?.paused)return status("连续未回，已暂停","","paused");
+  }
   if(!f||f.status==="unknown"||f.status==="off")return status("运行状态待核对");
   if(f.status==="blocked"){
     const text=f.detail||"暂不可用";
@@ -3464,13 +3512,15 @@ function hlModeSummary(sec,H,saved,runtime,consumers) {
   else if(f.status==="off"||f.enabled===false)record="当前未启用";
   else if(isGroup&&saved.proactive?.perGroupDailyCap===0)record="已选，因每天上限为 0 而暂停";
   else if(isGroup&&saved.proactive?.triggerProbability===0)record="已选，因触发概率为 0 而暂停";
+  else if(isGroup && prior==="heartbeat" && runtime?.heartbeat?.available===false)record="当前网关没有可用的心跳执行入口";
   else if(f.status==="active"||f.status==="partial")record=isGroup?"有近期搭话提示记录":"有近期触发记录";
   else if(f.status==="blocked")record="运行受限，请查看下方说明";
   else record="暂无可确认的近期触发记录";
   const note=mode!=="off"&&isGroup&&(pending||!record.includes("而暂停"))?(H.proactive?.perGroupDailyCap===0?"每天上限为 0，暂停触发。":H.proactive?.triggerProbability===0?"触发概率为 0，暂停触发。":""):"";
   return `<div class="hl-mode-note" data-hl-mode-summary="${sec}" role="status">
     <b>${esc(modeLine)}</b><p>${reason}${note?" "+note:""}</p>
-    ${mode==="heartbeat"||prior==="heartbeat"?'<p>此页不提供审批状态。</p>':""}
+    ${!isGroup?`<p data-hb-morning>${esc(morningGuide(H.morning))}</p>`:""}
+    ${isGroup && prior==="heartbeat" && saved.enabled && runtime?.heartbeat?.available!==false?`<p data-hb-hint>${esc(hbModeHint(runtime))}</p>`:""}
     <p>已保存设置 · ${esc(record)}。${isGroup?"提示记录不代表已发到 QQ。":""}</p>
   </div>`;
 }
@@ -3518,7 +3568,7 @@ VIEWS.humanlike = async (v, sub) => {
   const reqTop = Object.entries(req).filter(([k]) => !k.includes("=") && !HLS.has(k.split(".")[0]));
   const reqCard = sec => Object.entries(req).filter(([k]) => !k.includes("=") && k.split(".")[0] === sec);
   const banner = d.consumers === false || reqTop.length ? `<div class="fun-warn" role="status">🚧 <b>${d.consumers === false ? "执行端未就绪" : "部分取值有前置条件"}</b>${d.note ? `<span>${esc(scrub(d.note))}</span>` : ""}${reqTop.length ? `<ul class="hl-req">${reqTop.map(([k, t]) => `<li><code>${esc(k)}</code>：${esc(scrub(t))}</li>`).join("")}</ul>` : ""}</div>` : "";
-  const RTL = rtAll?.live; const liveBar = RTL ? `<div class="${RTL.running ? "hl-need soft" : "hl-need"}" role="status">${RTL.running ? "🟢 最近 3 天有提示记录" : RTL.gateInstalled===false ? "执行端未就绪" : RTL.loadFailed ? "最近一次加载失败，尚未看到恢复记录" : RTL.stateUnknown ? "设置或退出记录读取异常，暂时无法验证" : "近期没有可确认的运行记录"}：最近一次 ${esc(hlScrub(RTL.lastHintText || "—"))} · 近 7 天 ${esc(RTL.hints7d)} 轮带了拟人提示 · ${esc(hlScrub(RTL.scope))}</div>` : `<div class="hl-need" role="status">运行记录暂时不可用，无法确认设置是否已经触发。</div>`; /* HOSINO-PERSONA-RUNTIME v1 */
+  const RTL = rtAll?.live; const liveBar = RTL ? `<div class="${RTL.running ? "hl-need soft" : "hl-need"}" role="status">${RTL.running ? "🟢 最近 3 天有提示记录" : RTL.gateInstalled===false ? "执行端未就绪" : RTL.loadFailed ? "最近一次加载失败，尚未看到恢复记录" : RTL.stateUnknown ? "设置或退出记录读取异常，暂时无法验证" : "近期没有可确认的运行记录"}：最近一次 ${esc(hlScrub(RTL.lastHintText || "—"))} · 近 7 天 ${Number.isInteger(RTL.hints7d)?esc(RTL.hints7d)+" 轮带了拟人提示":"提示次数暂未确认"} · ${esc(hlScrub(RTL.scope))}${hbLogSummary(rtAll)}</div>` : `<div class="hl-need" role="status">运行记录暂时不可用，无法确认设置是否已经触发。</div>`; /* HOSINO-PERSONA-RUNTIME v1 */
   const RTS = { active: "🟢 在生效", idle: "⚪ 开着，最近没触发", partial: "🟡 部分生效", blocked: "🔴 开着但卡住了", off: "⚫ 没开", notInstalled: "🔴 执行端未就绪" };
   /* HOSINO-MORNING-STATUS v1：优先读 code/statusText。code 来自 staging/morning-20261111（notWorking / collecting）。 */
   const HL_CODE_TONE = { notWorking: "bad", collecting: "warn", active: "ok" };
@@ -3534,8 +3584,8 @@ VIEWS.humanlike = async (v, sub) => {
     return "soft";
   };
   const liveLine = sec => { const f = rtAll?.features?.[sec]; if (!f) return ""; const fr = f.fired, tone = sec==="proactive"?"soft":hlFeatTone(f), label = sec==="proactive"?"搭话提示记录":hlFeatLabel(f);
-    return `<div class="${tone === "soft" ? "hl-need soft" : "hl-need " + tone}" role="status" data-hl-live="${esc(sec)}" data-hl-tone="${esc(tone)}"${f.code ? ` data-hl-code="${esc(f.code)}"` : ""}">${esc(hlScrub(label))}${fr ? ` · 近 7 天 ${esc(fr.n7)} 次${fr.lastText ? " · 最近 " + esc(hlScrub(fr.lastText)) : ""}` : ""}${(f.notes || []).length ? "<br>" + f.notes.map(x => esc(hlScrub(x))).join("<br>") : ""}${(f.blockers || []).length ? "<br>⚠️ " + f.blockers.map(x => esc(hlScrub(x))).join("<br>⚠️ ") : ""}</div>`; };
-  const head = only ? banner : top("拟人化", "让星野更像人") + banner + liveBar + tabs;
+    return `<div class="${tone === "soft" ? "hl-need soft" : "hl-need " + tone}" role="status" data-hl-live="${esc(sec)}" data-hl-tone="${esc(tone)}"${f.code ? ` data-hl-code="${esc(f.code)}"` : ""}">${esc(hlScrub(label))}${Number.isInteger(fr?.n7) ? ` · 近 7 天 ${esc(fr.n7)} 次${fr.lastText ? " · 最近 " + esc(hlScrub(fr.lastText)) : ""}` : ""}${(f.notes || []).length ? "<br>" + f.notes.map(x => esc(hlScrub(x))).join("<br>") : ""}${(f.blockers || []).length ? "<br>⚠️ " + f.blockers.map(x => esc(hlScrub(x))).join("<br>⚠️ ") : ""}</div>`; };
+  const head = only ? banner+(only==="proactive"?hbPanel(rtAll,d.params):"") : top("拟人化", "让星野更像人") + banner + liveBar + tabs;
   // Only keys accepted by the group settings API. A QQ file-delivery DM is also named group:c2c.
   const groups0 = [];
   for (const row of ss.sessions || []) {
@@ -3652,12 +3702,12 @@ VIEWS.humanlike = async (v, sub) => {
   const c2cSw = (sec, k, on, lab) => `<span class="switch"><input type="checkbox" data-c2c-sec="${sec}" data-c2c-k="${k}" ${on ? "checked" : ""} aria-label="${esc(lab)}"${k==="enabled"?' aria-describedby="hl-status-'+sec+'"':""}><i></i></span>`;
   const c2cPill = sec => {
     const f=RT?.features?.[sec];
-    const state=privateChoice(sec,H,H0,RT,d.c2cConsumers);
+    const state=privateChoice(sec,H,H0,RT,d.c2cConsumers,rtAll?.heartbeat?.private);
     const tooltip=[f?.detail,f?.last?"上次 "+f.last:""].filter(Boolean).join(" · ");
     return `<span class="hl-choice-state" data-c2c-status="${sec}" data-tone="${state.tone}" role="status" id="hl-status-${sec}"${tooltip&&!state.tone?' title="'+esc(hlScrub(tooltip))+'"':""}>${esc(hlScrub(state.text))}</span>`;
   };
   const c2cJump=sec=>{
-    const {jump}=privateChoice(sec,H,H0,RT,d.c2cConsumers);
+    const {jump}=privateChoice(sec,H,H0,RT,d.c2cConsumers,rtAll?.heartbeat?.private);
     const label={c2c:"前往私聊陪伴总开关",master:"前往拟人化总开关",followup:"前往追问近况",optout:"查看退出名单"}[jump];
     return `<div class="hl-jump-line" data-c2c-jump="${sec}">${label?hlLink(jump,label):""}</div>`;
   };
@@ -3666,37 +3716,47 @@ VIEWS.humanlike = async (v, sub) => {
   const c2cHr = (sec, k, lab) => `<div class="field"><label><span>${esc(lab)}</span><select class="input" data-c2c-sec="${sec}" data-c2c-k="${k}" data-c2c-unit="hr" aria-label="${esc(lab)}">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === H[sec][k] ? "selected" : ""}>${String(h).padStart(2, "0")}:00</option>`).join("")}</select></label></div>`;
   const c2cMore = (sec, inner) => `<details class="c2c-more" data-c2c-more="${sec}" ${c2cOpen.has(sec) ? "open" : ""}><summary>更多设置</summary>${inner}</details>`;
   const c2cReset = sec => `<div class="fun-reset"><button type="button" class="btn sm" data-c2c-reset="${sec}">↺ 恢复默认…</button></div>`;
-  const c2cHtml = () => {
-    if (only || tab === "followups") return "";
-    if (!RT) return `<div class="section" id="hlsec-c2c">私聊陪伴</div><span id="hlsec-c2cProactive"></span><div class="card empty" id="c2c" data-c2c="unavailable"><b>🛠</b>功能还没开放<div class="faint fs" style="margin-top:8px">过一会儿再试一次，或者看看后台是不是还没上这个功能。</div><div style="margin-top:12px"><button type="button" class="btn" data-c2cretry>再试一次</button></div></div>`;
-    const optedOut = !!RT.optedOut;
+  const c2cBanners = () => {
+    const optedOut = RT.ownerConfigured!==false && !!RT.optedOut;
     const banners = [];
+    if (RT.ownerConfigured === false) banners.push(`<div class="c2c-banner" role="status">未配置私聊对象。请先设置 <code>HOSINO_OWNER_OPENID</code>，再核对主人私聊的运行记录。</div>`);
     if (RT.unavailable) banners.push(`<div class="c2c-banner" role="status">暂时读不到私聊运行记录。可编辑已保存的设置，当前是否触发还无法确认。</div>`);
     if (!H.enabled) banners.push(`<div class="c2c-banner" role="status">拟人化总开关已关，私聊陪伴已暂停。${hlLink("master","前往拟人化总开关")}</div>`);
     if (optedOut) banners.push(`<div class="c2c-banner c2c-optout" role="status">主人已退出全部拟人效果。保留的私聊选择目前暂停。${hlLink("optout","查看退出名单")}</div>`);
     if (d.c2cConsumers === false || RT.installed === false) banners.push(`<div class="c2c-banner" role="status">未检测到已启用的私聊陪伴模块。设置仍可保存。</div>`);
     if (RT.techUntil) banners.push(`<div class="c2c-banner c2c-tech" role="status">技术模式中，到 ${esc(hlScrub(RT.techUntil))}结束</div>`);
     if (RT.errors7d > 0) banners.push(`<div class="c2c-banner" role="status">近 7 天有 ${esc(String(RT.errors7d))} 条报错，<a href="#/logs/audit">看审计与诊断</a></div>`);
-    if (RT.proactive?.resumePending) banners.push(`<div class="c2c-banner c2c-info" role="status">已请求恢复，1 分钟内生效</div>`);
+    return banners.join("");
+  };
+  const c2cPauses = () => {
+    if(RT.ownerConfigured===false)return "";
+    const pr=RT.proactive||{};
+    const block=privateResumeBlock(H0,RT,d.c2cConsumers);
+    let html="";
+    if(pr.circuit?.open)html+=`<div class="c2c-blocked" role="status"><span>多次发送失败，${pr.circuit.until?esc(hlScrub(pr.circuit.until))+" 前暂停":"暂时停发"}。</span></div>`;
+    if(pr.resumePending)html+=`<div class="c2c-banner c2c-info" role="status">已提交清除连续未回记录的请求。${esc(block||"等待网关处理，其他发送限制仍有效。")}</div>`;
+    else if(pr.paused)html+=`<div class="c2c-blocked" role="status"><span>连续未获回复，已暂停主动消息。${esc(block)}</span>${block?"":'<button type="button" class="btn" data-c2c-resume>恢复</button>'}</div>`;
+    return html;
+  };
+  const c2cHtml = () => {
+    if (only || tab === "followups") return "";
+    if (!RT) return `<div class="section" id="hlsec-c2c">私聊陪伴</div><span id="hlsec-c2cProactive"></span><div class="card empty" id="c2c" data-c2c="unavailable"><b>🛠</b>功能还没开放<div class="faint fs" style="margin-top:8px">过一会儿再试一次，或者看看后台是不是还没上这个功能。</div><div style="margin-top:12px"><button type="button" class="btn" data-c2cretry>再试一次</button></div></div>`;
     const card = (sec,desc,extra="",more="") => `<div id="hlsec-${esc(sec)}" class="card form c2c-card">
       <label class="switchrow"><div class="grow"><b>${esc(C2C_TITLE[sec])}</b>${c2cPill(sec)}<div class="faint fs">${desc}</div></div>${c2cSw(sec,"enabled",!!H[sec].enabled,C2C_TITLE[sec])}</label>
       ${c2cJump(sec)}${extra}<div class="hl-card-actions">${more?c2cMore(sec,more):""}${c2cReset(sec)}</div></div>`;
-    const pr=RT.proactive||{};
-    let proExtra='<p class="c2c-note">QQ 可能限制主动消息。连续两次拒发会暂停 2 小时。</p>';
-    if(pr.circuit?.open)proExtra+=`<div class="c2c-blocked" role="status"><span>QQ 连续拒发，${esc(hlScrub(pr.circuit.until || "过一会儿"))}前暂停</span></div>`;
-    if(pr.paused&&!pr.resumePending)proExtra+=`<div class="c2c-blocked" role="status"><span>连续未获回复，已暂停主动消息。</span><button type="button" class="btn" data-c2c-resume>恢复</button></div>`;
+    const proExtra=hbPanel(rtAll,d.params,true)+'<p class="c2c-note">10 分钟内两次发送失败会暂停 2 小时。</p><div data-c2c-pauses>'+c2cPauses()+'</div>';
     const followNote=`<p class="c2c-note" data-hl-follow-note>${followContext()}</p>`;
     return `<div class="section" id="c2c-sec">私聊陪伴</div>
       <div class="hl-scope-context"><span>只影响主人私聊的六项陪伴行为。常驻规则和实验室有各自的使用范围。</span>
       <nav aria-label="其他私聊设置">${hlLink("private","常驻规则")}<a href="#/persona#conversation-lab">拟人化实验室</a></nav></div>
-      <div id="c2c" data-c2c="${RT.unavailable?"unverified":"ok"}">${banners.join("")}
+      <div id="c2c" data-c2c="${RT.unavailable?"unverified":"ok"}"><div data-c2c-banners>${c2cBanners()}</div>
       ${card("c2c","关闭时保留子项选择。开启后，还需满足每一项的运行条件。","","<label class=\"switchrow\"><div class=\"grow\"><b>技术模式下暂停部分陪伴行为</b><div class=\"faint fs\">暂停接续群聊、追问和主动搭话。</div></div>"+c2cSw("c2c","respectTechMode",!!H.c2c.respectTechMode,"技术模式下暂停部分陪伴行为")+"</label>")}
       ${card("c2cMerge", "连续收到几条消息时，稍等片刻再一起回复。", "", c2cNum("c2cMerge", "minMs", "最短等待", "秒") + c2cNum("c2cMerge", "maxMs", "最长等待", "秒") + c2cNum("c2cMerge", "totalMs", "合计最多等", "秒"))}
       ${card("c2cClosing", "对话收尾时，不再把同一句结束语用一遍。", "", c2cNum("c2cClosing", "windowMin", "算同一轮的时间窗口", "分钟") + `<label class="switchrow"><div class="grow"><b>给模型一个收尾提示</b></div>${c2cSw("c2cClosing", "hint", !!H.c2cClosing.hint, "给模型一个收尾提示")}</label>`)}
       ${card("c2cTyping", "收到消息就显示「对方正在输入…」。关闭后仍保留 QQ 自带的回复提示。")}
       ${card("c2cContinuity", "私聊里能接上刚才在群里说过的话。", "", c2cNum("c2cContinuity", "lookbackMin", "往回看多久", "分钟") + c2cNum("c2cContinuity", "maxLines", "最多带几句群里的话", "句"))}
       ${card("c2cFollowup", "私聊里也会追问近况。", followNote)}
-      ${card("c2cProactive", "安静一段时间后，偶尔主动找管理员说句话。免打扰按新加坡时间。", proExtra, c2cNum("c2cProactive", "quietThresholdMin", "安静多久才考虑找她", "分钟") + c2cNum("c2cProactive", "minIntervalMin", "两次至少间隔", "分钟") + c2cNum("c2cProactive", "dailyCap", "每天最多", "次") + c2cHr("c2cProactive", "quietHoursStart", "免打扰开始（新加坡时间）") + c2cHr("c2cProactive", "quietHoursEnd", "免打扰结束（新加坡时间）") + c2cNum("c2cProactive", "checkEveryMin", "多久检查一次", "分钟") + c2cNum("c2cProactive", "pauseAfterUnanswered", "连着几次没回就停", "次") + `<label class="switchrow"><div class="grow"><b>必须有理由</b></div>${c2cSw("c2cProactive", "requireReason", !!H.c2cProactive.requireReason, "必须有理由")}</label>`)}
+      ${card("c2cProactive", "安静一段时间后，偶尔主动联系主人。免打扰按 UTC+8 计算。", proExtra, c2cNum("c2cProactive", "quietThresholdMin", "安静多久才考虑搭话", "分钟") + c2cNum("c2cProactive", "minIntervalMin", "两次至少间隔", "分钟") + c2cNum("c2cProactive", "dailyCap", "每天最多", "次") + c2cHr("c2cProactive", "quietHoursStart", "免打扰开始（UTC+8）") + c2cHr("c2cProactive", "quietHoursEnd", "免打扰结束（UTC+8）") + c2cNum("c2cProactive", "checkEveryMin", "多久检查一次", "分钟") + c2cNum("c2cProactive", "pauseAfterUnanswered", "连着几次没回就停", "次") + `<label class="switchrow"><div class="grow"><b>必须有理由</b></div>${c2cSw("c2cProactive", "requireReason", !!H.c2cProactive.requireReason, "必须有理由")}</label>`)}
     </div>`;
   };
   const hlPanes = [
@@ -3725,6 +3785,7 @@ VIEWS.humanlike = async (v, sub) => {
       <div class="hl-scope-context"><span>这里控制常规拟人化。实验室要另选群，两项都允许时才能在该群使用实验行为。</span><a href="#/persona#conversation-lab/groups">实验室选群</a></div>
       <div class="card form"><div class="list flat">${groupKeys.map(gk => { const c = H.perGroup?.[gk], nm = funGroupName(gk, groups);
         return `<div class="fun-g" data-setting-group="${esc(gk.toLowerCase())}"><div class="row"><div class="grow"><div class="t">${esc(nm)}</div><div class="d">${c ? "单独设置" + (Object.keys(c).filter(k => k !== "enabled" && c[k] === false).length ? ` · 关了 ${Object.keys(c).filter(k => k !== "enabled" && c[k] === false).map(k => HL_FEAT[k]).join("、")}` : "") : "跟随总开关"}</div></div>${c ? `<button type="button" class="btn sm" data-hgunset="${esc(gk)}">恢复默认</button>` : ""}${sw(`data-hg="${esc(gk)}"`, c ? c.enabled !== false : true, nm)}</div>
+          ${groupScenes.button(gk.toLowerCase())}
           ${c ? `<details class="fun-ov" ${groupDetails.has(gk.toLowerCase())?"open":""}><summary>这个群单独关掉某些功能</summary><div class="fun-ovs">${Object.entries(HL_FEAT).map(([f, t]) => `<label class="tg">${sw(`data-hgf="${esc(gk)}" data-f="${f}"`, c[f] !== false, t)}${esc(t)}</label>`).join("")}</div></details>` : ""}</div>`; }).join("") || `<div class="faint">还没有群会话</div>`}</div></div>
       <div class="section" id="hlsec-optout">退出名单 <span class="faint fs" style="font-weight:400">选中的效果将停用。点单项可从全部切换为只停该项。</span></div>
       <div class="card form">${exitPhrase()}<div class="list flat">${Object.entries(H.optOut || {}).filter(([, a]) => a).map(([id, a]) => `<div class="row fun-opt"><div class="grow"><div class="t">${esc(funName(id))}</div><div class="d mono">${esc(shortId(id))}</div><div class="chips">${Object.entries(KINDS).map(([k, t]) => `<button type="button" class="chip" aria-pressed="${a.includes(k)}" data-hopt="${esc(id)}" data-kind="${k}">${t}</button>`).join("")}</div></div><button type="button" class="btn sm" data-hoptdel="${esc(id)}">移出</button></div>`).join("") || `<div class="faint fs">还没有人退出</div>`}</div>
@@ -3757,6 +3818,7 @@ VIEWS.humanlike = async (v, sub) => {
     root.querySelector("#"+formId).innerHTML = only
       ? (only === "techMode" ? hlTechSummary(H.techMode, H0.techMode, rtAll) : "") + SECS.map(secCard).join("")
       : `<div class="card form hl-master" id="hlsec-master"><label class="switchrow"><div class="grow"><b>拟人化总开关</b><div class="faint fs">关闭后停止拟人效果。小脾气开启时，技术模式仍可触发。</div></div>${sw(`data-ht="enabled"`, H.enabled)}</label></div>${paneIndex()}`;
+    if (!only) groupScenes.bind(root, false);
     root.querySelector("#"+barId).hidden = !root.dataset.personaConflict && !Object.keys(changes()).length;
     scrollTo(0,y);
   };
@@ -3788,6 +3850,37 @@ VIEWS.humanlike = async (v, sub) => {
     return c;
   };
   const root = paint(v, head + `<div id="${formId}"></div>` + dirtyBar(barId, "保存设置"));
+  exposeHumanDraft(root, formId, only, () => ({
+    name:only==="proactive"?"主动搭话":only==="techMode"?"技术模式":"拟人化",
+    before:H0, patch:changes(), groups, stale:!!root.dataset.personaConflict,
+    busy:root.getAttribute("aria-busy")==="true",
+    invalid:!!root.querySelector('[aria-invalid="true"]')
+  }));
+  function refreshPrivateChoices(){
+    for(const sec of C2C_KEYS){
+      const badge=root.querySelector(`[data-c2c-status="${sec}"]`);
+      if(badge)badge.outerHTML=c2cPill(sec);
+      const jump=root.querySelector(`[data-c2c-jump="${sec}"]`);
+      if(jump)jump.outerHTML=c2cJump(sec);
+    }
+  }
+  function refreshPrivateState(){
+    const box=root.querySelector("#c2c");
+    if(!box)return;
+    const banners=box.querySelector("[data-c2c-banners]"), pauses=box.querySelector("[data-c2c-pauses]");
+    box.dataset.c2c=RT.unavailable?"unverified":"ok";
+    if(banners)banners.innerHTML=c2cBanners();
+    if(pauses)pauses.innerHTML=c2cPauses();
+    refreshPrivateChoices();
+  }
+  bindHeartbeat(root,d.params,()=>api.hlRuntime(),next=>{
+    rtAll=next;RT=next.c2c||{unavailable:true};
+    refreshPrivateState();
+    const line=root.querySelector('[data-hl-live="proactive"]');
+    if(line)line.outerHTML=liveLine("proactive");
+    const summary=root.querySelector('[data-hl-mode-summary="proactive"]');
+    if(summary)summary.outerHTML=hlModeSummary("proactive",H,H0,rtAll,d.consumers);
+  });
   root.addEventListener("hl-reveal", e => {
     const pane=e.target.closest("[data-hl-pane]");
     if (pane) showPane(pane.dataset.hlPane);
@@ -3828,12 +3921,7 @@ VIEWS.humanlike = async (v, sub) => {
         group.setAttribute("data-hl-edited","");group.setAttribute("aria-label",label+"，未保存");
       }else{group.removeAttribute("data-hl-edited");group.removeAttribute("aria-label");}
     }
-    for(const sec of C2C_KEYS){
-      const badge=root.querySelector(`[data-c2c-status="${sec}"]`);
-      if(badge)badge.outerHTML=c2cPill(sec);
-      const jump=root.querySelector(`[data-c2c-jump="${sec}"]`);
-      if(jump)jump.outerHTML=c2cJump(sec);
-    }
+    refreshPrivateChoices();
     const note=root.querySelector("[data-hl-follow-note]");
     if(note)note.textContent=followContext();
   }
@@ -3927,10 +4015,11 @@ VIEWS.humanlike = async (v, sub) => {
   root.addEventListener("click", async e => { const b = e.target.closest("button"); if (!b) return;
     if (b.hasAttribute("data-c2cretry")) { route(); return; }
     if (b.hasAttribute("data-c2c-resume")) {
-      if (!await confirmDialog({ title: "恢复私聊主动找我？", body: "清掉「连着没回」的暂停。不会马上发消息。网关最多 1 分钟内生效，而且只在「私聊主动找我」开着时才读。", ok: "恢复" })) return;
+      if (!await confirmDialog({ title: "恢复私聊主动找我？", body: "只请求清除连续未回记录，不会立即发消息。送达未确认导致的当日暂停、多次发送失败保护和其他限制仍然有效。", ok: "恢复" })) return;
+      if(!root.contains(b) || !RT?.proactive?.paused || RT.proactive.resumePending || privateResumeBlock(H0,RT,d.c2cConsumers))return;
       try {
         await api.hlC2cResume();
-        toast("已请求恢复，1 分钟内生效");
+        toast("已提交恢复请求，等待网关处理");
         const nxt = await api.hlRuntime().catch(() => null);
         if (nxt) rtAll = nxt;
         if (nxt && nxt.c2c) RT = nxt.c2c;
@@ -3970,7 +4059,7 @@ VIEWS.humanlike = async (v, sub) => {
 };
 // ---------- 拟人化 → 语音设置（HOSINO-VOICE-TTS v1）：只管「用什么声音、怎么念」；发语音的频率在「表情库 → 参数」 ----------
 const VT_BOOL = new Set(["voiceEmotion.enabled", "fish.emotionTags", "fish.perSentence", "fish.stripLeadingUm"]);
-const VT_LABEL = { "voiceEmotion.enabled": "让星野给语音加情绪标记", "voiceEmotion.markers": "允许的标记", "fish.emotionMap": "情绪映射表", "fish.defaultTag": "没有标记时用", "fish.emotionTags": "给每句加情绪标签", "fish.referenceId": "音色", "fish.temperature": "温度 temperature", "fish.topP": "top_p", "fish.timeoutSec": "每句超时", "fish.perSentence": "逐句合成再拼接", "fish.stripLeadingUm": "去掉开头的「嗯……」" };
+const VT_LABEL = { "voiceEmotion.enabled": "给语音加情绪标记", "voiceEmotion.markers": "允许的标记", "fish.emotionMap": "情绪映射表", "fish.defaultTag": "没有标记时用", "fish.emotionTags": "给每句加情绪标签", "fish.referenceId": "音色", "fish.temperature": "温度 temperature", "fish.topP": "top_p", "fish.timeoutSec": "每句超时", "fish.perSentence": "逐句合成再拼接", "fish.stripLeadingUm": "去掉开头的「嗯……」" };
 // 与后端校验一致：标记 1–8 字、不含【】[]
 const vtMarkOk = k => typeof k === "string" && !!k.trim() && k.trim().length <= 8 && !/[【】\[\]]/.test(k);
 // ---------- 音色页（#/humanlike/voices），规格 staging/fish/voices-console-spec.md ----------
@@ -3978,7 +4067,7 @@ const VV_LANGS = [["", "全部语言"], ["zh", "中文"], ["ja", "日语"], ["en
 const VV_LN = Object.fromEntries(VV_LANGS.filter(x => x[0]));
 const vvT = t => scrub(t).replace(/好感度/g, "··").replace(/延迟/g, "耗时");
 const vvE = t => esc(vvT(t));
-const vvErr = x => x?.code === "quiet_window" ? CP_MSG.quiet_window : x?.status === 423 && x?.code === "locked" ? "默认音色（星野）已锁定，不能删除" : notReady(x) ? "音色接口后台还没上线，再等等哦" : vvT(x?.message || "出错了");
+const vvErr = x => x?.code === "quiet_window" ? CP_MSG.quiet_window : x?.status === 423 && x?.code === "locked" ? "默认音色已锁定，不能删除" : notReady(x) ? "音色接口后台还没上线，再等等哦" : vvT(x?.message || "出错了");
 const vvLangs = a => [].concat(a || []).map(x => VV_LN[x] || String(x)).join(" / ") || "未知";
 const vvNum = n => n == null ? "—" : Number(n) >= 10000 ? (Number(n) / 10000).toFixed(1) + " 万" : String(n);
 const VV_ID_RE = /^[0-9a-f]{32}$/, VV_ALIAS_RE = /^[a-z][a-z0-9_]{1,23}$/;
@@ -4003,7 +4092,7 @@ function vvStop() {
     const b = old.button;
     b.disabled = false;
     b.classList.remove("on", "ready");
-    if (b.lastChild) b.lastChild.textContent = "试听";
+    if (b.lastChild) b.lastChild.textContent = "免费试听";
   }
   if (vvAudio) { vvAudio.onended = vvAudio.onerror = null; vvAudio.pause(); vvAudio = null; }
   if (vvUrl) { URL.revokeObjectURL(vvUrl); vvUrl = null; }
@@ -4043,7 +4132,7 @@ async function vvPlay(btn, key, text) {
         a.src = "/api/fun/voices/preview?" + new URLSearchParams(text ? { id: key, text } : { id: key });
         try { await a.play(); err = null; } catch (e2) { err = e2; } }
       if (stale()) return;
-      if (err) { if (err.name === "NotAllowedError") { vvHold(btn, key, a); return; } vvStop(); toast(VV_DECODE); btn.lastChild.textContent = "试听"; return; }
+      if (err) { if (err.name === "NotAllowedError") { vvHold(btn, key, a); return; } vvStop(); toast(VV_DECODE); btn.lastChild.textContent = "免费试听"; return; }
     }
     vvOn(btn, a);
   } catch (x) { if (!stale()) { vvStop(); toast(x?.status != null ? vvErr(x) : VV_DECODE); } }
@@ -4071,16 +4160,18 @@ async function voicesView(v) {
     <div class="vv-kv"><span>点赞</span><em>${vvNum(x.like_count ?? x.likes)}</em></div>
     <div class="vv-kv"><span>使用次数</span><em>${vvNum(x.use_count ?? x.uses)}</em></div>
     ${x.description ? `<div class="vv-kv"><span>用途说明</span><em>${vvE(x.description)}</em></div>` : ""}
-    <div class="vv-acts"><button class="btn vv-play" data-vvplay="${esc(x.alias)}" title="使用 Fish S3 Pro 免费版试听">${ic("play")}<span>试听</span></button>
+    <div class="vv-acts"><button class="btn vv-play" data-vvplay="${esc(x.alias)}" title="使用 Fish S3 Pro 免费版试听">${ic("play")}<span>免费试听</span></button>
       <a class="btn" href="https://fish.audio/m/${esc(x.id)}" target="_blank" rel="noopener noreferrer">Fish 页面 ↗</a>
       ${isLocked(x) ? "" : `<button class="btn danger" data-vvdel="${esc(x.alias)}">${ic("trash")}<span>删除</span></button>`}</div></div>`;
   const root = paint(v, head + `<div class="vv-page">
-    <div class="hl-tip">ℹ️ 默认音色固定是星野中配（hoshino_zh）。这里添加的都是<b>备用音色，仅在点名时使用，默认音色不变</b>。改完下一条语音就生效。</div>
-    <label class="field vv-tt"><span>试听台词（选填，≤40 字；留空用默认台词）</span><input class="input" id="vvtext" maxlength="40" autocomplete="off" placeholder="老师，今天也要一起偷懒吗？"></label>
-    <p class="muted vv-quota">🔊 试听固定使用 Fish 免费版（s3-pro-free），与 QQ 日常语音分开。相同音色和台词会优先使用缓存，命中缓存不占试听次数。</p>
+    ${voicePreviewPanel(L?.previewRoutes, voices, CAN_COMPANION, vvE)}
+    <div class="section">免费试音色</div>
+    <div class="hl-tip">每张音色卡使用自己的音色。添加备用音色仅供点名使用，不改日常语音和通话的音色设置。</div>
+    <label class="field vv-tt"><span>免费试听台词（选填，最多 40 字，仅用于下方音色卡）</span><input class="input" id="vvtext" maxlength="40" autocomplete="off" placeholder="留空使用示例句"></label>
+    <p class="muted vv-quota">音色卡均用 s3-pro-free。同一音色和台词命中缓存时不占试听次数。</p>
     <div class="section">音色手册（${voices.length}）</div>${sorted.map(card).join("") || `<div class="card empty">手册里还没有音色</div>`}
     <div class="section">搜索 Fish 音色</div>
-    <div class="card"><label class="field"><span>按角色名搜索 Fish 社区</span><input class="input" id="vvq" type="search" maxlength="40" placeholder="比如：星野、Hoshino" autocomplete="off" enterkeyhint="search"></label>
+    <div class="card"><label class="field"><span>按角色名搜索 Fish 社区</span><input class="input" id="vvq" type="search" maxlength="40" placeholder="输入音色名称" autocomplete="off" enterkeyhint="search"></label>
       <label class="field"><span>语言</span><select class="input" id="vvlang">${VV_LANGS.map(([k, t]) => `<option value="${k}">${t}</option>`).join("")}</select></label>
       <button class="btn" data-vvgo style="width:100%">${ic("search")}<span>搜索 Fish 音色</span></button>
       <div id="vvres" aria-live="polite"><p class="muted">输入角色名开始搜索</p></div></div>
@@ -4088,9 +4179,10 @@ async function voicesView(v) {
     <div class="card"><label class="field"><span>fish.audio/m/… 链接或 32 位 id</span><input class="input" id="vvurl" autocomplete="off" inputmode="url" placeholder="https://fish.audio/m/…"></label>
       <button class="btn primary" data-vvurl style="width:100%">${ic("plus")}<span>添加到音色库</span></button></div>
     <details class="card vv-adv" data-vvadv><summary class="vv-advsum">高级</summary><p class="muted">添加和删除时会自动重建，这里只是备用。手改过 voices.json 之后，可以用它按音色库重写「音色手册.md」里的表格（只改表格，其余文字不动）。</p><button class="btn" data-vvregen style="width:100%">重建手册表格</button></details></div>`);
+  bindVoicePreview(root, L?.previewRoutes, { owner: CAN_COMPANION, post: rawReq, confirmDialog, esc: vvE, stopFree: vvStop });
   const tt = () => root.querySelector("#vvtext").value.trim();
   root.addEventListener("error", e => { if (e.target?.matches?.(".vv-cov img")) e.target.remove(); }, true);
-  root.onclick = e => { const p = e.target.closest("[data-vvplay]"), a = e.target.closest("[data-vvadd]"); if (p && !p.disabled) vvPlay(p, p.dataset.vvplay, tt()); if (a) vvAddForm(a.dataset.vvadd); };
+  root.onclick = e => { const p = e.target.closest("[data-vvplay]"), a = e.target.closest("[data-vvadd]"); if (p && !p.disabled) vvPlay(p, p.dataset.vvplay, p.hasAttribute("data-vvfixed") ? L.previewRoutes.sample : tt()); if (a) vvAddForm(a.dataset.vvadd); };
   root.querySelectorAll("[data-vvdel]").forEach(b => b.onclick = async () => {
     const a = b.dataset.vvdel; b.disabled = true;
     try {
@@ -4116,7 +4208,7 @@ async function voicesView(v) {
       <div class="vv-h">${vvCover(x.id, x.title)}<b>${vvE(x.title || "（无名）")}</b>${x.author ? `<small class="muted">by ${vvE(x.author)}</small>` : ""}</div>
       <div class="muted vv-meta">${esc(vvLangs(x.languages))} · 点赞 ${vvNum(x.like_count)} · 使用 ${vvNum(x.use_count)}</div>
       ${x.description ? `<p class="muted vv-desc">${vvE(String(x.description).slice(0, 200))}</p>` : ""}
-      <div class="vv-acts"><button class="btn vv-play" data-vvplay="${esc(x.id)}" title="使用 Fish S3 Pro 免费版试听">${ic("play")}<span>试听</span></button>
+      <div class="vv-acts"><button class="btn vv-play" data-vvplay="${esc(x.id)}" title="使用 Fish S3 Pro 免费版试听">${ic("play")}<span>免费试听</span></button>
         ${have.has(x.id) || x.inLibrary ? `<span class="pill vv-in">已在库里</span>` : `<button class="btn primary" data-vvadd="${esc(x.id)}">${ic("plus")}<span>加入</span></button>`}
         <a class="btn" href="https://fish.audio/m/${esc(x.id)}" target="_blank" rel="noopener noreferrer">fish.audio ↗</a></div></div>`).join("") : `<p class="muted">没搜到，换个名字或语言试试</p>`;
   const search = async () => {
@@ -4133,8 +4225,8 @@ async function voicesView(v) {
 }
 function vvAddForm(id) {
   const close = sheet(`<h2>添加到音色库</h2><p class="muted" style="font-size:14px">Fish id <code class="vv-id">${esc(id)}</code><br><b>仅在点名时使用，默认音色不变。</b></p>
-    <label class="field"><span>别名（英文，2–24 位）</span><input class="input" id="vva-al" maxlength="24" autocomplete="off" autocapitalize="off" placeholder="比如 shiroko_ja"></label>
-    <label class="field"><span>中文叫法（逗号分隔，最多 10 个）</span><input class="input" id="vva-nn" maxlength="200" autocomplete="off" placeholder="比如：白子，日配白子"></label>
+    <label class="field"><span>别名（英文，2–24 位）</span><input class="input" id="vva-al" maxlength="24" autocomplete="off" autocapitalize="off" placeholder="小写字母开头，可含数字和下划线"></label>
+    <label class="field"><span>中文叫法（逗号分隔，最多 10 个）</span><input class="input" id="vva-nn" maxlength="200" autocomplete="off" placeholder="输入一个或多个叫法"></label>
     <label class="field"><span>用途说明（选填，≤120 字）</span><input class="input" id="vva-de" maxlength="120" autocomplete="off"></label>
     <div style="display:flex;gap:10px;margin-top:6px"><button class="btn" data-no style="flex:1">取消</button><button class="btn primary" data-yes style="flex:1">下一步：预览</button></div>`, el => {
     el.querySelector("[data-no]").onclick = () => close();
@@ -4164,6 +4256,8 @@ async function voiceTtsView(v) {
   const d = g.value || {}; let OPT = o.status === "fulfilled" && o.value && typeof o.value === "object" ? o.value : null; const optErr = OPT ? "" : (notReady(o.reason) ? "后台还没开放选项接口" : scrub(o.reason?.message || "未知错误"));
   const K = d.keyPresent === true ? true : d.keyPresent === false ? false : null;
   const daily = d.params?.fish?.model, vr = d.voiceRoute;
+  const normal = d.previewRoutes?.normalModel;
+  const normalLabel = normal === "drama-3" ? "按量计费" : normal === "s3-pro-free" ? "免费合成" : "需核对";
   if (!["s3-pro", "s3-pro-free"].includes(daily) || !["configured", "default", "unsupported"].includes(vr?.source) || vr.previewModel !== "s3-pro-free") {
     const r0 = paint(v, head + `<div class="card empty vt" role="alert">暂时无法核实日常语音模型，已暂停编辑，防止覆盖现有设置。<br><br><button type="button" class="btn" data-vtretry>重新读取</button></div>`);
     r0.querySelector("[data-vtretry]").onclick = () => route(); return;
@@ -4192,7 +4286,9 @@ async function voiceTtsView(v) {
       ${optErr ? `<div class="fun-warn vt-optwarn" role="status">⚠️ <b>选项没加载出来</b><span>${esc(optErr)}。音色列表和情绪标签暂时不可选，其他设置仍可修改。</span><button type="button" class="btn sm" data-vtopt>重新加载选项</button></div>` : ""}
       <div class="section">引擎</div><div class="card form">
         <div class="row" data-vt-daily><div class="grow"><b>QQ 日常语音 · Fish</b><div class="faint fs" data-vt-route-details>${origin} <code class="mono">${esc(daily)}</code>。${routeInfo}</div></div><span class="pill ${daily === "s3-pro-free" && vr.source !== "unsupported" ? "ok" : "warn"}">${vr.source === "unsupported" ? "需核对" : daily === "s3-pro-free" ? "免费版" : "可能计费"}</span></div>
-        <div class="row" data-vt-preview><div class="grow"><b>音色库试听</b><div class="faint fs">固定使用 <code class="mono">${esc(vr.previewModel)}</code>。这里的设置不会切换日常模型或回退方式。</div></div><span class="pill ok">免费版</span></div>
+        <div class="row" data-vt-preview><div class="grow"><b>音色库免费试听</b><div class="faint fs">音色卡固定使用 <code class="mono">${esc(vr.previewModel)}</code>。试听不改日常模型或回退方式。</div></div><span class="pill ok">免费版</span></div>
+        <div class="row" data-vt-normal><div class="grow"><b>普通通话 · Fish</b><div class="faint fs">${normal === "drama-3" ? '合成用 <code class="mono">drama-3</code>，拨打前需确认费用。' : normal === "s3-pro-free" ? '合成用 <code class="mono">s3-pro-free</code>，语音识别仍可能计费。' : '普通通话合成型号待核对。'}低延迟通话走独立实时双工线路。</div></div><span class="pill ${normal === "s3-pro-free" ? "ok" : "warn"}">${normalLabel}</span></div>
+        <div class="row"><div class="grow"><b>同一音色对比</b><div class="faint fs">${F.referenceId !== P0.fish.referenceId ? "音色有未保存的更改，试听仍用已保存的音色。" : !d.previewRoutes?.referenceId ? "请先保存有效音色。" : d.previewRoutes.dailyPaid === true || d.previewRoutes.normalPaid === true ? "使用已保存音色和同一句示例，付费试听逐次确认。" : "音色库当前仅开放免费试听。"}</div></div><a class="btn sm" href="#/voice#voices">去音色库</a></div>
         <div class="row vt-key"><div class="grow"><b>Fish 密钥</b><div class="faint fs">只显示有没有配置，密钥本身不会出现在这里，也不能在这里填</div></div><span class="pill ${K === true ? "ok" : K === false ? "warn" : ""}" data-vtkey="${K}">${K === true ? "已配置" : K === false ? "未配置" : "未知"}</span></div>
         ${libDef && typeof libDef.id === "string" && typeof F.referenceId === "string" && F.referenceId && libDef.id.toLowerCase() !== F.referenceId.toLowerCase() ? `<div class="hl-need" role="status" data-vtdefmis>⚠️ 默认音色和音色库标记的默认不一致<span class="faint fs" style="display:block">这里填的是 <code class="mono">${esc(F.referenceId)}</code>，音色库标记的默认是 ${vvE(libDef.title || libDef.alias || "")}（<code class="mono">${esc(libDef.id)}</code>）。不会自动改，也不影响保存。</span></div>` : ""}
         ${K === false ? `<div class="hl-need" role="status">⚠️ Fish 密钥未配置，无法合成新语音或生成新试听。</div>` : ""}
@@ -4697,7 +4793,7 @@ function taskIndex(){
    ["models#catalog","模型列表","model","模型与用量 · 查看可用模型和上游型号","测试模型 上游 可用模型"],
    ["models#manage","模型管理","tune","模型与用量 · 默认模型、登录账号和备用顺序","切换默认模型 备用模型 回退渠道 全局模型 添加账号 订阅登录 模型登录 更换密钥 API 密钥 授权"],
    ["models#accounts","账号与凭据","lock","模型与用量 · 登录状态和连通测试","凭据管理 凭证 oauth 账号测试 渠道测试 凭据与测试"],
-   ["persona#conversation-lab","拟人化实验室","sparkle","性格与对话 · 聊天实验室的行为、关系和最近触发","聊天实验室 行为概率 QQ 聊天实验"],
+   ["persona#conversation-lab","拟人化实验室","sparkle","性格与对话 · 聊天实验室的行为、关系和最近触发","聊天实验室 行为概率 QQ 聊天实验 拟人化试聊 试一下 预演"],
    ["persona#conversation-lab/groups","实验室选群","group","性格与对话 › 拟人化实验室 · QQ 群聊","群聊生效 群聊范围 开启群聊 选群"],
    ["persona#humanlike/c2c","私聊陪伴","user","性格与对话 › 拟人化 · 私聊总开关与子项","主人私聊"],
    ["persona#humanlike/c2cMerge","连发合并","chat","拟人化 › 私聊陪伴 · 一起回复连续发来的消息","私聊合并 连发消息"],
@@ -4715,7 +4811,7 @@ function taskIndex(){
    ["persona#tech","技术模式","bolt","性格与对话 · 回复策略和关键词","技术回复 遇到代码 暂停玩梗"],
    ["voice#tts/voice","切换音色","voice","语音与音色 › 语音合成 · QQ 和电话的共用音色","换声音 默认音色 reference_id fish 语音模型"],
    ["voice#rules","QQ 发语音规则","voice","语音与音色 · 发送概率、每日上限、按群调整","语音频率 静音免打扰 语音开关"],
-   ["groups#overview","各群一览","group","群聊 · 按群查看语音、表情、拟人化和群报","群设置 分群 单群设置 这群"],
+   ["groups#overview","各群一览","group","群聊 · 按群查看语音、表情、拟人化和群报","群设置 分群 单群设置 这群 群场景 群聊场景预设 熟人群 仅点名 夜间安静 临时安静"],
    ["groups#digest","群报与投递","digest","群聊 · 定时生成、自动投递和发送记录","群日报 自动发群 群报时间 投递开关"],
    ["links","渠道与线路","channel","QQ 连接和双向延迟","探测端 本机 可达性 探测 网络"],
    ["links#history","24 小时历史","pulse","渠道与线路 · 双向历史采样","连通性 延迟历史"],
@@ -4726,6 +4822,7 @@ function taskIndex(){
    ["companion","星野电话","mic","普通通话或低延迟通话","打电话 语音通话 实时通话 通话模式"],
    ["companion/selfie","角色自拍","image","星野日常 · 选择场景、穿搭和构图","拍照 自拍"],
    ["companion/album","私人相册","heart","星野日常 · 翻看与收藏自拍","照片 收藏"],
+   ["nook/letters","每周来信","book","星野的小窝 · 选日记、收藏照和新观点成信","信箱 周报 来信 照片"],
    ["sky","记忆星空","sparkle","记忆 · 按话题、人物和来源翻阅","星图"],
    ["sky/opinions","独立观点","heart","性格与对话 · 查看观点和偏好变化","喜好 想法"]
   ])add(...row);
@@ -4997,9 +5094,9 @@ async function stkLib(v, tabs) {
   const rk = (d.ranking || []).filter(r => r && r.file && (r.uses || 0) > 0);
   const since = d.since ? fmtTime(d.since) : "上线那一刻";
   const root = paint(v, top("表情库", `${items.length} 张`, `<button class="iconbtn" data-x="imp" aria-label="导入表情">${ic("plus")}</button>`) + tabs + `
-    <div class="faint" style="font-size:12.5px;margin:0 0 12px">使用次数从 ${esc(since)}（上线）开始累计，每 10 分钟统计一次${d.lastScan ? " · 上次统计 " + fmtTime(d.lastScan) : ""}</div>
+    <div class="faint" style="font-size:12.5px;margin:0 0 12px">使用次数从 ${esc(since)}（上线）开始累计，每 10 分钟统计一次${d.lastScan ? " · 上次统计 " + fmtTime(d.lastScan) : ""}${hbLogSummary(d)}</div>
     <div class="section">最常用 <span class="faint" style="font-weight:400">自 ${esc(since)} 起</span></div>
-    ${rk.length ? `<div class="list">${rk.slice(0, 10).map((r, i) => `<div class="row ${r.missing ? "stk-miss" : ""}"><span class="rk">${i + 1}</span>${r.missing ? `<span class="stk-s ph" aria-hidden="true">🫥</span>` : `<button type="button" class="stk-s" data-full="${esc(api.stickerImage(r.file))}" aria-label="${esc(r.emotion || r.file)}"><img src="${esc(api.stickerImage(r.file))}" alt="" loading="lazy"></button>`}<div class="grow"><div class="t">${esc(r.emotion || r.file)}${r.missing ? ` <span class="pill">已不在库里</span>` : ""}</div><div class="d">${Object.entries(r.byVia || {}).filter(([, n]) => n).map(([k, n]) => `${VIA[k] || k} ${n}`).join(" · ") || "&nbsp;"}</div></div><div class="r tnum"><b>${r.uses ?? 0}</b> 次</div></div>`).join("")}</div>` : `<div class="card empty">上线以来还没用过表情</div>`}
+    ${rk.length ? `<div class="list">${rk.slice(0, 10).map((r, i) => `<div class="row ${r.missing ? "stk-miss" : ""}"><span class="rk">${i + 1}</span>${r.missing ? `<span class="stk-s ph" aria-hidden="true">🫥</span>` : `<button type="button" class="stk-s" data-full="${esc(api.stickerImage(r.file))}" aria-label="${esc(r.emotion || r.file)}"><img src="${esc(api.stickerImage(r.file))}" alt="" loading="lazy"></button>`}<div class="grow"><div class="t">${esc(r.emotion || r.file)}${r.missing ? ` <span class="pill">已不在库里</span>` : ""}</div><div class="d">${Object.entries(r.byVia || {}).filter(([, n]) => n).map(([k, n]) => `${VIA[k] || k} ${n}`).join(" · ") || "&nbsp;"}</div></div><div class="r tnum"><b>${r.uses ?? 0}</b> 次</div></div>`).join("")}</div>` : `<div class="card empty">${d.logSource && !d.logSource.complete?"现有记录不足，无法确认表情使用次数":"当前统计范围内没有表情使用记录"}</div>`}
     <div class="section">全部表情 <span class="faint" style="font-weight:400">点一张可以换分类或挪走</span></div>
     ${items.length ? `<div class="stk-grid">${items.map(x => `<button type="button" class="stk" data-stk="${esc(x.file)}" aria-label="${esc(x.emotion || x.file)}"><img src="${esc(api.stickerImage(x.file))}" alt="" loading="lazy"><span>${esc(x.emotion || "")}${x.uses ? ` · ${x.uses}` : ""}</span></button>`).join("")}</div>` : `<div class="card empty"><b>😺</b>表情库是空的，点右上角 ＋ 导入几张吧</div>`}`);
   root.addEventListener("click", e => {
@@ -5424,7 +5521,7 @@ document.addEventListener("keydown", e => {
 
 // ---- 6 PWA ----
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
-  addEventListener("load", () => navigator.serviceWorker.register("/sw.js?v=2026.12.26").catch(() => {}));
+  addEventListener("load", () => navigator.serviceWorker.register("/sw.js?v=2026.12.27").catch(() => {}));
 }
 
 
@@ -5514,6 +5611,13 @@ const cpRaw = e => esc(scrub(e?.message || "未知错误"));
 
 // ---- 1 记忆 › 语义搜索 ----
 const CP_MSCACHE = new Map();
+function memoryLookup(body) {
+  if (hidden("sky")) return cpMemSearch(body);
+  return mountMemoryLookup(body,{
+    draft:memoryTrail.page("lookup",history.state?.i), keyword:memSearch.keyword,
+    semantic:cpMemSearch, esc, fmtTime
+  });
+}
 async function cpMemSearch(body) {
   await ensureFeatures().catch(() => {});
   let scopes = [], scopeErr = null, status = null, statusErr = null;
@@ -5543,7 +5647,7 @@ async function cpMemSearch(body) {
     return `（没起名） …${tail}`;
   };
   body.innerHTML = `<div class="cpx" data-cp="memsearch">${statusLine()}<form class="cp-ms" role="search" novalidate>
-    <label class="field"><span>想找什么</span><input class="input" id="cp-q" type="search" enterkeyhint="search" autocomplete="off" placeholder="比如：芙芙喜欢吃什么" maxlength="500" ${searchable ? "" : "disabled"}></label>
+    <label class="field"><span>想找什么</span><input class="input" id="cp-q" type="search" enterkeyhint="search" autocomplete="off" placeholder="比如：最近推荐过哪些书" maxlength="500" ${searchable ? "" : "disabled"}></label>
     <div class="cp-row"><label class="field cp-grow"><span>查谁的记忆</span><select class="select" id="cp-scope" ${searchable ? "" : "disabled"}>${scopeOpts}</select></label>
     <label class="field"><span>相关度</span><select class="select" id="cp-min" ${searchable ? "" : "disabled"}><option value="0.3">宽一点</option><option value="0.5" selected>一般</option><option value="0.7">严一点</option></select></label></div>
     <button type="submit" class="btn primary cp-go" id="cp-go" ${searchable ? "" : "disabled"}>搜索</button>
@@ -5564,7 +5668,7 @@ async function cpMemSearch(body) {
     const scope = sc.value, key = JSON.stringify([text, scope, mn.value]), hit = CP_MSCACHE.get(key);
     if (hit && Date.now() - hit.at < 30000) return draw(hit.r, scope, true);
     go.disabled = true; go.textContent = "搜索中…"; out.innerHTML = `<div class="skel" style="height:72px"></div><div class="skel" style="height:72px;margin-top:8px"></div>`;
-    try { const r = await memSearch.search({ q: text, scope, minScore: +mn.value, limit: 20 }); CP_MSCACHE.set(key, { at: Date.now(), r }); draw(r, scope); }
+    try { const r = await memSearch.search({ q: text, scope, minScore: +mn.value, limit: 20 }); if (!f.isConnected) return; CP_MSCACHE.set(key, { at: Date.now(), r }); draw(r, scope); }
     catch (e) {
       if (e.status === 401) return;
       if (e.code === "user_required") {
@@ -5981,7 +6085,7 @@ function v3ResolveLab(owner,body,nav) {
 }
 async function v3ConversationLab(body) {
   const owner=V3;
-  const { mountConversationLab } = await import("./conversation-lab.js?v=2026.12.26");
+  const { mountConversationLab } = await import("./conversation-lab.js?v=2026.12.27");
   if (owner!==V3||!body.isConnected)return;
   const onReady=()=>{
     if(owner!==V3||!body.isConnected)return;
@@ -6009,9 +6113,9 @@ const V3T = [
     ["rules", "发语音规则", { fn: v3VoiceRules }, "概率、冷却、上限、静默、按群"], ["tts", "语音合成", { fn: b => voiceTtsView(b) }, "Fish 合成、音色、情绪标记"], ["voices", "音色库", { fn: b => voicesView(b) }, "试听、添加、删除、维护"]]],
   ["stickers", "表情", "smile", "表情库 · 生成 · 参数 · 形象与分类", [
     ["list", "表情库", { v: "stickers", s: "" }, ""], ["gen", "生成", { v: "stickers", s: "gen" }, ""], ["params", "发表情参数", { v: "stickers", s: "params" }, "概率、冷却、按群"], ["manifest", "形象与分类", { v: "stickers", s: "manifest" }, ""], ["trash", "回收目录", { v: "stickers", s: "trash" }, ""]]],
-  ["memory", "记忆", "brain", "按人看 · 语义搜索 · 记错的 · 文件 · 备份", [
+  ["memory", "记忆", "brain", "按人看 · 搜索记忆库 · 记错的 · 文件 · 备份", [
     ["sky", "记忆星空", { fn: b => skyLink(b) }, "按话题、人物和来源翻阅"],
-    ["people", "按人看", { v: "memory", s: "" }, ""], ["search", "语义搜索", { fn: b => cpMemSearch(b) }, "用一句话找记忆 · 点了才查"], ["flags", "记错的", { v: "memory", s: "flags" }, ""], ["files", "记忆文件", { v: "memory", s: "files" }, "只能看"], ["backups", "删除备份", { v: "memory", s: "backups" }, ""]]],
+    ["people", "按人看", { v: "memory", s: "" }, ""], ["search", "搜索记忆库", { fn: b => memoryLookup(b) }, "关键词 · 语义搜索"], ["flags", "记错的", { v: "memory", s: "flags" }, ""], ["files", "记忆文件", { v: "memory", s: "files" }, "只能看"], ["backups", "删除备份", { v: "memory", s: "backups" }, ""]]],
   ["groups", "群聊", "group", "按群设置、群报与互动统计", [
     ["digest", "群报与投递", { v: "digest", s: "" }, "定时生成、发送范围与最近投递"], ["stats", "互动统计", { v: "interactions", s: "" }, ""], ["overview", "各群一览", { fn: v4Overview }, "点群内的标签，直接调整对应设置"]]],
   ["abilities", "能力与任务", "plug", "插件与技能 · 插件中心 · 工具 · 定时任务", [
@@ -6184,7 +6288,7 @@ const v3put = (k, o) => { try { sessionStorage.setItem("v3st:" + k, JSON.stringi
 let V3 = null; // 当前主题页 { k, el, rendered:Set, lastSec }
 let v3hist = +(history.state?.i || 0), v3dir = 0;
 const v3stamp = () => { const i = history.state?.i; if (i == null) { const n = (+sessionStorage.getItem("v3i") || 0) + 1; sessionStorage.setItem("v3i", n); history.replaceState({ ...(history.state || {}), i: n }, ""); v3dir = 1; v3hist = n; } else { v3dir = i < v3hist ? -1 : i > v3hist ? 1 : 0; v3hist = i; } };
-const v3dirty=()=>!!document.querySelector('#view .savebar:not([hidden]),#view .v3page[data-t="persona"] [aria-invalid="true"]');
+const v3dirty=()=>!!document.querySelector('#view [data-letter-dirty],#view .savebar:not([hidden]),#view .v3page[data-t="persona"] [aria-invalid="true"]');
 addEventListener("beforeunload",event=>{
   if(V3?.k!=="persona"||!V3.el.isConnected)return;
   if(!v3dirty()&&![...document.querySelectorAll("[data-v3sheet]")].some(s=>s._v3dirty?.()))return;
@@ -6217,6 +6321,7 @@ async function v3renderSec(T, s, body) {
   if(s.id==="config"&&body.querySelector("#cfg-hit")&&owner.nav?.id===s.id)owner.nav.sub="#cfg-hit";
   v3tidy(body, T.k, s.id);
   if ((owner.nav?.sub||owner.nav?.lab) && owner.pin===s.id && owner.nav?.id===s.id) owner.nav.align?.("auto");
+  if (T.k==="memory" && s.id==="search") return;
   const q = st.q?.[s.id]; const inp = body.querySelector('input[type="search"]'); if (q && inp && !inp.value) { inp.value = q; inp.dispatchEvent(new Event("input", { bubbles: true })); }
 }
 // 去掉旧页面自带的标题栏和分页条；长列表只显示前几条
@@ -6313,7 +6418,8 @@ async function v3topic(T, sec, opts = {}) {
     tray.className="pending-persona";tray.dataset.personaPending="";tray.hidden=true;tray.setAttribute("aria-live","polite");
     el.querySelector(".v3head").append(tray);
     watchPersonaDrafts(el,v,T);
-    xy.personaBoard(el,{api,read:rawReq,confirm:confirmDialog,notify:toast,dirty:v3dirty,jump:(id,sub)=>v3goSec(id,true,sub),changed:reloadSection});
+    installRehearsal(el,{request:rawReq,sheet,jump:(id,sub)=>v3goSec(id,true,sub)});
+    xy.personaBoard(el,{api,sceneButton:groupScenes.button,bindScenes:groupScenes.bind,read:rawReq,confirm:confirmDialog,notify:toast,dirty:v3dirty,jump:(id,sub)=>v3goSec(id,true,sub),changed:reloadSection});
     // Only read-only summaries. Never replace an editable section or its draft here.
     el.addEventListener("xy-settings-saved",()=>{
       if(V3?.el!==el || !el.isConnected)return;
@@ -6525,7 +6631,7 @@ async function v4Proactive(body) {
   ro.addEventListener("toggle", async () => { if (!ro.open || done) return; done = true; const host = ro.querySelector(".v4rob"); try { await OLDV.behavior(host); host.querySelectorAll("header.top").forEach(x => x.remove()); } catch (x) { if (x.status === 401) throw x; done = false; host.innerHTML = `<div class="faint">没读出来：${esc(scrub(x.message || ""))}</div>`; } });
   await OLDV.humanlike(body.querySelector(".v4pa"), "only:proactive");
 }
-// 分区：群 › 各群一览（只读，不发任何 POST）
+// 分区：群 › 各群一览。概览仅做读取，场景由独立面板预览、确认和保存。
 async function v4Overview(body) {
   const ticket = (body._groupRead || 0) + 1; body._groupRead = ticket;
   const [sp, hl, dg, ss, lab] = await Promise.all([api.stickerParams().catch(()=>null),api.hlGet().catch(()=>null),api.digestSettings().catch(()=>null),api.sessions().catch(()=>null),rawReq("GET","/api/fun/conversation-lab").catch(()=>null)]);
@@ -6573,7 +6679,7 @@ async function v4Overview(body) {
     const voiceMode = !V && !missing.includes("语音") ? "模型决定" : V?.enabled===false && (vc?vc.enabled!==false:V.defaultEnabled===true)?"已暂停":"";
     const stickerMode = P?.enabled===false && (sc?sc.enabled!==false:P.defaultEnabled===true)?"已暂停":"";
     const digestMode = !groupSettings?"":dc===null?"多个会话":!dc?"未列出":!dg.enabled&&dc.enabled?"已暂停":"";
-    return `<div class="v4grow" data-overview-group="${k}" tabindex="-1"><div class="v4gn"><b>${esc(nm)}</b><span class="faint mono fs">${esc(shortId(k.slice(6)))}</span></div><div class="v4tags">
+    return `<div class="v4grow" data-overview-group="${k}" tabindex="-1"><div class="v4gn"><b>${esc(nm)}</b><span class="faint mono fs">${esc(shortId(k.slice(6)))}</span>${groupScenes.button(k)}</div><div class="v4tags">
       ${tag(vOn,"语音","#/voice#rules","发语音规则 › 按群",voiceMode)}
       ${tag(sOn,"表情","#/stickers#params","发表情参数 › 按群",stickerMode)}
       ${tag(group.basicOn,"常规拟人化","#/persona#humanlike","常规拟人化 › 按群设置",group.basicWord)}
@@ -6582,7 +6688,8 @@ async function v4Overview(body) {
     </div>${delivery?`<div class="dg-last">群报 · ${delivery}</div>`:""}</div>`;
   }).join("");
   const message=missing.length?`<p class="dg-feedback" role="status">${esc(missing.join("、"))}暂时读不到，相关状态未知。${!Array.isArray(ss?.sessions)?"群列表可能不完整。":""}</p>`:"";
-  body.innerHTML=`<div class="view"><div class="dg-toolbar"><span class="faint fs v4note">点标签查看本群设置。实验室需单独选群，群报显示定时生成状态。</span><button type="button" class="btn sm" data-groups-refresh>刷新状态</button></div>${message}${rows?`<div class="card v4glist">${rows}</div>`:`<div class="card empty">${missing.length?"暂时读不到群列表":"还没有群会话"}</div>`}</div>`;
+  body.innerHTML=`<div class="view"><div class="dg-toolbar"><span class="faint fs v4note">点「群场景」调整回复方式和安静时段。实验室需单独选群，群报显示定时生成状态。</span><button type="button" class="btn sm" data-groups-refresh>刷新状态</button></div>${message}${rows?`<div class="card v4glist">${rows}</div>`:`<div class="card empty">${missing.length?"暂时读不到群列表":"还没有群会话"}</div>`}</div>`;
+  groupScenes.bind(body);
   body.querySelector("[data-groups-refresh]").onclick=e=>{e.currentTarget.disabled=true;void v4Overview(body);};
 }
 // 分区：玩梗（只预留，不发任何新字段）

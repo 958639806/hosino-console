@@ -1,5 +1,5 @@
-import { ic } from "./icons.js?v=2026.12.26";
-import { drawPortrait } from "./nook-cat.js?v=2026.12.26";
+import { ic } from "./icons.js?v=2026.12.27";
+import { drawPortrait } from "./nook-cat.js?v=2026.12.27";
 
 const endpoint = "/api/fun/conversation-lab";
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -51,7 +51,7 @@ const categories = [
 ];
 const categoryOf = key => categories.findIndex(([,items])=>items.includes(key));
 const keys = Object.keys(features);
-import { labEligibility } from "./rd/life.js?v=2026.12.26";
+import { labEligibility } from "./rd/life.js?v=2026.12.27";
 export { labEligibility };
 const groupOnly = new Set(["selective","audience"]);
 const configured = f => f.enabled && f.probability>0;
@@ -134,6 +134,7 @@ function preview(settings,key) {
     <div class="ql-caption"><b>${ic("sparkle")}${item.title}</b><span>本地例句 · 不发到 QQ</span></div>
     ${bubbles}</div>
     <p class="ql-tip">${item.tip}</p><p class="ql-availability" data-availability></p>
+    <button type="button" class="ql-try-line" data-rehearse="feature" data-trial-feature="${key}">${ic("play")}用这条例句试一下</button>
     <div class="ql-rate">${field("probability","触发概率",0,100,"%",f.probability)}
       <input data-rate type="range" min="0" max="100" step="1" value="${esc(f.probability)}" aria-label="拖动调整触发概率">
     </div>
@@ -300,6 +301,12 @@ export async function mountConversationLab(body, {request, toast, confirmDialog,
     sync();
   };
   root._syncLabSnapshot=syncSnapshot;
+  // Read only the editor's accepted settings. Do not publish profiles or observed messages.
+  root.dataset.trialEditor="lab";
+  root._trialDraft=()=>data && draft ? {
+    lab:draft, before:data.settings, revision:data.revision, name:"拟人化实验室",
+    busy, stale, invalid:!!q('[data-field][aria-invalid="true"]')
+  } : null;
   const flushSnapshot=()=>{
     if (pendingSnapshot===undefined || busy || !data) return;
     const next=pendingSnapshot;pendingSnapshot=undefined;syncSnapshot(next);
@@ -390,6 +397,7 @@ export async function mountConversationLab(body, {request, toast, confirmDialog,
         <div class="ql-master"><div class="ql-grow"><h3>QQ 聊天实验</h3><p data-summary></p></div>${toggle("enabled","实验室总开关",draft.enabled)}</div>
         <div data-eligibility class="ql-eligibility" role="status"><b data-count></b><b data-available></b><span data-reason></span></div>
         ${runtime(data)}
+        <button type="button" class="pr-launch ql-try" data-rehearse="lab">${ic("play")}试一下<span>对比已保存和草稿</span></button>
       </header>
       <div class="ql-scope"><div>${ic("user")}<div class="ql-grow"><b>主人私聊</b><small data-private-detail></small></div>${toggle("private","主人私聊",draft.private)}</div>
         <button type="button" data-ql="groups">${ic("group")}<div class="ql-grow"><b>QQ 群聊</b><small data-groups></small><small data-group-detail></small></div>${ic("chev")}</button></div>
@@ -569,6 +577,7 @@ export async function mountConversationLab(body, {request, toast, confirmDialog,
   root.onclick=async e=>{
     const b=e.target.closest("button"); if (!b || busy || b.disabled) return;
     const {feature, switch:sw, person, pane, category, ql:action}=b.dataset;
+    if (b.hasAttribute("data-rehearse")) return;
     if (action==="retry") return start();
     if (action==="revert") {
       if(!stale)return adopt(data);

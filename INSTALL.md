@@ -7,22 +7,28 @@
 - Python 3 / systemd / voice CLI / ffmpeg 等是特定管理功能的可选宿主依赖；缺失时不会变成虚假成功。
 - 本包不安装、修改或重启网关/xray，不包含网关证书或设备配对实验。
 
-已有安装请先看[本版升级清单](docs/UPGRADE-2026.12.27.md)。网页、网关、语音和采样端分别升级，按需选择。
+已有安装请先看[本版升级清单](docs/UPGRADE-2026.12.28.md)。网页、网关、语音和采样端分别升级，按需选择。
 
 ## 完整安装包
 
-下载发布页的 `hosino-console-v2026.12.27.tar.gz`（或 ZIP）与 `SHA256SUMS`，校验后解包。
+下载发布页的 `hosino-console-v2026.12.28.tar.gz`（或 ZIP）与 `SHA256SUMS`，校验后解包。
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf hosino-console-v2026.12.27.tar.gz
-cd hosino-console-v2026.12.27
+tar -xzf hosino-console-v2026.12.28.tar.gz
+cd hosino-console-v2026.12.28
 npm ci --omit=dev
 node scripts/verify-patches.mjs
 node scripts/version-assets.mjs --check
 ```
 
 安装时保留完整的运行模块、`public/`、`package.json` 和 `package-lock.json`。需要联动网关时，先通过 [依赖与补丁索引](patches/DEPENDENCIES.md) 核对组件版本、补丁适用范围和应用顺序。
+
+### 升级回复计时
+
+网页与后端请使用同一版。只升级控制台即可避免在来信重复或会话信息冲突时把计时关联到错误回复。需要查看主任务准备、原生交接或上游首字时，先按[回复计时说明](patches/qq-reply-timing-2026.12.3/README.md)核对可用的审计和日志。已能产生兼容记录的网关无需重复安装补丁。
+
+网页服务重启会让内存中的登录会话失效。请在空闲时更新，保留原服务环境、私有配置、证书与运行数据。不要将补丁包直接覆盖到网关程序目录。
 
 ### 升级主动搭话与群场景
 

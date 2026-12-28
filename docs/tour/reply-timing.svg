@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="514" viewBox="0 0 1060 514" role="img" aria-labelledby="title desc">
+  <title id="title">群聊回复过程 · 发送确认用了 5.1 秒</title>
+  <desc id="desc">这是合成数据。收件到任务启动 0.9 秒，启动到上游首字 3 秒，首字到 QQ 插件收到首段为 0.1 秒，再到首次发送确认 1.1 秒。首字前的四项分别为 1.05、0.15、0.45 和 1.35 秒。</desc>
+  <defs>
+    <clipPath id="track"><rect x="54" y="233" width="952" height="18" rx="9"/></clipPath>
+    <style>
+      text{font-family:system-ui,"Noto Sans CJK SC","Microsoft YaHei",sans-serif;fill:#2b2830;font-variant-numeric:tabular-nums}
+      .head{font-size:30px;font-weight:700}.lab{font-size:19px;font-weight:600}.s{font-size:17px;fill:#635b60}.value{font-size:21px;font-weight:650}
+      .note{font-size:18px;fill:#325b56}.stamp{font-size:20px;font-weight:600;fill:#903155}.hint{fill:#8d3154;font-size:19px;font-weight:650}
+    </style>
+  </defs>
+  <rect width="1060" height="514" rx="24" fill="#faf7f3"/>
+  <text x="38" y="51" class="head">回复过程</text>
+  <text x="1022" y="48" text-anchor="end" class="s">QQ 群聊　/　演示数据</text>
+  <path d="M70 116H990" fill="none" stroke="#ded6d0" stroke-width="3"/>
+  <path d="M277 116H556" stroke="#b94668" stroke-width="4"/>
+  <g fill="#fff" stroke="#75686c" stroke-width="3">
+    <circle cx="70" cy="116" r="6"/><circle cx="277" cy="116" r="7" stroke="#b94668"/><circle cx="556" cy="116" r="7" stroke="#b94668"/><circle cx="764" cy="116" r="6"/><circle cx="990" cy="116" r="6"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="70" y="95" class="s">收件</text><text x="277" y="95" class="s">主任务启动</text><text x="556" y="95" class="s">上游首字</text><text x="764" y="95" class="s">QQ 插件首段</text><text x="1004" y="95" class="s" text-anchor="end">发送确认</text>
+    <text x="70" y="150" class="value">0 秒</text><text x="277" y="150" class="stamp">0.9 秒</text><text x="556" y="150" class="stamp">3.9 秒</text><text x="764" y="150" class="value">4 秒</text><text x="990" y="150" class="value">5.1 秒</text>
+  </g>
+  <rect x="30" y="175" width="1000" height="308" rx="17" fill="#fff" stroke="#e7dfd7"/>
+  <text x="54" y="214" class="value">主任务启动 → 上游首字</text><text x="1006" y="214" class="stamp" text-anchor="end">3 秒</text>
+  <g clip-path="url(#track)">
+    <rect x="54" y="233" width="333.2" height="18" fill="#b74468"/>
+    <rect x="387.2" y="233" width="47.6" height="18" fill="#d89838"/>
+    <rect x="434.8" y="233" width="142.8" height="18" fill="#8275bd"/>
+    <rect x="577.6" y="233" width="428.4" height="18" fill="#23776d"/>
+  </g>
+  <g class="lab">
+    <rect x="54" y="286" width="12" height="12" rx="3" fill="#b74468"/><text x="80" y="299">启动 → 中继收件</text>
+    <rect x="54" y="326" width="12" height="12" rx="3" fill="#d89838"/><text x="80" y="339">中继收件 → 开始发送</text>
+    <rect x="54" y="366" width="12" height="12" rx="3" fill="#8275bd"/><text x="80" y="379">开始发送 → 首个事件</text>
+    <rect x="54" y="406" width="12" height="12" rx="3" fill="#23776d"/><text x="80" y="419">首个事件 → 上游首字</text>
+  </g>
+  <g text-anchor="end" class="value">
+    <text x="506" y="299">1.05 秒</text><text x="506" y="339">150 毫秒</text><text x="506" y="379">450 毫秒</text><text x="506" y="419">1.35 秒</text>
+  </g>
+  <rect x="558" y="277" width="448" height="148" rx="12" fill="#edf5f1"/>
+  <text x="582" y="311" class="value" style="fill:#1a6457">等首个事件之后的正文最久</text>
+  <text x="582" y="345" class="note">1.35 秒，占首字前四段总时长的 45%。</text>
+  <text x="582" y="380" class="note">首个事件可能只有状态信息。</text>
+  <text x="582" y="407" class="note">等到非空正文，才记为上游首字。</text>
+  <text x="55" y="462" class="s">首字到 QQ 插件首段另用 100 毫秒，随后再过 1.1 秒收到平台的发送确认。</text>
+</svg>

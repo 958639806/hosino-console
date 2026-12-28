@@ -44,7 +44,8 @@ import { createCompanionService } from "./companion-service.mjs";
 import { createVoicePreview } from "./voice-preview.mjs";
 import { makeAsr } from "./asr-mimo.mjs"; // HOSINO-ASR-MIMO v2
 import { createQqAvatars } from "./qq-avatar.mjs";
-import { createQqReplyTiming, qqDeliveryFromLogs } from "./qq-reply-timing.mjs";
+import { createQqReplyTiming, qqDeliveryFromLogs, qqHistoryScope } from "./qq-reply-timing.mjs";
+import { createQqHostPhases } from "./qq-host-phases.mjs";
 import { createConsoleLogs } from "./console-logs.mjs";
 import { messageUsage } from "./message-usage.mjs";
 import { estimateRecord as traceEstimateRecord } from "./usage-pricing.mjs";
@@ -200,10 +201,25 @@ function readHistory(key, req) {
 function buildHistory(raw, sess) {
   return formatHistory(raw, sess, historyWindows.project(raw));
 }
-function formatHistory(raw, sess, view) {
-  const qq = /:qqbot:/.test(raw.sessionKey || "") || sess?.deliveryContext?.channel === "qqbot" || sess?.lastChannel === "qqbot";
+function formatHistory(raw, sess, view, key = raw.sessionKey || sess?.key) {
+  const qq = /:qqbot:/i.test(key) || [sess?.deliveryContext?.channel, sess?.delivery?.context?.channel, sess?.channel, sess?.lastChannel]
+    .some(c => typeof c === "string" && c.toLowerCase() === "qqbot");
   const log = qq ? sendOkIds() : null;
   const { out, trigs, deliveryMeta, inputs } = view;
+  // inputs already counts genuine inbound turns before paging. Gateway IDs
+  // occupy a separate namespace and can also repeat on omitted tool rows.
+  const duplicates = new Set();
+  if (qq) {
+    const ids = new Set();
+    for (const row of raw.messages || []) {
+      const id = row?.__openclaw?.id;
+      if (typeof id !== "string" && !Number.isSafeInteger(id)) continue;
+      const value = String(id);
+      if (ids.has(value)) duplicates.add(value);
+      ids.add(value);
+    }
+  }
+  const changed = raw.sessionId && sess?.sessionId && raw.sessionId !== sess.sessionId;
   // 投递判定
   const turns = new Map(); for (const e of out) if (e.role === "assistant") { (turns.get(e.turnId) || turns.set(e.turnId, []).get(e.turnId)).push(e); }
   const trigOf = trigs;
@@ -216,22 +232,29 @@ function formatHistory(raw, sess, view) {
     for (const e of list) {
       const t = textOf(e).trim(); const set = (d, r, c) => { e.delivery = d; e.deliveryReason = r; e.deliveryConfidence = c; };
       if (!t) { e.delivery = null; continue; }               // 纯工具调用消息，无可投递文本
+      if (qq && (changed || inputs.get(runId) > 1 || (e.id != null && duplicates.has(String(e.id))))) {
+        e.turnConflict = true;
+        set("unknown", "no-send-ok-log", "low");
+        continue;
+      }
       if (e.model === "delivery-mirror") { /not confirmed/i.test(t) ? set("unknown", "mirror-unconfirmed", "low") : set("sent", "delivery-mirror", "high"); continue; }
       if (!qq) { set("silent", "no-channel", "high"); continue; }
       if (/^(NO_REPLY|HEARTBEAT_OK|No response requested\.?)$/i.test(t)) { set("silent", "silent-token", "high"); continue; }
       if (silentTurns.has(tid)) { set("silent", "stay_silent", "high"); continue; }
-      if (!tr) { /^Cache keepalive only/.test(trigText) ? set("silent", "keepalive", "high") : set("unknown", "non-channel-trigger", "low"); continue; }
+      if (!tr || trig.role !== "user") { /^Cache keepalive only/.test(trigText) ? set("silent", "keepalive", "high") : set("unknown", "non-channel-trigger", "low"); continue; }
       if (e !== final) { set("unknown", "intermediate-text", "low"); continue; }
       const replyMeta = deliveryMeta.get(e);
-      if (inputs.get(runId) > 1) { set("unknown", "no-send-ok-log", "low"); continue; }
-      const evidence = runId ? log.lookup(trig, raw.sessionKey || sess?.key, sess, replyMeta) : null;
+      const evidence = log.lookup(trig, key, sess, replyMeta);
+      if (evidence === "conflict") e.turnConflict = true;
       if (evidence === "sent" && texts.length === 1) { set("sent", "qq-send-ok", "high"); continue; }
-      if (evidence) { set("unknown", "no-send-ok-log", "low"); continue; }
+      if (evidence || texts.length !== 1) { set("unknown", "no-send-ok-log", "low"); continue; }
       set("sent", "final-reply-inferred", "medium");
     }
   }
   for (const e of out) if (e.role === "custom" && e.kind === "run-failed-before-reply") { e.delivery = "silent"; e.deliveryReason = "run-failed"; e.deliveryConfidence = "high"; }
-  return { sessionKey: raw.sessionKey, channel: qq ? "qqbot" : null, sendLogFrom: log?.from || null, hasMore: raw.hasMore, totalMessages: raw.totalMessages, messages: out };
+  return { sessionKey: raw.sessionKey || key, channel: qq ? "qqbot" : null,
+    sendLogFrom: qq && qqHistoryScope(key, sess) === "group" ? log.from || null : null,
+    hasMore: raw.hasMore, totalMessages: raw.totalMessages, messages: out };
 }
 
 // ---------- 主机指标 ----------
@@ -1157,16 +1180,21 @@ async function replyTrace(raw, key, id, at) {
     session = list.sessions?.find(s => s.key === key);
   } catch {}
   if (raw.sessionId && session?.sessionId && raw.sessionId !== session.sessionId) return missing;
-  const acct = turn.trigger.__openclaw?.senderIdentity;
-  if (!session && !(acct?.pluginId === "qqbot" && traceId(acct.accountId))) return result;
   let timing;
-  try { timing = await qqReplyTiming({sessionKey:key, messageId:id, raw, session}); }
+  try { timing = await qqReplyTiming({sessionKey:key, messageId:id, raw, session, includeHost:true}); }
   catch { result.logStatus = "unavailable"; return result; }
   const phase = timing?.phases || {}, status = timing?.logSource?.status;
   if (["ready","stale","partial","missing"].includes(status)) result.logStatus = status;
   const logs = result.logStatus === "ready" || result.logStatus === "partial";
   if (logs) Object.assign(result.phases, {receivedAt:traceStamp(phase.receivedAt),
     queueMs:traceMs(phase.queueMs), firstTextMs:traceMs(phase.firstTextMs)});
+  if (timing?.hostTiming) {
+    result.hostTiming = timing.hostTiming;
+    if (timing.hostTiming.state === "matched") {
+      result.phases.receivedAt ??= traceStamp(timing.hostTiming.receivedAt);
+      result.phases.firstTextMs ??= traceMs(timing.hostTiming.firstTextMs);
+    }
+  }
   const confirmed = traceStamp(timing?.firstDeliveryAt), scope = timing?.deliveryScope;
   if (confirmed && ["reply","turn"].includes(scope) &&
       (timing.deliverySource === "receipt" || (logs && timing.deliverySource === "qq_send_log"))) {
@@ -1369,8 +1397,10 @@ const R = {
     const raw = await readHistory(key, req);
     if (raw.sessionKey && raw.sessionKey !== key) throw httpErr(404, "会话记录不匹配");
     let sess = null; try { sess = (await cached("hist-sess", 30e3, () => call("sessions.list", { limit: 500 }))).sessions?.find(x => x.key === key); } catch {}
-    const qq = /:qqbot:/.test(raw.sessionKey || "") || sess?.deliveryContext?.channel === "qqbot" || sess?.lastChannel === "qqbot";
-    if (qq) await consoleLogs.refresh();
+    const qq = /:qqbot:/i.test(key) || [sess?.deliveryContext?.channel, sess?.delivery?.context?.channel, sess?.channel, sess?.lastChannel]
+      .some(c => typeof c === "string" && c.toLowerCase() === "qqbot");
+    const group = qq && qqHistoryScope(key, sess) === "group";
+    if (group) await consoleLogs.refresh();
     // A logout can invalidate pending raw reads or happen during log refresh.
     // After the final await, recheck this exact login before populating any view.
     if (authed(req) !== sid) {
@@ -1385,7 +1415,7 @@ const R = {
     });
     // Delivery is deliberately evaluated against the current consoleLogs.version on
     // every read. A receipt can arrive while chat.history itself is still cached.
-    const h = formatHistory(raw, sess, view);
+    const h = formatHistory(raw, sess, view, key);
     const page = view.expose((messages, window) => chatAttIdx.merge(key, messages, window));
     if (sess && (!raw.sessionKey || raw.sessionKey === key)) for (const m of page) {
       const ref = qqAvatars.sender(sess, m);
@@ -1394,7 +1424,7 @@ const R = {
     const { start, windowCount, nextBefore, nextAfter } = view.range;
     return { ...h, messages: page, windowCount, gatewayHasMore: !!raw.hasMore,
       hasMore: start > 0 || !!raw.hasMore, nextBefore, nextAfter,
-      ...(qq ? { logSource: consoleLogs.status() } : {}) };
+      ...(group ? { logSource: consoleLogs.status() } : {}) };
   },
   "GET /api/chat/reply-trace": async (u, b, req) => {
     const key = u.searchParams.get("key"), id = u.searchParams.get("id"), at = u.searchParams.get("at");
@@ -3495,7 +3525,10 @@ const SEC = { "x-content-type-options": "nosniff", "x-frame-options": "DENY", "r
 const CHAT_RECALL = () => !/^(0|false|off|no)$/i.test(process.env.QQ_RECALL_ENABLED || "");
 for (const m of ["log", "error", "warn"]) { const o = console[m].bind(console); console[m] = (...a) => o(...a.map(x => typeof x === "string" ? redactText(x) : x instanceof Error ? redactText(String(x.message)) : x)); } // HOSINO-REDACT v2：控制台日志也过一遍
 const memSearch = makeMemorySearch({ readCfg: () => JSON.parse(fs.readFileSync(CFG, "utf8")), envFile: path.join(path.dirname(CFG), ".env"), onSecret: rememberSecret, qdrantUrl: QDRANT, collection: MEMCOL, log: (ep, target, ok, msg) => console.log(`[memsearch] ${ep} ${ok ? "ok" : "fail"} ${target}${msg ? " " + msg : ""}`) });
-const qqReplyTiming = createQqReplyTiming({ logs: consoleLogs, receiptsDir: process.env.QQ_RECEIPT_DIR || path.join(STATE_DIR, "qqbot/delivery-receipts") });
+const qqHostPhases = createQqHostPhases({
+  gatewayUrl: GW, audit: params => call("audit.list", params, 2600),
+});
+const qqReplyTiming = createQqReplyTiming({ logs: consoleLogs, hostPhases: qqHostPhases, receiptsDir: process.env.QQ_RECEIPT_DIR || path.join(STATE_DIR, "qqbot/delivery-receipts") });
 const chatActions = makeChatActions({ call, readCfg: () => JSON.parse(fs.readFileSync(CFG, "utf8")), receiptsDir: process.env.QQ_RECEIPT_DIR || path.join(STATE_DIR, "qqbot/delivery-receipts"), enabled: CHAT_RECALL });
 const memUserName = uid => { const id = String(uid || "").trim(); let m, key = null; if (!id) return null; /* HOSINO-5FEATURES v2：/api/memory/users 带名字，规则同 memAttr */
   if ((m = /^peer:group:([0-9a-f]+)$/i.exec(id))) key = "group:" + m[1].toLowerCase(); else if ((m = /^peer:(.+)$/i.exec(id))) { const v = m[1].trim(), n2i = memNameToId(); key = isOpenId(v) ? "person:" + v.toLowerCase() : n2i.get(v) ? "person:" + n2i.get(v) : "name:" + v; } else if (isOpenId(id)) key = "person:" + id.toLowerCase(); else key = "name:" + id;

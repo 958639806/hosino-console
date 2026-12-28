@@ -1,5 +1,5 @@
-import { ic } from "./icons.js?v=2026.12.27";
-const rules=()=>import("./persona-rehearsal-rules.js?v=2026.12.27");
+import { ic } from "./icons.js?v=2026.12.28";
+const rules=()=>import("./persona-rehearsal-rules.js?v=2026.12.28");
 
 const esc = value => String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const path = {

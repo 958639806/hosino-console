@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
+import { validQqLatencyTail } from "./qq-latency-tail.mjs";
 
 const LOG = /^openclaw-(\d{4}-\d\d-\d\d)(?:\.\d{1,4})?\.log(?:\.\d{1,4})?$/;
 const FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0);
@@ -111,7 +112,7 @@ const prefix = /^(?:\[[A-Za-z0-9_.:-]{1,96}\]\s*){0,8}$/;
 const messageId = x => typeof x === "string" && /^[^\s"'\\[\]]{1,256}$/.test(x) && x !== "unknown";
 const hash16 = x => typeof x === "string" && /^[a-f0-9]{16}$/.test(x);
 const duration = x => Number.isFinite(x) && x >= 0 && x <= DAY;
-const elapsed = /^(.*?)\[qq-latency\] id=(\S+) group=([a-z\d_-]{1,80}) phase=([a-z-]{1,48}) elapsedMs=(\d+)(?: |$)/i;
+const elapsed = /^(.*?)\[qq-latency\] id=(\S+) group=([A-Za-z\d_-]{1,80}) phase=([a-z-]{1,48}) elapsedMs=(\d+)(?: |$)/;
 
 function timing(message, row, at) {
   if (message.length > 2048) return;
@@ -121,9 +122,11 @@ function timing(message, row, at) {
   if (latency) {
     const [, head, id, group, phase, ms] = latency;
     if (prefix.test(head) && messageId(id) && duration(+ms) && head.length <= 256) {
+      const extra = message.slice(latency[0].length).trim();
+      if ((phase === "received" || phase === "first-partial" || phase === "qq-send-ok") &&
+          !validQqLatencyTail(extra, phase)) return;
       const item={ id, group: group.toLowerCase(), phase, elapsed: +ms, at, prefix: head, accountId };
       if (phase === "qq-send-ok") {
-        const extra = message.slice(latency[0].length).trim();
         const send = /^sendMs=(\d{1,8})$/.exec(extra);
         if(send && +send[1]<=item.elapsed)item.sendMs=+send[1];
       }

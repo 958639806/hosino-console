@@ -23,7 +23,7 @@
 @media (min-width:880px) {
   [data-sheet="reply-trace"] .sheet { width:504px; padding:14px 24px 22px }
 }
-.rt-head { display:flex; gap:8px; align-items:center; margin-bottom:9px; position:sticky; top:-10px; background:var(--card-solid); z-index:1 }
+.rt-head { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:9px; position:sticky; top:-10px; background:var(--card-solid); z-index:1 }
 @media (min-width:880px) { .rt-head { top:-14px } }
 [data-sheet="reply-trace"] .rt-head h2 { font:720 21px/1.4 var(--font); margin:0 auto 0 0 }
 .rt-head button {
@@ -70,3 +70,65 @@
   .rt-head button { padding-inline:9px }
   .rt-stage { gap:0 6px; grid-template-columns:minmax(6em,auto) minmax(0,1fr) }
 }
+
+/* QQ group turn. The two colors partition time to first text. All lower rows
+   measure operations inside that interval or later in the same run. */
+.rt-host {
+  --rt-launch:color-mix(in srgb,var(--accent) 88%,var(--ink));
+  --rt-ready:var(--trace-mark);
+  margin:7px 0 9px 1px; padding:12px 14px 11px; border:1px solid var(--line);
+  border-radius:15px; background:color-mix(in srgb,var(--bg2,var(--card-solid)) 48%,var(--card-solid));
+  font-size:13px;
+}
+.rt-host-title,.rt-host dl>div,.rt-unmeasured,.rt-host summary {
+  display:flex; flex-wrap:wrap; gap:4px 10px; justify-content:space-between; align-items:baseline;
+}
+.rt-host-title { font-size:14px; font-weight:660 }
+.rt-split { display:block; width:100%; height:7px; border-radius:4px; overflow:hidden; margin:9px 0 8px }
+.rt-split rect:first-child,.rt-steps>div:first-child dt::before { fill:var(--rt-launch); background:var(--rt-launch) }
+.rt-split rect:last-child,.rt-steps>div:last-child dt::before { fill:var(--rt-ready); background:var(--rt-ready) }
+.rt-host dl { margin:5px 0 8px }
+.rt-host dl>div { padding:3px 0 }
+.rt-host dt,.rt-host summary span,.rt-unmeasured span { min-width:0; line-height:1.55 }
+.rt-steps dt::before { content:""; display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px }
+.rt-host dd,.rt-host b { margin:0; font-weight:650; text-align:right }
+.rt-host dd,.rt-host summary b,.rt-unmeasured b { max-width:100%; margin-left:auto }
+.rt-host details,.rt-unmeasured { border-top:1px solid var(--line) }
+.rt-host summary,.rt-unmeasured { list-style:none; font-weight:570; padding:9px 0; line-height:1.5 }
+.rt-host summary { cursor:pointer; min-height:40px }
+.rt-host summary::-webkit-details-marker { display:none }
+.rt-host summary span::before {
+  content:""; width:6px; height:6px; display:inline-block; border:solid currentColor; border-width:2px 2px 0 0;
+  transform:rotate(45deg); margin:0 9px 1px 1px; color:var(--accent);
+}
+.rt-host details[open] summary span::before { transform:rotate(135deg); vertical-align:2px }
+.rt-host summary b { color:var(--accent) }
+.rt-host details dl { margin:0 0 4px 15px }
+.rt-host .rt-child { margin-left:12px; color:var(--trace-sub) }
+.rt-host p,.rt-host-empty span { display:block; margin:1px 0 0; font-size:12px; line-height:1.6; color:var(--trace-sub) }
+.rt-host details p { margin:1px 0 10px 15px }
+.rt-unmeasured b { color:var(--trace-sub); font-weight:500 }
+.rt-host-empty { padding-block:9px }
+.rt-host-empty b { font-weight:600 }
+@media (max-width:365px) {
+  .rt-host { padding:10px; font-size:12.5px }
+  .rt-host dl>div,.rt-unmeasured,.rt-host summary { gap:3px 6px }
+  .rt-host details dl { margin-left:6px }
+}
+
+/* Four non-overlapping legs up to the first nonempty upstream text. */
+.rt-first {
+  --rt-send:color-mix(in srgb,#d69331 84%,var(--ink));
+  --rt-stream:color-mix(in srgb,#8171c0 78%,var(--ink));
+}
+.rt-first .rt-ribbon { display:block; width:100%; height:7px; border-radius:5px; margin:4px 0 7px; overflow:hidden }
+.rt-host .rt-first .rt-bottleneck { margin:0 0 8px; color:var(--ink); font-weight:550; font-size:13px }
+.rt-host .rt-first dl { margin-inline-start:0 }
+.rt-leg>div:nth-child(-n+4) dt::before { content:""; display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:6px }
+.rt-ribbon rect:nth-child(1),.rt-leg>div:nth-child(1) dt::before { fill:var(--rt-launch); background:var(--rt-launch) }
+.rt-ribbon rect:nth-child(2),.rt-leg>div:nth-child(2) dt::before { fill:var(--rt-send); background:var(--rt-send) }
+.rt-ribbon rect:nth-child(3),.rt-leg>div:nth-child(3) dt::before { fill:var(--rt-stream); background:var(--rt-stream) }
+.rt-ribbon rect:nth-child(4),.rt-leg>div:nth-child(4) dt::before { fill:var(--rt-ready); background:var(--rt-ready) }
+.rt-host details .rt-boundary,.rt-host details .rt-after-ready { margin-top:4px; border-top:1px dashed var(--line); padding-top:4px }
+.rt-host .rt-boundary { color:var(--trace-sub) }
+.rt-host summary:focus-visible { outline:2px solid var(--accent); outline-offset:1px; border-radius:4px }

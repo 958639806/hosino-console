@@ -1,5 +1,5 @@
 // Read-only, deterministic projection. Nothing here samples, mutates the input, or sends a turn.
-import * as lex from "./persona-rehearsal-language.js?v=2026.12.27";
+import * as lex from "./persona-rehearsal-language.js?v=2026.12.28";
 
 export const behaviorNames = {
   recall:"突然想起来", preference:"记住口味", story:"等你报喜", reunion:"久别重逢",

@@ -23,6 +23,29 @@ async function fixture(t) {
   return { root, current, legacy, reads, logs, file: join(current, name) };
 }
 
+test("only consistent timing markers reach the QQ history index", async t => {
+  const f=await fixture(t), logs=f.logs();
+  const event=(phase, extra="")=>row("[qqbot:fixture] [qq-latency] id=fixture-id group=FE12ab phase="+phase+" elapsedMs=260"+extra);
+  const accepted=[
+    event("first-partial"," chars=3"), event("qq-send-ok"," sendMs=25"),
+  ];
+  const rejected=[
+    event("RECEIVED"), event("FIRST-PARTIAL"), event("received"," id=second"),
+    event("first-partial"," status=failed"), event("first-partial"," error=failed"),
+    event("first-partial"," elapsedMs=200"), event("first-partial"," phase=error"),
+    event("qq-send-ok"," error=failed"), event("qq-send-ok"," group=aabbcc"),
+  ];
+  await writeFile(f.file, rejected.join(""));
+  await logs.refresh();
+  assert.deepEqual(logs.recordsFor("fixture-id", now),[]);
+  await appendFile(f.file, accepted.join(""));
+  await logs.refresh();
+  const got=logs.recordsFor("fixture-id", now);
+  assert.deepEqual(got.map(r=>r.phase).sort(),["first-partial","qq-send-ok"]);
+  assert.equal(got.find(r=>r.phase==="qq-send-ok").sendMs,25);
+  assert(got.every(r=>r.group==="fe12ab"));
+});
+
 test("an explicit log directory is authoritative and a stale default can fall back to legacy logs", async t => {
   const f = await fixture(t);
   await writeFile(f.file, row("archive", now - 3_600_000));

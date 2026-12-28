@@ -1,13 +1,14 @@
 // Exercise the actual read handlers with a synthetic gateway. Do not start the console.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { appendFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHistoryWindow } from "../history-window.mjs";
 import { createConsoleLogs } from "../console-logs.mjs";
-import { createQqReplyTiming, qqDeliveryFromLogs } from "../qq-reply-timing.mjs";
+import { createQqReplyTiming, qqDeliveryFromLogs, qqHistoryScope } from "../qq-reply-timing.mjs";
 import { estimateRecord } from "../usage-pricing.mjs";
 import { messageUsage } from "../message-usage.mjs";
 
@@ -57,16 +58,17 @@ async function setup(t, messages = [trigger, step, ...results, answer]) {
   const file = join(dir, "openclaw-2025-07-01.log");
   const sid = "a".repeat(64), sessions = new Map([[sid, Number.MAX_SAFE_INTEGER]]);
   const req = { headers: { cookie: "hs_sid=" + sid } };
-  const state = { loads: 0, attachments: [], scans: [], now: epoch + 1000,
+  const state = { loads: 0, attachments: [], scans: [], audits: 0, now: epoch + 1000, sessions: [structuredClone(session)],
     raw: { sessionKey: key, sessionId: session.sessionId, messages: structuredClone(messages) } };
   const logs = createConsoleLogs({ logDir: dir, now: () => state.now, minScanGapMs: 0, onScan: s => state.scans.push(s) });
   const deps = {
-    sessions, messageUsage, qqDeliveryFromLogs, consoleLogs: logs, traceEstimateRecord: estimateRecord,
-    qqReplyTiming: createQqReplyTiming({ logs }), createHistoryWindow: opts => createHistoryWindow({ ...opts, now: () => state.now }),
+    sessions, messageUsage, qqDeliveryFromLogs, qqHistoryScope, consoleLogs: logs, traceEstimateRecord: estimateRecord,
+    qqReplyTiming: createQqReplyTiming({ logs, receiptsDir: dir, async hostPhases() { state.audits++; } }),
+    createHistoryWindow: opts => createHistoryWindow({ ...opts, now: () => state.now }),
     senderOf: () => null, loadAttachments: () => state.attachments, upMeta: () => null, upPub: v => v,
     qqAvatars: { sender: () => null }, need() {}, cached: (k, ttl, load) => load(),
     async call(method) {
-      if (method === "sessions.list") return { sessions: [session] };
+      if (method === "sessions.list") return { sessions: state.sessions };
       assert.equal(method, "chat.history");
       state.loads++;
       await state.onRead?.();
@@ -77,7 +79,7 @@ async function setup(t, messages = [trigger, step, ...results, answer]) {
   const get = (path, options = {}) => routes["GET /api/" + path]({
     searchParams: new URLSearchParams({ key, id: "answer", ...options }),
   }, null, req);
-  return { state, historyWindows, rememberSecret, get, file, logs, expire: () => sessions.delete(sid) };
+  return { state, historyWindows, rememberSecret, get, file, dir, logs, expire: () => sessions.delete(sid) };
 }
 
 test("a late QQ send marker updates a cached page and only a single reply trace", async t => {
@@ -119,6 +121,125 @@ test("replayed inbound IDs cannot attach confirmation to another reply", async t
   assert.equal(page.messages[0].delivery, "unknown");
   assert.equal((await h.get("qq/reply-timing")).status, "unknown");
   assert.equal((await h.get("chat/reply-trace")).scope, "message");
+});
+
+test("an off-page gateway ID collision blocks history, detail and legacy timing", async t => {
+  for (const role of ["user", "system", "assistant", "toolResult"]) {
+    const collision = { role, timestamp: epoch - 20, content: "older", __openclaw: { id: "91" } };
+    const selected = { ...answer, __openclaw: { ...answer.__openclaw, id: 91 } };
+    const h = await setup(t, [collision, trigger, selected]);
+    await writeFile(h.file, logLine("qq-send-ok", 620));
+    const [row] = (await h.get("history", { limit: 1 })).messages;
+    assert.equal(row.id, 91);
+    assert.equal(row.turnConflict, true);
+    assert.equal(row.delivery, "unknown");
+    assert.equal((await h.get("chat/reply-trace", { id: "91", at: answer.timestamp })).status, "not_found");
+    assert.equal((await h.get("qq/reply-timing", { id: "91" })).status, "unknown");
+    assert.equal(h.state.audits, 0);
+  }
+});
+
+for (const [name, change] of [
+  ["alternate target", s => s.delivery = { context: { to: "group:" + "dd".repeat(16) } }],
+  ["last account", s => s.lastAccountId = "another"],
+  ["last channel", s => s.lastChannel = "another"],
+  ["invalid destination", s => { delete s.deliveryContext.channel; s.deliveryContext.to = "invalid"; }],
+  ["session generation", s => s.sessionId = "another"],
+]) {
+  test("cached history rechecks a changed " + name + " across all three readers", async t => {
+    const h = await setup(t);
+    await writeFile(h.file, logLine("received", 0) + logLine("first-partial", 60) + logLine("qq-send-ok", 620));
+    const page = () => h.get("history", { limit: 1 });
+    assert.equal((await page()).messages[0].deliveryReason, "qq-send-ok");
+    assert.equal((await h.get("chat/reply-trace")).delivery.status, "qq_send_log");
+    assert.equal((await h.get("qq/reply-timing")).deliverySource, "qq_send_log");
+    const audits = h.state.audits;
+    change(h.state.sessions[0]);
+    const [row] = (await page()).messages;
+    assert.equal(row.turnConflict, true);
+    assert.equal(row.delivery, "unknown");
+    const legacy = await h.get("qq/reply-timing");
+    assert.equal(legacy.deliverySource, null);
+    assert.equal(legacy.firstDeliveryAt, null);
+    assert.ok(Object.values(legacy.phases).every(value => value === null));
+    const detail = await h.get("chat/reply-trace");
+    if (name === "session generation") {
+      assert.equal(detail.status, "not_found");
+      assert.equal(legacy.status, "not_found");
+    } else {
+      assert.equal(detail.delivery.status, "unknown");
+      assert.equal(detail.phases.firstTextMs, null);
+      assert.equal(detail.phases.receivedAt, null);
+      assert.equal(detail.tools.ms, 200);
+      assert.equal(detail.usage.totalTokens, 20);
+    }
+    assert.equal(h.state.audits, audits);
+    assert.equal(h.state.loads, 1);
+    h.state.sessions = [structuredClone(session)];
+    assert.equal((await page()).messages[0].deliveryReason, "qq-send-ok");
+  });
+}
+
+test("conflicting outbound account is never repaired by the final-reply inference", async t => {
+  const altered = structuredClone(answer);
+  altered.__openclaw.transport.accountId = "other";
+  const h = await setup(t, [trigger, altered]);
+  const row = (await h.get("history", { limit: 1 })).messages[0];
+  assert.equal(row.turnConflict, true);
+  assert.equal(row.delivery, "unknown");
+  assert.equal((await h.get("chat/reply-trace")).delivery.status, "unknown");
+  assert.equal((await h.get("qq/reply-timing")).status, "unknown");
+  assert.equal(h.state.audits, 0);
+});
+
+test("a direct reply with no session listing uses the exact receipt without a group scan", async t => {
+  const selected = structuredClone(answer);
+  selected.__openclaw.transport.messageId = "outgoing";
+  delete selected.__openclaw.transport.channel;
+  const h = await setup(t, [trigger, step, ...results, selected]);
+  const directKey = "agent:example:qqbot:direct:" + group, options = { key: directKey };
+  h.state.sessions = [];
+  delete h.state.raw.sessionKey;
+  const sha = value => createHash("sha256").update(value).digest("hex");
+  const ledger = sha(JSON.stringify(["default", "qqbot:c2c:" + group, "inbound"]));
+  const delivery = { type: "delivery", state: "confirmed", messageId: "outgoing",
+    preparedAt: epoch + 510, confirmedAt: epoch + 625 };
+  await writeFile(join(h.dir, ledger + ".json"), JSON.stringify({ v: 1, key: ledger,
+    operations: { [sha("operation")]: delivery } }));
+  await writeFile(h.file, logLine("qq-send-ok", 620));
+  const page = await h.get("history", { ...options, limit: 1 });
+  assert.equal(page.channel, "qqbot");
+  assert.equal(page.sessionKey, directKey);
+  assert.equal(page.sendLogFrom, null);
+  assert.equal(page.logSource, undefined);
+  assert.notEqual(page.messages[0].deliveryReason, "qq-send-ok");
+  const detail = await h.get("chat/reply-trace", options);
+  const legacy = await h.get("qq/reply-timing", options);
+  assert.deepEqual(detail.delivery, { status: "receipt", scope: "reply", at: epoch + 625, afterMs: null });
+  assert.equal(detail.tools.ms, 200);
+  assert.equal(legacy.firstDeliveryAt, epoch + 625);
+  assert.equal(legacy.phases.toolMs, 200);
+  assert.equal(legacy.phases.firstTextMs, null);
+  assert.equal(h.state.audits, 0);
+  assert.deepEqual(h.state.scans, []);
+});
+
+test("non-QQ pages still render local evidence and never read QQ timings", async t => {
+  const origin = { ...trigger, __openclaw: { id: "question", runId: "run" } };
+  const selected = { ...answer, __openclaw: { id: "answer", runId: "run" } };
+  const h = await setup(t, [origin, step, ...results, selected]);
+  const options = { key: "agent:example:main" };
+  h.state.raw.sessionKey = options.key;
+  h.state.sessions = [{ key: options.key, channel: "web" }];
+  const page = await h.get("history", { ...options, limit: 1 });
+  assert.equal(page.channel, null);
+  assert.equal(page.messages[0].deliveryReason, "no-channel");
+  const detail = await h.get("chat/reply-trace", options);
+  assert.equal(detail.delivery.status, "no_qq_source");
+  assert.equal(detail.tools.ms, 200);
+  assert.equal(detail.usage.totalTokens, 20);
+  assert.equal(h.state.audits, 0);
+  assert.deepEqual(h.state.scans, []);
 });
 
 test("a newly learned secret invalidates sanitized conversions across visible pages", async t => {

@@ -1,5 +1,5 @@
-import { ic } from "./icons.js?v=2026.12.27";
-import { drawPortrait } from "./nook-cat.js?v=2026.12.27";
+import { ic } from "./icons.js?v=2026.12.28";
+import { drawPortrait } from "./nook-cat.js?v=2026.12.28";
 
 const endpoint = "/api/fun/conversation-lab";
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -51,7 +51,7 @@ const categories = [
 ];
 const categoryOf = key => categories.findIndex(([,items])=>items.includes(key));
 const keys = Object.keys(features);
-import { labEligibility } from "./rd/life.js?v=2026.12.27";
+import { labEligibility } from "./rd/life.js?v=2026.12.28";
 export { labEligibility };
 const groupOnly = new Set(["selective","audience"]);
 const configured = f => f.enabled && f.probability>0;

@@ -1,4 +1,4 @@
-export { mountServiceTrends } from "./service-trends.js?v=2026.12.27";
+export { mountServiceTrends } from "./service-trends.js?v=2026.12.28";
 
 const unknown = "未知";
 const directions = [

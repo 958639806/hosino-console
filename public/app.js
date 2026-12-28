@@ -1,28 +1,28 @@
-import { hbPanel, hbModeHint, hbLogSummary, bindHeartbeat, morningGuide } from "./heartbeat-view.js?v=2026.12.28";
-import { installRehearsal, exposeHumanDraft } from "./persona-rehearsal.js?v=2026.12.28";
-import * as xyChat from "./rd/conversation.js?v=2026.12.28";
-import * as xy from "./rd/life.js?v=2026.12.28";
-import {chartHTML,bindChart} from "./rd/charts.js?v=2026.12.28";
-import * as rd from "./rd/shell.js?v=2026.12.28";
-import {latency,readDraft,saveDraft,scheduleDraft,clearDrafts,hasDrafts,guardComposition} from "./rd/signals.js?v=2026.12.28";
-import { voicePreviewPanel, bindVoicePreview } from "./voice-preview.js?v=2026.12.28";
-import { modelCollapse, modelSummary, modelBodyId } from "./model-collapse.js?v=2026.12.28";
-import { openUsageDetailPage } from "./usage-detail.js?v=2026.12.28";
-import { renderServerStatusCard } from "./server-status-card.js?v=2026.12.28";
-import { renderSub2apiStatusCard } from "./sub2api-status-card.js?v=2026.12.28";
-import { todayMoodLine, watchMood } from "./today-mood.js?v=2026.12.28";
+import { hbPanel, hbModeHint, hbLogSummary, bindHeartbeat, morningGuide } from "./heartbeat-view.js?v=2026.12.28.1";
+import { installRehearsal, exposeHumanDraft } from "./persona-rehearsal.js?v=2026.12.28.1";
+import * as xyChat from "./rd/conversation.js?v=2026.12.28.1";
+import * as xy from "./rd/life.js?v=2026.12.28.1";
+import {chartHTML,bindChart} from "./rd/charts.js?v=2026.12.28.1";
+import * as rd from "./rd/shell.js?v=2026.12.28.1";
+import {latency,readDraft,saveDraft,scheduleDraft,clearDrafts,hasDrafts,guardComposition} from "./rd/signals.js?v=2026.12.28.1";
+import { voicePreviewPanel, bindVoicePreview } from "./voice-preview.js?v=2026.12.28.1";
+import { modelCollapse, modelSummary, modelBodyId } from "./model-collapse.js?v=2026.12.28.1";
+import { openUsageDetailPage } from "./usage-detail.js?v=2026.12.28.1";
+import { renderServerStatusCard } from "./server-status-card.js?v=2026.12.28.1";
+import { renderSub2apiStatusCard } from "./sub2api-status-card.js?v=2026.12.28.1";
+import { todayMoodLine, watchMood } from "./today-mood.js?v=2026.12.28.1";
 
-import { api, setUnauthedHandler, notReady, mediaOf, rawReq } from "./api.js?v=2026.12.28";
-import { showReplyTrace } from "./reply-trace.js?v=2026.12.28";
-import { renderHostHealth, renderLinkHistory, mountServiceTrends } from "./monitoring.js?v=2026.12.28";
-import { makeCred } from "./cred-adapter.js?v=2026.12.28";
+import { api, setUnauthedHandler, notReady, mediaOf, rawReq } from "./api.js?v=2026.12.28.1";
+import { showReplyTrace } from "./reply-trace.js?v=2026.12.28.1";
+import { renderHostHealth, renderLinkHistory, mountServiceTrends } from "./monitoring.js?v=2026.12.28.1";
+import { makeCred } from "./cred-adapter.js?v=2026.12.28.1";
 const cred = makeCred(rawReq);
-import { makeGroupScenes } from "./group-scenes.js?v=2026.12.28";
-import { makeMemSearch, makeMemoryTrail, mountMemoryLookup, ALL as MS_ALL, pickDefaultScope } from "./memsearch-adapter.js?v=2026.12.28";
+import { makeGroupScenes } from "./group-scenes.js?v=2026.12.28.1";
+import { makeMemSearch, makeMemoryTrail, mountMemoryLookup, ALL as MS_ALL, pickDefaultScope } from "./memsearch-adapter.js?v=2026.12.28.1";
 const memSearch = makeMemSearch(rawReq), memoryTrail = makeMemoryTrail();
-import { md } from "./md.js?v=2026.12.28";
-import { pluginCenter } from "./plugin-center.js?v=2026.12.28";
-import { ic, fileIcon } from "./icons.js?v=2026.12.28";
+import { md } from "./md.js?v=2026.12.28.1";
+import { pluginCenter } from "./plugin-center.js?v=2026.12.28.1";
+import { ic, fileIcon } from "./icons.js?v=2026.12.28.1";
 
 // ---------- 小工具 ----------
 const $ = (s, el = document) => el.querySelector(s);
@@ -281,7 +281,11 @@ function showLogin({ preserve = true } = {}) {
     const content = document.createDocumentFragment(), overlays = document.createDocumentFragment();
     suspendedUi = { content, overlays, focus: document.activeElement, current, hash: location.hash, history: history.state, scrollY, canCli: CAN_CLI, intervals: [...timerSpecs.values()] };
     content.append(...app.childNodes);
-    for (const node of document.querySelectorAll(authOverlays)) { node._authSuspended = true; overlays.append(node); }
+    for (const node of document.querySelectorAll(authOverlays)) {
+      node._authSuspended = true;
+      if (node.dataset.sheet === "reply-trace") node.dispatchEvent(new Event("hosino:auth-suspend"));
+      overlays.append(node);
+    }
   } else if (!preserve) {
     $("#view")?._releaseNook?.();
     $("#view")?._releaseSky?.();
@@ -388,7 +392,7 @@ VIEWS.companion = async (v, sub) => {
   const controller = new AbortController(), { signal } = controller;
   v._releaseCompanion = () => controller.abort();
   const [{ mountCompanion }, { createCallAudio }] = await Promise.all([
-    import("./companion.js?v=2026.12.28"), import("./call-audio.js?v=2026.12.28"),
+    import("./companion.js?v=2026.12.28.1"), import("./call-audio.js?v=2026.12.28.1"),
   ]);
   if (!v.isConnected || signal.aborted) return;
   const request = companionRequest(signal);
@@ -400,7 +404,7 @@ VIEWS.companion = async (v, sub) => {
 };
 VIEWS.sky = async (v, sub) => {
   if (hidden("sky")) return paint(v, top("记忆星空") + '<div class="card empty">只有主人可以打开记忆星空。</div>');
-  const { mountMemorySky } = await import("./memory-sky.js?v=2026.12.28");
+  const { mountMemorySky } = await import("./memory-sky.js?v=2026.12.28.1");
   if (v.isConnected) await mountMemorySky(v,{
     request:rawReq, toast, confirmDialog, sub,
     draft:memoryTrail.page("sky",history.state?.i),
@@ -416,11 +420,11 @@ VIEWS.sky = async (v, sub) => {
 VIEWS.nook = async (v, sub="") => {
   if (hidden("nook")) return paint(v, top("星野の小窝") + '<div class="card empty">只有主人可以打开小窝。</div>');
   if (sub==="letters" || sub.startsWith("letters/")) {
-    const { mountWeeklyLetter } = await import("./weekly-letter.js?v=2026.12.28");
+    const { mountWeeklyLetter } = await import("./weekly-letter.js?v=2026.12.28.1");
     if (v.isConnected) await mountWeeklyLetter(v, { request:rawReq, confirm:confirmDialog, toast, sub });
     return;
   }
-  const { mountNook } = await import("./nook.js?v=2026.12.28");
+  const { mountNook } = await import("./nook.js?v=2026.12.28.1");
   if (v.isConnected) await mountNook(v, { request: rawReq, sheet, toast, isDark, sub });
 };
 
@@ -5521,7 +5525,7 @@ document.addEventListener("keydown", e => {
 
 // ---- 6 PWA ----
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
-  addEventListener("load", () => navigator.serviceWorker.register("/sw.js?v=2026.12.28").catch(() => {}));
+  addEventListener("load", () => navigator.serviceWorker.register("/sw.js?v=2026.12.28.1").catch(() => {}));
 }
 
 
@@ -6085,7 +6089,7 @@ function v3ResolveLab(owner,body,nav) {
 }
 async function v3ConversationLab(body) {
   const owner=V3;
-  const { mountConversationLab } = await import("./conversation-lab.js?v=2026.12.28");
+  const { mountConversationLab } = await import("./conversation-lab.js?v=2026.12.28.1");
   if (owner!==V3||!body.isConnected)return;
   const onReady=()=>{
     if(owner!==V3||!body.isConnected)return;

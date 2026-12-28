@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="982" viewBox="0 0 720 982" lang="zh-CN" role="img" aria-labelledby="title desc">
+  <title id="title">群聊回复慢在哪一步？两条独立回复的合成示例</title>
+  <desc id="desc">回复 A 从收到消息到主任务启动用时 2 秒。同群等待 1.5 秒，占 75%，其中上一轮占用 1.48 秒，其余等待 20 毫秒。QQ 预检排队独立计时，为 0.38 毫秒。回复 B 的启动前准备共 800 毫秒，技能快照、会话初始化和其余 20 项分别占 50%、30% 和 20%。原生请求交接准备共 1.2 秒，已包含首次读取历史的 600 毫秒和恢复会话的 300 毫秒。明细不能再加到总时长里。</desc>
+  <style>
+    text { font-family:system-ui,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif; font-variant-numeric:tabular-nums; fill:#2b2830; font-size:28px }
+    .title { font-size:38px; font-weight:700 }
+    .badge { font-size:26px; font-weight:650 }
+    .label { font-size:30px; font-weight:650 }
+    .amount { font-size:32px; font-weight:700; text-anchor:end }
+    .share { font-size:27px; font-weight:600; text-anchor:end; fill:#635b60 }
+    .detail { font-size:27px; fill:#574f55 }
+    .figure { text-anchor:end; font-weight:600 }
+    .rose { fill:#903155 }
+    .teal { fill:#1a6457 }
+    .tree { fill:none; stroke:#d4c9c2; stroke-width:3; stroke-linecap:round }
+    .rule { stroke:#e7dfd7; stroke-width:2 }
+  </style>
+
+  <rect width="720" height="982" rx="28" fill="#faf7f3"/>
+  <text x="35" y="62" class="title">群聊回复慢在哪一步？</text>
+  <rect x="531" y="22" width="155" height="52" rx="26" fill="#eee8e2"/>
+  <text x="608" y="57" text-anchor="middle" class="badge">合成示例</text>
+
+  <g id="reply-a">
+    <rect x="20" y="96" width="680" height="351" rx="23" fill="#fff" stroke="#e7dfd7" stroke-width="2"/>
+    <rect x="49" y="121" width="112" height="48" rx="14" fill="#fae9ef"/>
+    <text x="105" y="154" text-anchor="middle" class="badge rose">回复 A</text>
+    <text x="183" y="155" class="label">收件 → 主任务启动</text>
+    <text x="670" y="156" class="amount">2 秒</text>
+
+    <rect x="50" y="194" width="620" height="24" rx="12" fill="#eee8e2"/>
+    <path d="M62 194H515V218H62A12 12 0 0 1 62 194Z" fill="#b74468"/>
+    <rect x="50" y="244" width="20" height="20" rx="5" fill="#b74468"/>
+    <text x="88" y="265" class="label">同群等待</text>
+    <text x="424" y="265" class="share rose">75%</text>
+    <text x="670" y="265" class="amount rose">1.5 秒</text>
+
+    <path d="M89 284V338Q89 349 100 349H113M89 304H113" class="tree"/>
+    <text x="132" y="313" class="detail">上一轮占用</text>
+    <text x="670" y="313" class="detail figure">1.48 秒</text>
+    <text x="132" y="358" class="detail">其余等待</text>
+    <text x="670" y="358" class="detail figure">20 毫秒</text>
+    <path d="M50 382H670" class="rule"/>
+    <text x="50" y="424" class="detail">QQ 预检排队（独立计时）</text>
+    <text x="670" y="424" class="figure">0.38 毫秒</text>
+  </g>
+
+  <g id="reply-b">
+    <rect x="20" y="467" width="680" height="436" rx="23" fill="#fff" stroke="#e7dfd7" stroke-width="2"/>
+    <rect x="49" y="492" width="112" height="48" rx="14" fill="#e1f1ec"/>
+    <text x="105" y="525" text-anchor="middle" class="badge teal">回复 B</text>
+    <text x="183" y="526" class="label">启动前准备 · 22 项</text>
+    <text x="670" y="527" class="amount">800 毫秒</text>
+
+    <path d="M62 565H360V589H62A12 12 0 0 1 62 565Z" fill="#23776d"/>
+    <rect x="360" y="565" width="186" height="24" fill="#8275bd"/>
+    <path d="M546 565H658A12 12 0 0 1 658 589H546Z" fill="#d89838"/>
+    <rect x="50" y="615" width="20" height="20" rx="5" fill="#23776d"/>
+    <text x="88" y="636" class="label">准备技能快照</text>
+    <text x="424" y="636" class="share teal">50%</text>
+    <text x="670" y="636" class="amount teal">400 毫秒</text>
+    <rect x="50" y="660" width="20" height="20" rx="5" fill="#8275bd"/>
+    <text x="88" y="681">初始化会话</text>
+    <text x="424" y="681" class="share">30%</text>
+    <text x="670" y="681" class="figure">240 毫秒</text>
+    <rect x="50" y="705" width="20" height="20" rx="5" fill="#d89838"/>
+    <text x="88" y="726">其余 20 项</text>
+    <text x="424" y="726" class="share">20%</text>
+    <text x="670" y="726" class="figure">160 毫秒</text>
+
+    <path d="M50 750H670" class="rule"/>
+    <text x="50" y="791" class="label">原生请求交接准备</text>
+    <text x="670" y="792" class="amount">1.2 秒</text>
+    <path d="M89 806V850Q89 861 100 861H113M89 820H113" class="tree"/>
+    <text x="132" y="829" class="detail">其中，首次读取历史</text>
+    <text x="670" y="829" class="detail figure">600 毫秒</text>
+    <text x="132" y="870" class="detail">其中，恢复原生会话</text>
+    <text x="670" y="870" class="detail figure">300 毫秒</text>
+  </g>
+
+  <circle cx="55" cy="942" r="16" fill="none" stroke="#325b56" stroke-width="3"/>
+  <path d="M55 940V950" stroke="#325b56" stroke-width="3.5" stroke-linecap="round"/>
+  <circle cx="55" cy="934" r="2.3" fill="#325b56"/>
+  <text x="85" y="952" class="detail teal">明细已计入对应总时长，不能重复相加。</text>
+</svg>

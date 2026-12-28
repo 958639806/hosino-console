@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHistoryWindow } from "../history-window.mjs";
 import { createConsoleLogs } from "../console-logs.mjs";
-import { createQqReplyTiming, qqDeliveryFromLogs, qqHistoryScope } from "../qq-reply-timing.mjs";
+import { createQqReplyTiming, qqDeliveryFromLogs, qqHistoryScope, isQqToolPlan } from "../qq-reply-timing.mjs";
 import { estimateRecord } from "../usage-pricing.mjs";
 import { messageUsage } from "../message-usage.mjs";
 
@@ -62,7 +62,7 @@ async function setup(t, messages = [trigger, step, ...results, answer]) {
     raw: { sessionKey: key, sessionId: session.sessionId, messages: structuredClone(messages) } };
   const logs = createConsoleLogs({ logDir: dir, now: () => state.now, minScanGapMs: 0, onScan: s => state.scans.push(s) });
   const deps = {
-    sessions, messageUsage, qqDeliveryFromLogs, qqHistoryScope, consoleLogs: logs, traceEstimateRecord: estimateRecord,
+    sessions, messageUsage, isQqToolPlan, qqDeliveryFromLogs, qqHistoryScope, consoleLogs: logs, traceEstimateRecord: estimateRecord,
     qqReplyTiming: createQqReplyTiming({ logs, receiptsDir: dir, async hostPhases() { state.audits++; } }),
     createHistoryWindow: opts => createHistoryWindow({ ...opts, now: () => state.now }),
     senderOf: () => null, loadAttachments: () => state.attachments, upMeta: () => null, upPub: v => v,

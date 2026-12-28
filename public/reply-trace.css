@@ -132,3 +132,27 @@
 .rt-host details .rt-boundary,.rt-host details .rt-after-ready { margin-top:4px; border-top:1px dashed var(--line); padding-top:4px }
 .rt-host .rt-boundary { color:var(--trace-sub) }
 .rt-host summary:focus-visible { outline:2px solid var(--accent); outline-offset:1px; border-radius:4px }
+
+/* Keep the dominant wait visible when a detail is folded. Bars share one
+   scale within each sample, never across overlapping timing sources. */
+.rt-host summary .rt-insight {
+  flex-basis:100%; margin-inline-start:18px; color:var(--trace-mark);
+  font-weight:570; line-height:1.45; text-wrap:pretty;
+}
+.rt-host .rt-clock>div {
+  position:relative; padding:5px 0 7px; display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(0,auto); column-gap:8px;
+}
+.rt-host .rt-clock svg {
+  display:block; position:absolute; inset-inline-start:0; bottom:1px;
+  width:100%; height:3px; overflow:hidden; border-radius:2px;
+  background:color-mix(in srgb,var(--line) 55%,transparent);
+}
+.rt-clock rect { fill:var(--rt-ready) }
+.rt-clock .rt-longest { color:var(--rt-launch); font-weight:670 }
+.rt-clock .rt-longest rect { fill:currentColor }
+.rt-host .rt-conflict { color:var(--rt-launch); font-weight:570 }
+@media (max-width:365px) {
+  .rt-host summary .rt-insight { margin-inline-start:6px }
+  .rt-host .rt-clock>div { column-gap:5px }
+}

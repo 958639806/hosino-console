@@ -1,7 +1,7 @@
-import { ic } from "./icons.js?v=2026.12.28";
-import { drawRoom } from "./nook-room.js?v=2026.12.28";
-import { drawCat, drawPortrait } from "./nook-cat.js?v=2026.12.28";
-import { pixel } from "./nook-pixels.js?v=2026.12.28";
+import { ic } from "./icons.js?v=2026.12.28.1";
+import { drawRoom } from "./nook-room.js?v=2026.12.28.1";
+import { drawCat, drawPortrait } from "./nook-cat.js?v=2026.12.28.1";
+import { pixel } from "./nook-pixels.js?v=2026.12.28.1";
 
 const periods = { morning: "清晨", day: "白天", dusk: "黄昏", night: "夜晚" };
 const outfits = { pink: "樱花粉", blue: "晴空蓝", mint: "薄荷绿" };

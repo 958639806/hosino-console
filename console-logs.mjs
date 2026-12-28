@@ -140,7 +140,8 @@ function timing(message, row, at) {
   try { q = JSON.parse(message.slice(i + marker.length)); } catch { return; }
   if (q?.schema === 1 && q.layer === "sdk" && q.phase === "preflight-end" && q.resolvedDisposition === "acquired" &&
       hash16(q.messageHash) && hash16(q.keyHash) && duration(q.waitMs)) {
-    return { messageHash: q.messageHash, targetHash: q.keyHash, queueMs: Math.round(q.waitMs), at, prefix: message.slice(0, i), accountId };
+    return { messageHash: q.messageHash, targetHash: q.keyHash, queueMs: Math.round(q.waitMs),
+      preflightMs: q.waitMs, at, prefix: message.slice(0, i), accountId };
   }
 }
 
@@ -171,7 +172,7 @@ export function createConsoleLogs(opts = {}) {
   const limit = Math.max(1024, Math.min(16 << 20, opts.maxBytes ?? 4 << 20));
   let source = { ...EMPTY }, version = 0, pending = null, indexedFrom = null, truncatedUntil = 0;
   const markTruncated = () => { truncatedUntil = now() + 3 * DAY; };
-  let scanSequence = 0, eventCount = 0, backlog = null;
+  let scanSequence = 0, eventCount = 0, backlog = null, lastManualAt = null;
 
   function record(row, message, at, line, meta) {
     if (message.startsWith("[qq-group-followup-gate] fun") || message.startsWith("[qq-group-followup-gate] p")) {
@@ -387,7 +388,16 @@ export function createConsoleLogs(opts = {}) {
     }
     return result;
   }
-  function refresh({ force = false, left = 15 } = {}) {
+  function refresh({ force = false, left = 15, manual = false } = {}) {
+    // Share one explicit reread allowance across all sessions. An active
+    // read satisfies the request, and the normal byte and backlog limits apply.
+    if (manual === true) {
+      const t = now();
+      if (lastManualAt !== null && t >= lastManualAt && t - lastManualAt < 1500)
+        return pending ?? Promise.resolve(status());
+      lastManualAt = t;
+      force = true;
+    }
     if (pending) return pending;
     if (!due(force)) return Promise.resolve(status());
     pending = Promise.resolve().then(() => drive(scan(), { ...asyncIO, ...opts.io }))

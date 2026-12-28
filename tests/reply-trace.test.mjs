@@ -6,7 +6,7 @@ import {test,after} from "node:test";
 import {parseHTML} from "linkedom";
 import {estimateRecord} from "../usage-pricing.mjs";
 import {messageUsage} from "../message-usage.mjs";
-import {createQqReplyTiming} from "../qq-reply-timing.mjs";
+import {createQqReplyTiming, isQqToolPlan} from "../qq-reply-timing.mjs";
 import {renderReplyTrace, showReplyTrace} from "../public/reply-trace.js";
 import {replyIntervals, replyTraceButton, traceable} from "../public/rd/conversation.js";
 
@@ -24,7 +24,7 @@ const traceSource=[
   section("const traceStamp = value","// End single-reply projection."),
   "return {" + section('  "GET /api/chat/reply-trace":','  "GET /api/qq/reply-timing":') + "};",
 ].join("\n");
-const factory = new Function("traceEstimateRecord","messageUsage","readHistory","qqReplyTiming","cached","sessions",traceSource);
+const factory = new Function("isQqToolPlan","traceEstimateRecord","messageUsage","readHistory","qqReplyTiming","cached","sessions",traceSource);
 const temp = mkdtempSync(join(tmpdir(),"hosino-trace-"));
 after(() => rmSync(temp,{recursive:true,force:true}));
 const t = Date.UTC(2026,11,26,12);
@@ -35,7 +35,7 @@ const build = (messages,opts={}) => {
   const trace = opts.timing || createQqReplyTiming({logDir:temp,receiptsDir:temp,now:()=>opts.now ?? t+8000});
   const sid="c".repeat(64), sessions=new Map([[sid,Number.MAX_SAFE_INTEGER]]);
   const req = {headers:{cookie:"hs_sid="+sid}}, routeKey=opts.routeKey ?? key;
-  const get = factory(estimateRecord, messageUsage, (k,r)=> {
+  const get = factory(isQqToolPlan, estimateRecord, messageUsage, (k,r)=> {
     assert.equal(k,routeKey); assert.equal(req,r);
     return {sessionKey:opts.key ?? routeKey,sessionId:opts.sessionId,messages};
   },trace,()=>({sessions:[opts.session ?? session]}), sessions)["GET /api/chat/reply-trace"];

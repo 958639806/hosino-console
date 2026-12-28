@@ -1,6 +1,6 @@
-import { mountConstellation } from "./memory-constellation.js?v=2026.12.28";
-import { skyEdges } from "./sky-edges.js?v=2026.12.28";
-import { ic } from "./icons.js?v=2026.12.28";
+import { mountConstellation } from "./memory-constellation.js?v=2026.12.28.1";
+import { skyEdges } from "./sky-edges.js?v=2026.12.28.1";
+import { ic } from "./icons.js?v=2026.12.28.1";
 
 const symbols={memory:"记忆",opinion:"观点",diary:"小窝"};
 const stages={forming:"初步印象",settled:"已形成",shifting:"在动摇",fading:"已淡化"};

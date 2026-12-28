@@ -4,6 +4,8 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { validQqLatencyTail } from "./qq-latency-tail.mjs";
+import { readPreclock } from "./qq-preclock.mjs";
+import { mailboxTag, parseMailbox, readMailbox } from "./qq-mailbox.mjs";
 
 const exec = promisify(execFile);
 const unit = "openclaw-gateway.service";
@@ -17,8 +19,9 @@ const sidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const groupPattern = /^agent:main:qqbot:group:([a-f0-9]{32})$/i;
 const slow = "codex app-server dynamic tool build timings ";
 const setupTag = "[qq-setup119] ";
-const grep = String.raw`\[qq-first120\] |codex QQ runtime-start timings |codex app-server context breakdown runHash=|codex app-server preparation timings runId=\S+ sessionId=\S+ stage=native-turn-handoff outcome=ready |\[qq-setup119\] |\[qq-latency\] id=ROBOT\S+ group=[a-fA-F0-9]{6,32} phase=(received|first-partial) |codex app-server dynamic tool build timings `;
+const grep = String.raw`\[qq-first120\] |codex QQ runtime-start timings |codex app-server context breakdown runHash=|codex app-server preparation timings runId=\S+ sessionId=\S+ stage=native-turn-handoff outcome=ready |\[qq-setup119\] |\[qq-preclock128\] |\[qq-history-fast-v1\] |\[qq-admission-passive\] \{[^\r\n]{0,1000}"phase":"mailbox-selected"|\[qq-latency\] id=ROBOT\S+ group=[a-fA-F0-9]{6,32} phase=(received|first-partial) |codex app-server dynamic tool build timings `;
 const lineLimit = 128, byteLimit = 256 * 1024;
+const fileToleranceMs = 150, refreshCooldownMs = 1500;
 const fields = ["MESSAGE","_PID","_UID","_BOOT_ID","_SYSTEMD_USER_UNIT","_SYSTEMD_INVOCATION_ID"];
 const failed = state => ({version:1,state});
 const clockArg = stamp => "@" + Math.floor(stamp/1000) + "." + String(stamp%1000).padStart(3,"0");
@@ -51,8 +54,11 @@ function auditWindow(events, scope) {
   if (!time(start) || !time(end) || start>end || !ms(end-start) ||
       scope.answer<start-150 || scope.answer>end+1000 || scope.trigger>start+1500 ||
       start-scope.trigger>120000) return null;
-  // The QQ user timestamp can precede ingress. Only the journal proves receipt.
-  const lo=Math.min(start,scope.trigger)-2000, hi=end+250;
+  // A delayed transcript timestamp can exclude the ingress. The matching
+  // file may widen the search, never replace journal evidence or the audit.
+  let lo=Math.min(start,scope.trigger)-2000;
+  const hi=end+250;
+  if (scope.hintLo!=null && hi-scope.hintLo<=180000) lo=Math.min(lo,scope.hintLo);
   return hi-lo<=180000 ? {start,end,lo,hi} : null;
 }
 
@@ -161,16 +167,40 @@ function readStages(raw, total, labels) {
   return result;
 }
 
+// OpenClaw 12.3 appends a second, structured copy of the preparation
+// snapshot to console warnings. Rebuild that exact copy from the verified
+// turn and the text stages. Never discard a conflicting or truncated tail.
+function handoffStageText(raw, total, scope) {
+  const boundary=raw.indexOf(" runId=");
+  if (boundary<0) return /(?:^|[\s,])(?:runId|sessionId|sessionKey|stage|outcome|totalMs|stages)=/i.test(raw) ? null : raw;
+  const body=raw.slice(0,boundary), tokens=body.split(",");
+  const names=["connection","runtime","tools","context","prompt","runtime-start","thread-route","turn-request"];
+  if (tokens.length!==names.length || total!==String(+total)) return null;
+  const stages=[];
+  for (let i=0;i<tokens.length;i++) {
+    const m=/^([a-z-]{1,24}):(0|[1-9]\d{0,5})ms@(0|[1-9]\d{0,5})ms$/.exec(tokens[i]);
+    if (!m || m[1]!==names[i] || +m[2]>+m[3] || +m[3]>+total || (i && +m[3]<stages[i-1].elapsedMs)) return null;
+    stages.push({name:m[1],durationMs:+m[2],elapsedMs:+m[3]});
+  }
+  // Console metadata quotes strings containing '='. The header does not.
+  const run=scope.run.includes("=") ? JSON.stringify(scope.run) : scope.run;
+  const echo="runId="+run+" sessionId="+scope.sid+" sessionKey="+scope.sessionKey+
+    " stage=native-turn-handoff outcome=ready totalMs="+total+" stages="+JSON.stringify(stages);
+  return raw.slice(boundary+1)===echo ? body : null;
+}
+
 function handoffTiming(rows, source, scope, range, contextRows, runtimeRows, toPartial) {
   if (rows.length!==1 || !scope.native) return null;
   const rec=rows[0];
   if (rec.process!==source.process || rec.at<range.start-40 || rec.at>range.end+200) return null;
   const parts=/^runId=(\S{1,256}) sessionId=(\S{1,80}) stage=native-turn-handoff outcome=ready totalMs=(\d{1,6}) stages=(.{1,8000})$/.exec(rec.raw);
   if (!parts || parts[1]!==scope.run || parts[2]!==scope.sid || !ms(+parts[3]) ||
-      +parts[3]>rec.at-range.start+150 || /(?:^|\s)(?:runId|sessionId|stage|outcome|totalMs)=/.test(parts[4])) return null;
+      +parts[3]>rec.at-range.start+150) return null;
+  const body=handoffStageText(parts[4],parts[3],scope);
+  if (!body) return null;
   const labels=new Map([["connection","connectionMs"],["runtime","runtimeMs"],["tools","toolsMs"],
     ["context","contextMs"],["prompt","promptMs"],["runtime-start","runtimeStartMs"]]);
-  const stages=readStages(parts[4],+parts[3],labels);
+  const stages=readStages(body,+parts[3],labels);
   if (!stages) return null;
   const o={ms:+parts[3],...stages};
   // Report a coarse boundary only when the log timestamp and elapsed
@@ -271,6 +301,7 @@ function correlate(data, scope, range, uid) {
   const lines=data.trimEnd().split("\n").filter(Boolean);
   if (lines.length>lineLimit) return failed("incomplete");
   const ingress=[], first=[], setup=[], builds=[], relays=[], handoffs=[], contexts=[], runtimes=[];
+  const clocks=[], selections=[];
   const run=sha(scope.run).slice(0,16);
   for (const l of lines) {
     const rec=message(JSON.parse(l),range,uid);
@@ -284,6 +315,15 @@ function correlate(data, scope, range, uid) {
       const elapsed=Number(qq[4]);
       if (!ms(elapsed)) return failed("incomplete");
       (qq[3]==="received"?ingress:first).push({...rec,elapsed});
+      continue;
+    }
+    if (body.startsWith(mailboxTag)) {
+      const row=parseMailbox(body,at,rec.process);
+      if (row) selections.push(row);
+      continue;
+    }
+    if (body.includes("[qq-preclock128] ") || body.includes("[qq-history-fast-v1] ")) {
+      clocks.push(rec);
       continue;
     }
     if (body.startsWith(relayTag)) {
@@ -333,8 +373,13 @@ function correlate(data, scope, range, uid) {
   const relay=relayTiming(relays,src,scope,range,firstTextMs,beforeAgentMs);
   const handoff=handoffTiming(handoffs,src,scope,range,contexts,runtimes,
     firstTextMs==null?null:firstTextMs-beforeAgentMs);
+  // Only join samples inside this verified turn. These spans can overlap
+  // one another and never contribute additional time to the primary clock.
+  const current={runHash:run,sessionKey:scope.sessionKey,process:src.process,
+    received,start:range.start,end:range.end};
   return {version:1,state:"matched",receivedAt:Math.floor(received),firstTextMs,beforeAgentMs,
-    ...(relay?{relay}:{}),...(handoff?{handoff}:{}),
+    ...readMailbox(selections,current), ...readPreclock(clocks,current),
+    ...(relay?{relay}:{}),...(handoff?{handoff}:handoffs.length?{handoffInvalid:true}:{}),
     agentToFirstTextMs:firstTextMs==null?null:firstTextMs-beforeAgentMs,
     setup:setupSample, setupInvalid:!!setup.length && !setupSample, builds:invalidTools?[]:tools,
     buildsInvalid:invalidTools};
@@ -360,7 +405,7 @@ function eligible({sessionKey,session,rawSessionId,trigger,selected,inbound,rout
 function checkFileEvidence(cached, receivedAt, firstTextMs) {
   if (cached.state!=="matched") return cached;
   const {agentWindowMs,...result}=cached;
-  if (receivedAt!=null && (!time(receivedAt) || Math.abs(receivedAt-result.receivedAt)>150))
+  if (receivedAt!=null && (!time(receivedAt) || Math.abs(receivedAt-result.receivedAt)>fileToleranceMs))
     return failed("ambiguous");
   if (firstTextMs==null) return result;
   if (!Number.isSafeInteger(firstTextMs) || !ms(firstTextMs)) return failed("ambiguous");
@@ -397,21 +442,31 @@ export function createQqHostPhases({audit, gatewayUrl, readJournal=journal, uid=
     const {hostname,protocol}=endpoint;
     if (!Number.isSafeInteger(uid) || !["ws:","wss:"].includes(protocol) ||
         !["localhost","127.0.0.1","[::1]"].includes(hostname)) return failed("unavailable");
+    const {receivedAt,firstTextMs}=input, refresh=input.refresh===true;
+    // Keep missing or conflicting observations from a narrower query out of
+    // the wider lookup. All callers still check their own file evidence.
+    if (input.allowReceivedHint===true && time(receivedAt) && ms(scope.trigger-receivedAt) &&
+        receivedAt-fileToleranceMs<scope.trigger-2000) scope.hintLo=receivedAt-fileToleranceMs;
     const id=sha(JSON.stringify(scope)), t=now();
-    let task=pending.get(id);
-    if (!task) {
+    let slot=pending.get(id);
+    if (slot) {
+      if (refresh) slot.manual=true;
+    } else {
       const prior=cache.get(id);
-      if (prior && t>=prior.at && t-prior.at<prior.ttl) task=Promise.resolve(prior.value);
-      else {
-        if (pending.size>=2) return failed("busy");
-        task=load(scope).then(value=>{
-          if (cache.size>=64) cache.delete(cache.keys().next().value);
-          cache.set(id,{value,at:now(),ttl:value.state==="matched" && value.setup?30000:3000});
-          return value;
-        }).finally(()=>pending.delete(id));
-        pending.set(id,task);
+      if (prior && t>=prior.at && t-prior.at<prior.ttl &&
+          (!refresh || (prior.manual && t-prior.at<refreshCooldownMs))) {
+        return checkFileEvidence(prior.value,receivedAt,firstTextMs);
       }
+      if (pending.size>=2) return failed("busy");
+      slot={manual:refresh};
+      slot.task=load(scope).then(value=>{
+        cache.delete(id);
+        if (cache.size>=64) cache.delete(cache.keys().next().value);
+        cache.set(id,{value,at:now(),manual:slot.manual,ttl:value.state==="matched" && value.setup?30000:3000});
+        return value;
+      }).finally(()=>pending.delete(id));
+      pending.set(id,slot);
     }
-    return checkFileEvidence(await task,input.receivedAt,input.firstTextMs);
+    return checkFileEvidence(await slot.task,receivedAt,firstTextMs);
   };
 }

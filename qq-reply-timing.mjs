@@ -87,6 +87,17 @@ function differentTurn(trigger, replyMeta, inbound) {
     (given(runId) && given(triggerRun) && runId !== triggerRun);
 }
 
+// Shared with the trace route. Only an explicit tool step may be skipped.
+// Unknown blocks and attachments must not hide a possible second response.
+const carriesMedia = item => [item?.attachments, item?.mediaUrl, item?.mediaUrls]
+  .some(v => Array.isArray(v) ? v.length > 0 : typeof v === "string" ? !!v.trim() : v != null);
+export function isQqToolPlan(row) {
+  const blocks = toolBlocks(row);
+  return row?.role === "assistant" && row.model !== "delivery-mirror" && !carriesMedia(row) && blocks.some(isToolCall) &&
+    blocks.every(b => !carriesMedia(b) && (isToolCall(b) || isToolResult(b) || b?.type === "thinking" ||
+      (b?.type === "text" && typeof b.text === "string" && !b.text.trim())));
+}
+
 function turnFor(messages, selectedIndex) {
   const selected = messages[selectedIndex];
   let start = selectedIndex - 1;
@@ -101,12 +112,19 @@ function turnFor(messages, selectedIndex) {
 
   let end = selectedIndex + 1;
   while (end < messages.length && !isBoundary(messages[end])) end++;
-  const replies = messages.slice(start + 1, end).filter(message => {
-    if (message?.role !== "assistant" || message.model === "delivery-mirror") return false;
-    if (typeof message.content === "string") return Boolean(message.content.trim());
-    return toolBlocks(message).some(block => block && block.type !== "thinking" && !isToolCall(block) && !isToolResult(block));
-  });
-  return { trigger, inbound, preceding: messages.slice(start + 1, selectedIndex), singleReply: replies.length === 1 && replies[0] === selected };
+  const nonempty = text => typeof text === "string" && Boolean(text.trim());
+  let singleReply = selected.model !== "delivery-mirror" && (nonempty(selected.content) ||
+    toolBlocks(selected).some(b => b?.type === "text" ? nonempty(b.text) : ["image","audio","video","file","media"].includes(b?.type)));
+  let run;
+  for (let i = start; i < end && singleReply; i++) {
+    const row = messages[i], rowRun = historyRunId(row);
+    run ??= rowRun;
+    if (row?.customType === "run-failed-before-reply" ||
+        (rowRun != null && (!safeId(rowRun) || run !== rowRun))) singleReply = false;
+    if (i === selectedIndex || row?.role !== "assistant" || row.model === "delivery-mirror") continue;
+    if (i > selectedIndex || !isQqToolPlan(row) || differentTurn(trigger, row.__openclaw, inbound)) singleReply = false;
+  }
+  return { trigger, inbound, preceding: messages.slice(start + 1, selectedIndex), singleReply };
 }
 
 function measureTools(messages, runId, replyAt) {
@@ -163,7 +181,7 @@ function exactAccount(record, accountId) {
   return record.accountId === accountId || explicit.length > 0 || prefix.includes("[" + accountId + "]");
 }
 
-function collectLog(records, route, inbound) {
+function collectLog(records, route, inbound, includeHost = false) {
   if (!route || route.scope !== "group") return {};
   const group = route.targetId.toLowerCase().slice(0, 6);
   const messageHash = sha(inbound).slice(0, 16);
@@ -172,10 +190,14 @@ function collectLog(records, route, inbound) {
       .map(value => sha(value).slice(0, 16)),
   );
   const fragments = new Set(), waits = new Set(), received = new Set();
+  const preflights = includeHost ? new Set() : null;
   let send = null, seen = false;
   for (const record of records) {
     if (!exactAccount(record, route.accountId)) continue;
-    if (record.messageHash === messageHash && targetHashes.has(record.targetHash)) waits.add(record.queueMs);
+    if (record.messageHash === messageHash && targetHashes.has(record.targetHash)) {
+      waits.add(record.queueMs);
+      preflights?.add(record.preflightMs);
+    }
     if (record.id !== inbound || (record.group !== group && record.group !== route.targetId.toLowerCase())) continue;
     seen = true;
     if (record.phase === "received" && timestamp(record.at) && timestamp(record.at - record.elapsed)) {
@@ -187,10 +209,18 @@ function collectLog(records, route, inbound) {
   // A replay of the same QQ source can produce multiple runs; keep ambiguous
   // timings unknown if the retained logs show more than one ingress.
   if (received.size > 1) return { seen: true, replayed: true };
+  // Keep the public integer contract. A trace must not silently merge two
+  // conflicting measurements that happened to round to the same integer.
+  const rounded = waits.size === 1 ? waits.values().next().value : null;
+  const precise = preflights?.size === 1 ? preflights.values().next().value : undefined;
+  const conflict = preflights?.size > 1 ||
+    (precise !== undefined && (!duration(precise) || Math.round(precise) !== rounded));
   return {
     receivedAt: received.size === 1 ? received.values().next().value : null,
     firstTextMs: fragments.size === 1 ? fragments.values().next().value : null,
-    queueMs: waits.size === 1 ? waits.values().next().value : null,
+    firstConflict: fragments.size > 1,
+    queueMs: conflict ? null : rounded,
+    preflightMs: conflict ? undefined : precise,
     send, seen,
   };
 }
@@ -209,13 +239,19 @@ async function firstReceipt(dir, route, inbound, selected, turnScoped) {
     const outbound = transport(selected)?.messageId;
     const exact = outbound && outbound !== inbound;
     if (!exact && !turnScoped) return null;
-    const times = operations
+    const valid = operations
       .filter(([op, record]) => /^[a-f0-9]{64}$/.test(op) && record?.type === "delivery" &&
         record.state === "confirmed" && safeId(record.messageId) && (!exact || record.messageId === outbound) &&
-        timestamp(record.preparedAt) && timestamp(record.confirmedAt) && duration(record.confirmedAt - record.preparedAt))
-      .map(([, record]) => record.confirmedAt);
-    if (!times.length) return null;
-    return { at: Math.min(...times), scope: exact ? "reply" : "turn" };
+        timestamp(record.preparedAt) && timestamp(record.confirmedAt) && duration(record.confirmedAt - record.preparedAt));
+    // Keep preparation tied to the earliest confirmation. A tied pair with
+    // contradictory starts must not support a journal-based duration.
+    let first;
+    for (const [, record] of valid) {
+      if (!first || record.confirmedAt < first.confirmedAt ||
+          (record.confirmedAt === first.confirmedAt && record.preparedAt < first.preparedAt)) first = record;
+    }
+    if (!first) return null;
+    return { at: first.confirmedAt, preparedAt:first.preparedAt, scope: exact ? "reply" : "turn" };
   } catch {
     return null;
   }
@@ -239,7 +275,7 @@ export function qqDeliveryFromLogs(logs, trigger, sessionKey, session, replyMeta
 export function createQqReplyTiming({ logDir, logs, configFile, receiptsDir, hostPhases, now = Date.now } = {}) {
   // Standalone callers must opt in to filesystem access. The console injects its shared reader.
   const reader = logs || (logDir || configFile ? createConsoleLogs({ logDir, configFile, now }) : null);
-  return async function qqReplyTiming({ sessionKey, messageId, raw, session, includeHost = false }) {
+  return async function qqReplyTiming({ sessionKey, messageId, raw, session, includeHost = false, refresh = false }) {
     if (typeof sessionKey !== "string" || !sessionKey) return blank("not_qq");
     if (!/:qqbot:/i.test(sessionKey || "") && !(session?.key === sessionKey &&
         [session.deliveryContext?.channel, session.delivery?.context?.channel, session.channel, session.lastChannel]
@@ -270,28 +306,35 @@ export function createQqReplyTiming({ logDir, logs, configFile, receiptsDir, hos
     const date = trigger.timestamp;
     const { toolCount, knownToolCount, toolMs } = measureTools(preceding, historyRunId(selected) || historyRunId(trigger), selected.timestamp);
     const group = reader && singleReply && route?.scope === "group" && timestamp(date);
+    const manual = includeHost === true && refresh === true;
     const [logSource, candidate] = await Promise.all([
-      group ? reader.refresh() : null,
+      group ? (manual ? reader.refresh({manual:true}) : reader.refresh()) : null,
       firstReceipt(receiptsDir, route, inbound, selected, singleReply),
     ]);
-    const log = collectLog(group ? reader.recordsFor(inbound, date) : [], route, inbound);
-    const receipt = log.replayed && candidate?.scope !== "reply" ? null : candidate;
+    const log = collectLog(group ? reader.recordsFor(inbound, date) : [], route, inbound, includeHost === true);
+    const firstConflict = includeHost === true && log.firstConflict;
+    const receipt = (log.replayed || firstConflict) && candidate?.scope !== "reply" ? null : candidate;
     // Only a user-opened trace can request the extra read. An absent host
     // source must never erase independent QQ timing or receipt evidence.
     let hostTiming;
-    if (includeHost && singleReply && !log.replayed && route?.scope === "group" && timestamp(date) && hostPhases) {
+    if (firstConflict) hostTiming = {version:1, state:"ambiguous"};
+    else if (includeHost === true && singleReply && !log.replayed && route?.scope === "group" && timestamp(date) && hostPhases) {
       try {
+        const stale = logSource?.status === "stale" || logSource?.status === "missing";
         hostTiming = await hostPhases({sessionKey, session, rawSessionId:raw.sessionId,
-          trigger, selected, route, inbound, receivedAt:log.receivedAt, firstTextMs:log.firstTextMs});
+          trigger, selected, route, inbound,
+          ...(stale ? {} : {receivedAt:log.receivedAt, firstTextMs:log.firstTextMs}),
+          refresh:manual, allowReceivedHint:logSource?.status === "ready" || logSource?.status === "partial"});
       } catch { /* optional source */ }
     }
-    const useSendLog = !receipt && singleReply && log.send;
+    const useSendLog = !firstConflict && !receipt && singleReply && log.send;
     const firstDeliveryAt = receipt?.at ?? (useSendLog ? log.send.at : null);
     const deliveredMs = useSendLog ? log.send.elapsed
-      : receipt && log.receivedAt && duration(receipt.at - log.receivedAt) ? receipt.at - log.receivedAt : null;
+      : !firstConflict && receipt && log.receivedAt && duration(receipt.at - log.receivedAt) ? receipt.at - log.receivedAt : null;
     const phases = {
       receivedAt: log.receivedAt ?? null,
       queueMs: log.queueMs ?? null,
+      ...(includeHost === true && duration(log.preflightMs) ? {preflightMs:log.preflightMs} : {}),
       firstTextMs: log.firstTextMs ?? null,
       toolMs,
       deliveredMs,
@@ -301,6 +344,11 @@ export function createQqReplyTiming({ logDir, logs, configFile, receiptsDir, hos
     return {
       status, phases, knownToolCount, toolCount, firstDeliveryAt, logSource,
       ...(hostTiming ? {hostTiming} : {}),
+      ...(includeHost === true && receipt && hostTiming?.state === "matched" &&
+        timestamp(hostTiming.receivedAt) && (receipt.preparedAt < hostTiming.receivedAt ||
+          ((logSource?.status === "ready" || logSource?.status === "partial") &&
+            timestamp(log.receivedAt) && receipt.preparedAt < log.receivedAt))
+        ? {journalReceiptConflict:true} : {}),
       deliverySource: receipt ? "receipt" : useSendLog ? "qq_send_log" : null,
       deliveryScope: receipt?.scope ?? (useSendLog ? "turn" : null),
     };

@@ -44,7 +44,7 @@ import { createCompanionService } from "./companion-service.mjs";
 import { createVoicePreview } from "./voice-preview.mjs";
 import { makeAsr } from "./asr-mimo.mjs"; // HOSINO-ASR-MIMO v2
 import { createQqAvatars } from "./qq-avatar.mjs";
-import { createQqReplyTiming, qqDeliveryFromLogs, qqHistoryScope } from "./qq-reply-timing.mjs";
+import { createQqReplyTiming, isQqToolPlan, qqDeliveryFromLogs, qqHistoryScope } from "./qq-reply-timing.mjs";
 import { createQqHostPhases } from "./qq-host-phases.mjs";
 import { createConsoleLogs } from "./console-logs.mjs";
 import { messageUsage } from "./message-usage.mjs";
@@ -1086,9 +1086,7 @@ function traceTurn(rows, index) {
     if (info?.transport?.replyToId && info.transport.replyToId !== source?.messageId) return null;
     // A tool-only planning step can precede this reply. Other replies,
     // retries or later steps make the boundaries ambiguous.
-    if (i !== index && (i > index || !traceBlocks(row).some(isToolBlock) ||
-        row.content.some(b => b && !isToolBlock(b) && !isResBlock(b) && b.type !== "thinking" &&
-          (b.type !== "text" || String(b.text ?? "").trim())))) return null;
+    if (i !== index && (i > index || !isQqToolPlan(row))) return null;
   }
   if (inbound && rows.some((row, i) => i !== start && traceStart(row) &&
       row.__openclaw?.transport?.channel === "qqbot" && row.__openclaw?.transport?.messageId === inbound)) return null;
@@ -1137,7 +1135,24 @@ function traceTools(turn) {
   return {count, timed:spans.length, failed, voice, ms:spans.length ? traceMs(total) : null};
 }
 
-async function replyTrace(raw, key, id, at) {
+// A missing file timestamp need not discard the interval to a confirmed
+// receipt. Verify each clock on its own origin. A measured file interval
+// remains primary. Only the supplemental journal estimate has a 180s limit.
+// An unreliable interval never invalidates the confirmation itself.
+function journalReceiptDelay(host, confirmed, fileAt, fileFirst, measured) {
+  if (host?.version !== 1 || host.state !== "matched" || !traceStamp(host.receivedAt)) return null;
+  const elapsed = confirmed - host.receivedAt, before = host.beforeAgentMs;
+  if (!Number.isSafeInteger(before) || before < 0 || before > elapsed) return null;
+  const first = host.firstTextMs;
+  if (first != null && (!Number.isSafeInteger(first) || first < before || first > elapsed)) return null;
+  const delay = fileAt == null ? elapsed : measured;
+  if (!Number.isSafeInteger(delay) || delay < 0 ||
+      (fileAt == null ? delay > 180000 : delay !== confirmed - fileAt)) return null;
+  if (fileFirst != null && (!Number.isSafeInteger(fileFirst) || fileFirst < 0 || fileFirst > delay)) return null;
+  return delay;
+}
+
+async function replyTrace(raw, key, id, at, refresh = false) {
   const missing = {schema:1, status:"not_found"};
   if (!Array.isArray(raw?.messages) || (raw.sessionKey != null && raw.sessionKey !== key)) return missing;
   const rows = raw.messages.slice(-1000);
@@ -1181,13 +1196,16 @@ async function replyTrace(raw, key, id, at) {
   } catch {}
   if (raw.sessionId && session?.sessionId && raw.sessionId !== session.sessionId) return missing;
   let timing;
-  try { timing = await qqReplyTiming({sessionKey:key, messageId:id, raw, session, includeHost:true}); }
+  try { timing = await qqReplyTiming({sessionKey:key, messageId:id, raw, session, includeHost:true, refresh}); }
   catch { result.logStatus = "unavailable"; return result; }
   const phase = timing?.phases || {}, status = timing?.logSource?.status;
   if (["ready","stale","partial","missing"].includes(status)) result.logStatus = status;
   const logs = result.logStatus === "ready" || result.logStatus === "partial";
   if (logs) Object.assign(result.phases, {receivedAt:traceStamp(phase.receivedAt),
     queueMs:traceMs(phase.queueMs), firstTextMs:traceMs(phase.firstTextMs)});
+  if (logs && traceMs(phase.preflightMs) != null && Math.round(phase.preflightMs) === result.phases.queueMs)
+    result.phases.preflightMs = phase.preflightMs;
+  const fileReceivedAt = result.phases.receivedAt;
   if (timing?.hostTiming) {
     result.hostTiming = timing.hostTiming;
     if (timing.hostTiming.state === "matched") {
@@ -1203,6 +1221,12 @@ async function replyTrace(raw, key, id, at) {
       afterMs:logs ? traceMs(phase.deliveredMs) : null,
       ...(logs && timing.deliverySource==="qq_send_log" && traceMs(phase.firstSendMs)!=null ?
         { firstSendMs:traceMs(phase.firstSendMs) } : {})};
+    if (timing.deliverySource === "receipt" && result.hostTiming?.state === "matched") {
+      const d = result.delivery;
+      d.afterMs = timing.journalReceiptConflict ? null : journalReceiptDelay(
+        result.hostTiming, confirmed, fileReceivedAt, logs ? phase.firstTextMs : null, d.afterMs);
+      if (d.afterMs != null && fileReceivedAt == null) d.afterMsSource = "journal";
+    }
   }
   return result;
 }
@@ -1432,7 +1456,9 @@ const R = {
         (at != null && !/^\d{13}$/.test(at))) throw httpErr(400, "会话或消息标识无效");
     const sid = authed(req);
     if (!sid) throw httpErr(401, "请先登录");
-    const result = await replyTrace(await readHistory(key, req), key, id, at);
+    const flags = u.searchParams.getAll("refresh");
+    const refresh = flags.length === 1 && flags[0] === "1";
+    const result = await replyTrace(await readHistory(key, req), key, id, at, refresh);
     if (authed(req) !== sid) {
       historyWindows.logout(sid);
       throw httpErr(401, "登录状态已变化，请重新登录");

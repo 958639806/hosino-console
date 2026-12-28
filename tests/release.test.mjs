@@ -18,7 +18,9 @@ test('package supports locked independent install and Node sqlite/zstd runtime',
  assert.ok(pkg.dependencies.bcryptjs&&pkg.dependencies.ws);assert.ok(fs.existsSync(path.join(root,'package-lock.json')));
  const version=fs.readFileSync(path.join(root,'VERSION'),'utf8').trim();
  const lock=JSON.parse(fs.readFileSync(path.join(root,'package-lock.json'),'utf8'));
- assert.equal(pkg.version,version);
+ // Same-day release tags end in .N. npm uses build metadata for that revision.
+ const semver = version.replace(/^(\d+\.\d+\.\d+)\.(\d+)$/, "$1+rev.$2");
+ assert.equal(pkg.version,semver);
  assert.equal(pkg.hosinoRelease,'v'+version);
  assert.equal(lock.version,pkg.version);
  assert.equal(lock.packages[''].version,pkg.version);

@@ -22,7 +22,17 @@ function toolText(summary) {
   if (count(failed) && failed > 0) details.push(`${failed} 次报错`);
   return [`${n} 次 · ${timed && duration(ms) ? "约 " + duration(ms) : "用时未知"}`, details.join("，")];
 }
-function deliveryText(delivery) {
+function preflightTime(phases) {
+  const {preflightMs:ms,queueMs} = phases;
+  // A legacy integer is rounded. Never use it to replace an invalid or
+  // conflicting precise sample, especially a sub-millisecond wait.
+  if (!Object.hasOwn(phases,"preflightMs")) return count(queueMs) ? duration(queueMs) : null;
+  if (!Number.isFinite(ms) || ms < 0 || ms > 864e5 ||
+      (queueMs != null && queueMs !== Math.round(ms))) return null;
+  if (ms > 0 && ms < .001) return "不到 0.001 毫秒";
+  return ms.toLocaleString("zh-CN",{useGrouping:false,maximumFractionDigits:3}) + " 毫秒";
+}
+function deliveryText(delivery,receivedAt) {
   const d = delivery || {};
   if (d.status === "mirror") return ["网关已确认", "投递镜像未提供独立的 QQ 回执时间。"];
   if (d.status === "silent") return [null, "本轮选择了静默，未确认本条发送。"];
@@ -32,8 +42,14 @@ function deliveryText(delivery) {
   const what = d.status === "receipt" ? "QQ 回执" : "发送成功日志";
   const scope = d.scope === "turn" ? "本轮首次" : "本条";
   const delay = duration(d.afterMs);
+  let elapsed = null;
+  if (delay && d.afterMsSource == null) elapsed = "收到消息后 " + delay;
+  if (delay && d.afterMsSource==="journal" && d.status==="receipt" &&
+      validTime(receivedAt) && d.at-receivedAt===d.afterMs) {
+    elapsed = "按系统日志收件时刻估算，至回执共约 " + delay;
+  }
   const send = d.status==="qq_send_log" && d.scope==="turn" ? duration(d.firstSendMs) : null;
-  return [scope + "发送已确认", [what, clock(d.at), delay && "收到消息后 " + delay, send && "首次成功发送用时 " + send].filter(Boolean).join(" · ")];
+  return [scope + "发送已确认", [what, clock(d.at), elapsed, send && "首次成功发送用时 " + send].filter(Boolean).join(" · ")];
 }
 function stage(label, value, note = "") {
   return `<li class="rt-stage${value ? "" : " rt-missing"}"><span>${escape(label)}</span><b>${escape(value || "未知")}</b>${note ? `<small>${escape(note)}</small>` : ""}</li>`;
@@ -70,15 +86,79 @@ const precise = n => !Number.isFinite(n) || n < 0 || n > 180000 ? null :
 function hostRow(name, value, indent=false) {
   return `<div${indent?' class="rt-child"':""}><dt>${name}</dt><dd>${value||"未记录"}</dd></div>`;
 }
-function hostDetail(id,title,value,body,open=false) {
+function hostDetail(id,title,value,body,open=false,hint="") {
   // The shared sheet focus loop discovers native summaries via [tabindex].
-  return `<details data-rt-part="${id}"${open?" open":""}><summary tabindex="0"><span>${title}</span><b>${value}</b></summary>${body}</details>`;
+  return `<details data-rt-part="${id}"${open?" open":""}><summary tabindex="0"><span>${title}</span><b>${value}</b>${hint?`<small class="rt-insight">${escape(hint)}</small>`:""}</summary>${body}</details>`;
+}
+// Fixed keys in sampling order. Each interval includes work between marks.
+const preclockNames = [
+  ["sourceMs","准备消息来源"], ["scopeMs","来源与范围判定"],
+  ["workspaceMs","准备工作区"], ["mediaMs","处理媒体与链接"],
+  ["sessionMs","初始化会话"], ["modelMs","选择模型与渠道"],
+  ["directivesMs","解析指令"], ["inlineMs","处理内联操作"],
+  ["resolverTailMs","完成消息解析"], ["rebindMs","重新绑定来源"],
+  ["preparedMs","准备运行上下文"], ["runtimeScopeMs","运行环境与许可"],
+  ["admissionMs","队列与线程判定"], ["skillsMs","准备技能快照"],
+  ["thinkingMs","检查思考能力"], ["embeddedMs","加载内置执行器"],
+  ["accountMs","选择授权账号"], ["runnerMs","加载任务运行器"],
+  ["queuePromptMs","排队与组装提示词"], ["routeMs","路由与权限处理"],
+  ["imagesMs","读取本轮图片"], ["cronMs","记录消息与核对定时权限"]
+];
+function measuredRow([key,label,n],total,longest) {
+  const value=precise(n);
+  const bar=value && total>0 ? `<svg viewBox="0 0 100 3" preserveAspectRatio="none" aria-hidden="true"><rect height="3" width="${Math.min(100,n/total*100).toFixed(4)}"/></svg>` : "";
+  return `<div data-rt-ms="${key}"${longest?' class="rt-longest"':""}><dt>${label}${bar}</dt><dd>${value||"未记录"}</dd></div>`;
+}
+function preclockDetail(c) {
+  if (!precise(c?.ms) || c.ms>120000 || !c.parts) return "";
+  const rows=preclockNames.map(([key,name])=>[key,name,c.parts[key]]);
+  if (rows.some(([key,,n])=>!(key==="runtimeScopeMs" && n===null) && (!precise(n) || n>c.ms))) return "";
+  const measured=rows.filter(([,,n])=>n!=null);
+  const residual=Math.round(c.ms*1000)-measured.reduce((sum,[,,n])=>sum+Math.round(n*1000),0);
+  const partial=c.parts.runtimeScopeMs===null;
+  if (residual < -16 || (!partial && (residual>16 || c.unsegmentedMs>0))) return "";
+  if (partial && c.unsegmentedMs!=null && (!precise(c.unsegmentedMs) || Math.abs(residual-Math.round(c.unsegmentedMs*1000))>16)) return "";
+  const peak=Math.max(...measured.map(([,,n])=>n));
+  const leaders=measured.filter(([,,n])=>precise(n)===precise(peak));
+  const top=leaders.length===1 && peak>0 ? leaders[0] : null;
+  const hint=top ? `${partial?"已记录项中":""}${top[1]}最久 · ${precise(top[2])}` : "";
+  const gap=partial && c.unsegmentedMs>0 ? `<dl class="rt-boundary">${hostRow("未单独计时的部分",precise(c.unsegmentedMs))}</dl>` : "";
+  return hostDetail("preclock","启动前准备 · 22 项",precise(c.ms),`
+    <dl class="rt-clock">${rows.map(row=>measuredRow(row,c.ms,top===row)).join("")}</dl>${gap}
+    <p>从准备消息来源到核对定时权限。各项按先后排列，条长表示占这段准备的比例。${partial?"运行环境与许可未单独记录。":""}</p>`,false,hint);
+}
+function extraTimings(h) {
+  const m=h.mailbox, f=h.historyFast, missing=[], conflicts=[];
+  const validQueue=!h.mailboxInvalid && precise(m?.waitMs) && precise(m.heldMs) && precise(m.otherMs) &&
+    m.heldMs<=m.waitMs && m.otherMs<=m.waitMs && Math.abs(m.heldMs+m.otherMs-m.waitMs)<=1;
+  const queue=validQueue ? hostDetail("mailbox","同群等待",precise(m.waitMs),`
+    <dl class="rt-clock">${measuredRow(["heldMs","上一轮占用",m.heldMs],m.waitMs)}
+      ${measuredRow(["otherMs","其余等待",m.otherMs],m.waitMs)}</dl>
+    <p>同群内从排队到选中这条消息的时间。上方的预检排队由 QQ SDK 单独计时。</p>`,false,
+    m.heldMs>0 ? "上一轮占用 "+precise(m.heldMs) : "") : "";
+  const startup=h.preclockInvalid ? "" : preclockDetail(h.preclock);
+  const history=!h.historyFastInvalid && precise(f?.ms) && typeof f.cold==="boolean" && typeof f.hot==="boolean" && !(f.cold && f.hot)
+    ? hostDetail("history-fast","历史准备",precise(f.ms),`<dl>
+        ${hostRow("冷路径",f.cold?"采用":"未采用")}${hostRow("热路径",f.hot?"采用":"未采用")}
+      </dl><p>历史准备单独采样，无法用它推断原生交接时首次读取历史的耗时。</p>`) : "";
+  for (const [key,label,present] of [
+    ["mailbox","同群等待",queue],["preclock","启动前准备",startup],
+    ["handoff","原生请求交接准备",!h.handoffInvalid && precise(h.handoff?.ms)],
+    ["historyFast","历史准备",history]
+  ]) {
+    if (present) continue;
+    if (h[key+"Invalid"] || h[key]!=null) conflicts.push(label);
+    else if (key!=="historyFast") missing.push(label);
+  }
+  const note=(conflicts.length ? `<p class="rt-conflict">${conflicts.join("、")}记录不完整或有冲突，无法核对。</p>` : "")+
+    (missing.length ? `<p>本轮未采到${missing.join("、")}。</p>` : "");
+  return {queue,startup,history,note};
 }
 const fileOnlyFirst = h => h?.firstTextSource==="file-only" && h.firstTextMs==null;
 // First upstream event, nonempty text, SDK partial and QQ receipt are
 // independent observations. No raw labels, ids or free-form log text here.
 function firstTextSteps(h,fileOnly) {
-  const r=h.relay, a=h.handoff;
+  const r=h.relay, a=h.handoffInvalid ? null : h.handoff;
   const ready=precise(a?.ms) ? hostDetail("handoff","原生请求交接准备",precise(a.ms),`<dl>
       ${hostRow("建立连接",precise(a.connectionMs))}
       ${hostRow("准备运行环境",precise(a.runtimeMs))}
@@ -157,7 +237,7 @@ function hostSteps(h) {
   const firstLabel=precise(first) || (fileOnly ? "首段仅见文件日志" : "首段时间未知");
   const split=precise(pre) && precise(after) && precise(first) && first>0 && first===pre+after;
   const p=split ? +(pre*100/first).toFixed(1) : 0;
-  const a=h.setup;
+  const a=h.setup, extra=extraTimings(h);
   const preparation=precise(a?.ms)
     ? hostDetail("setup","运行准备",precise(a.ms),`<dl>
         ${hostRow("模块加载",precise(a.moduleMs))}
@@ -186,8 +266,9 @@ function hostSteps(h) {
       ${hostRow("收到消息 → 主任务启动",precise(pre))}
       ${hostRow("主任务启动 → QQ 首段文字",precise(after))}
     </dl>
-    ${firstTextSteps(h,fileOnly)}${preparation}${builds}
-    <p>QQ 首段是插件收到的局部回复，发送时间另看回执。首字与运行准备限量采样，工具构建只在慢日志中细分。${available.length>1?"两次构建分别记录。":""}明细不重复加到总用时。</p>
+    ${extra.queue}${extra.startup}${firstTextSteps(h,fileOnly)}${extra.history}${preparation}${builds}
+    ${extra.note}
+    <p>QQ 首段是插件收到的局部回复，发送时间另看回执。首字与准备阶段限量采样，工具构建只在慢日志中细分。${available.length>1?"两次构建分别记录。":""}各段有重叠，明细不重复加到总用时。</p>
   </li>`;
 }
 
@@ -200,7 +281,7 @@ export function renderReplyTrace(result) {
     ? result.provider + "/" + result.model : result.model || "模型未记录";
   const interval = duration(result.intervalMs);
   const when = clock(result.at);
-  const [delivery, detail] = deliveryText(result.delivery);
+  const [delivery, detail] = deliveryText(result.delivery,p.receivedAt);
   const [tools, toolNote] = toolText(result.tools);
   const warning = mirror ? "这是一条投递记录，无法据此确定模型和用量。" :
     result.scope === "message" ? "无法唯一关联触发消息。这里只显示本条记录，其他阶段保留未知。" :
@@ -215,7 +296,7 @@ export function renderReplyTrace(result) {
     <ol class="rt-list" aria-label="回复过程记录">
       ${mirror ? "" : [
         stage("收到 QQ 消息", clock(p.receivedAt)),
-        stage("预检排队", duration(p.queueMs)),
+        stage("预检排队", preflightTime(p)),
         result.scope==="turn" ? hostSteps(result.hostTiming) : "",
         stage("模型首 token", duration(p.firstTokenMs)),
         stage("首段文字", duration(p.firstTextMs), duration(p.firstTextMs) ? "从收到消息起算，可能包含多个 token。" : ""),
@@ -250,28 +331,41 @@ export function showReplyTrace({sheet, rawReq, key, m}) {
         if (expanded.has(id)) section.toggleAttribute("open", expanded.get(id));
       }
     };
-    const load = async () => {
-      if (retry.disabled) return;
+    const host = panel.closest?.('[data-sheet="reply-trace"]');
+    let generation = 0;
+    const idle = () => {
+      body.setAttribute("aria-busy","false");
+      retry.disabled = false;
+      retry.textContent = "重新读取";
+    };
+    // A preserved sheet can be reattached before the old GET settles.
+    host?.addEventListener("hosino:auth-suspend", event => {
+      if (event.target !== host || host._authSuspended !== true || !panel.isConnected) return;
+      generation++;
+      expanded.clear();
+      body.innerHTML = '<p class="rt-state" role="status">已重新登录，请重新读取这条回复的记录。</p>';
+      idle();
+    });
+    const load = async (refresh=false) => {
+      if (retry.disabled || !panel.isConnected || host?._authSuspended) return;
+      const requestGeneration = generation;
+      const current = () => panel.isConnected && generation === requestGeneration;
       retry.disabled = true;
       retry.textContent = "读取中…";
       body.setAttribute("aria-busy", "true");
       if (!body.childElementCount) body.innerHTML = '<p class="rt-state" role="status">正在核对这条回复的记录…</p>';
       try {
-        const result = await rawReq("GET", "/api/chat/reply-trace?" + query);
-        if (panel.isConnected) replace(renderReplyTrace(result));
+        const result = await rawReq("GET", "/api/chat/reply-trace?" + query + (refresh ? "&refresh=1" : ""));
+        if (current()) replace(renderReplyTrace(result));
       } catch (error) {
-        if (!panel.isConnected) return;
+        if (!current()) return;
         const reason = error?.status === 404 ? "当前服务尚未提供回复过程。" : "暂时读不到这条回复的记录，请稍后重试。";
         replace(`<p class="rt-state" role="status">${reason}</p>`);
       } finally {
-        if (panel.isConnected) {
-          body.setAttribute("aria-busy","false");
-          retry.disabled = false;
-          retry.textContent = "重新读取";
-        }
+        if (current()) idle();
       }
     };
-    retry.onclick = load;
+    retry.onclick = () => load(true);
     void load();
   }, "reply-trace");
 }

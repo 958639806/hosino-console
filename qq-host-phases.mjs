@@ -3,7 +3,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { promisify } from "node:util";
-import { validQqLatencyTail } from "./qq-latency-tail.mjs";
+import { canCorrelateQqId, validQqLatencyTail } from "./qq-latency-tail.mjs";
 import { readPreclock } from "./qq-preclock.mjs";
 import { mailboxTag, parseMailbox, readMailbox } from "./qq-mailbox.mjs";
 
@@ -392,7 +392,7 @@ function eligible({sessionKey,session,rawSessionId,trigger,selected,inbound,rout
   if (!group || trigger?.role!=="user" || selected?.role!=="assistant" || selected.model==="delivery-mirror" ||
       route?.scope!=="group" || route.accountId!=="default" || route.targetId?.toLowerCase()!==group ||
       session?.key!==sessionKey || !sidPattern.test(rawSessionId) || rawSessionId!==session.sessionId ||
-      typeof inbound!=="string" || !runPattern.test(inbound) || transport?.channel!=="qqbot" ||
+      !canCorrelateQqId(inbound) || !runPattern.test(inbound) || transport?.channel!=="qqbot" ||
       transport.accountId!=="default" || transport.messageId!==inbound ||
       meta.runId!==inbound || selected.__openclaw?.runId!==inbound ||
       !time(trigger.timestamp) || !time(selected.timestamp) || selected.timestamp<trigger.timestamp) return null;

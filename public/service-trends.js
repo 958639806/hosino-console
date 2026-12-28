@@ -141,7 +141,127 @@ function bindPlot(article, s) {
   });
 }
 
-export function mountServiceTrends(home, { request }) {
+// Local advisories share the two existing refresh paths. Host pressure is a
+// current machine-level observation, separate from longer per-process trends.
+function capacity(label, input, now, ttl) {
+  if (input?.status === "unconfigured") return { level: "unconfigured", text: label + "未接入" };
+  const { sampledAt, memory } = input?.metrics || {};
+  const { total, available } = memory || {};
+  const stale = input?.status === "stale" || valid(sampledAt) && now - sampledAt > ttl;
+  if (input?.status !== "sampled" || stale || !valid(sampledAt) || !sampledAt || sampledAt > now + 30_000 ||
+      !valid(total) || !total || !valid(available) || available > total) {
+    return { level: "unknown", text: label + (stale ? "读数过期" : "可用内存未知") };
+  }
+  const ratio = available / total;
+  const level = ratio <= .05 ? "bad" : ratio <= .1 ? "warn" : "quiet";
+  const percent = ratio > 0 && ratio < .001 ? "<0.1%" : (Math.ceil(ratio * 1000) / 10) + "%";
+  return { level, text: `${label}可用 ${mib(available)} MiB（${percent}）` };
+}
+
+const metricLabels = [["rssBytes", "进程 RSS"], ["serviceBytes", "服务总量"]];
+function reading(key, field, report, now, failure) {
+  const last = report?.rows?.at(-1);
+  if (report && !["ok", "memory_only"].includes(report.storageStatus))
+    return { state: "missing", text: report.storageStatus === "unsupported" ? "当前系统不支持" : "暂无分析" };
+  if (failure || !last || !valid(last.sampledAt) || last.sampledAt > now ||
+      now - last.sampledAt > interval * 1.5 || !valid(last[key]?.[field])) {
+    return { state: "missing", text: failure || last && now - last.sampledAt > interval * 1.5 ? "已过期" : "缺测" };
+  }
+  const check = report.memoryCheck;
+  const v = check?.version === 1 ? check.services?.[key]?.[field] : null;
+  const count = v?.count;
+  if (!valid(count) || !count || count > 145 || count > report.rows.length || !valid(v.spanMs) || v.spanMs > day)
+    return { state: "missing", text: "暂无分析" };
+  const duration = Math.round(v.spanMs / 60_000);
+  if (v.state === "rising" && count >= 9 && duration >= 38 && valid(v.deltaBytes) && v.deltaBytes > 0 &&
+      valid(v.fromBytes) && valid(v.toBytes) && v.toBytes - v.fromBytes === v.deltaBytes) {
+    return { state: "rising", text: `${duration} 分钟内持续增长 · 分段中位数 ${mib(v.fromBytes)} → ${mib(v.toBytes)} MiB`,
+      summary: `${duration} 分钟内上升 ${mib(v.deltaBytes)} MiB` };
+  }
+  if ((v.state === "jump" || v.state === "recovered") && valid(v.peakBytes) &&
+      valid(v.peakAt) && v.peakAt >= last.sampledAt - v.spanMs && v.peakAt <= last.sampledAt) {
+    const status = v.state === "jump" ? "短时升高，待观察" : "短峰已回落";
+    return { state: v.state, text: `${status} · ${time(v.peakAt,now)} 达 ${mib(v.peakBytes)} MiB` };
+  }
+  if (v.state === "learning") return { state: "learning", text: `连续 ${count} 次 · 还在采样` };
+  if (v.state === "quiet" && count >= 9) return { state: "quiet", text: `连续 ${count} 次 · 未见持续增长` };
+  return { state: "missing", text: "暂无分析" };
+}
+
+function mountWarning(home, card, clock) {
+  const section = card.querySelector(".st-check");
+  const headline = section.querySelector(".st-check-state");
+  const hosts = section.querySelector(".st-capacity");
+  const list = section.querySelector(".st-observations");
+  const tip = section.querySelector(".st-advice");
+  const button = home.ownerDocument.createElement("button");
+  button.type = "button";
+  button.className = "st-attention";
+  button.hidden = true;
+  home.querySelector("[data-rd-pending]")?.after(button);
+  button.addEventListener("click", () => {
+    section.open = true;
+    section.querySelector("summary").focus({ preventScroll: true });
+    section.scrollIntoView?.({ block: "center" });
+  });
+  let report, at, failure = false, local, remote;
+  function update() {
+    // Compare timestamps on the server's clock, even if this device is skewed.
+    const now = report ? report.generatedAt + Math.max(0, clock() - at) : clock();
+    const machines = [capacity("本机", local, now, 60_000),
+      capacity("探测端主机", remote, now, 240_000)].filter(Boolean);
+    const low = machines.filter(h => h.level === "bad" || h.level === "warn")
+      .sort((a,b) => Number(b.level === "bad") - Number(a.level === "bad"));
+    const readings = [];
+    for (const [key, title] of services) for (const [field, label] of metricLabels)
+      readings.push({ title: title + label, field, ...reading(key,field,report,now,failure) });
+    const rising = readings.filter(r => r.state === "rising");
+    const detail = low[0]?.text || (rising.length ? rising[0].title + " " + rising[0].summary : "");
+    const includes = state => readings.some(r => r.state === state);
+    const state = low[0]?.level || (rising.length ? "warn" : includes("jump") ? "watch" :
+      includes("recovered") ? "recovered" : includes("missing") || includes("learning") ? "pending" : "quiet");
+    const messages = {
+      bad: "可用内存紧张", warn: low.length ? "可用内存偏低" : "内存持续增长",
+      watch: "短时升高，等待后续采样", recovered: "短峰已回落",
+      pending: includes("missing") ? "部分趋势暂时无法判断" : "正在积累连续样本",
+      quiet: "未见持续增长",
+    };
+    const status = messages[state];
+    const full = detail || (state === "quiet" && machines.some(m => m.level === "unknown") ?
+      "服务未见持续增长 · 主机余量待核对" : status);
+    section.dataset.level = state;
+    if (headline.textContent !== full) headline.textContent = full;
+    const alert = state === "bad" || state === "warn";
+    button.hidden = !alert;
+    if (alert) {
+      button.dataset.level = state;
+      button.textContent = `${status} · ${detail}　查看依据 ›`;
+    }
+    if (!alert && button.textContent) button.textContent = "";
+    hosts.textContent = machines.map(h => h.text).join(" · ");
+    // Use only fixed labels and validated numbers. No raw API string enters HTML.
+    const diagnostic = readings.map(({ title, state, text }) =>
+      `<div data-state="${state}"><b>${title}</b><span>${text}</span></div>`).join("");
+    if (list.innerHTML !== diagnostic) list.innerHTML = diagnostic;
+    const advice = [];
+    if (low.length) advice.push("先核对可用内存与 Swap，推迟新的大任务。");
+    if (rising.some(r => r.field === "rssBytes")) advice.push("对照任务结束后的 RSS，空闲后仍增长时再查运行日志。");
+    else if (rising.length) advice.push("检查子进程与缓存占用，并对照主进程 RSS。");
+    if (!advice.length && includes("jump")) advice.push("等任务结束后再看一次，单次高点不触发增长告警。");
+    if (!advice.length && includes("learning")) advice.push("观察约 40 分钟后可判断增长，重启或缺测会重新计数。");
+    tip.textContent = advice.join("");
+  }
+  return {
+    history(data, error) {
+      if (!error || !report) { report = data; at = clock(); }
+      failure = !!error;
+      update();
+    },
+    host(here, probe) { local = here; remote = probe; update(); },
+  };
+}
+
+export function mountServiceTrends(home, { request, clock = Date.now }) {
   const hosts = home.querySelector(".rd-hosts");
   if (!hosts) return () => {};
   const card = home.ownerDocument.createElement("section");
@@ -152,18 +272,31 @@ export function mountServiceTrends(home, { request }) {
     <div class="st-tabs" role="group" aria-label="内存统计范围">
       <button type="button" data-st-mode="rssBytes" aria-pressed="true">进程 RSS</button>
       <button type="button" data-st-mode="serviceBytes" aria-pressed="false">服务总量</button>
-    </div></div><div class="st-body"></div>
+    </div></div>
+    <details class="st-check">
+      <summary><b>内存预警</b><span class="st-check-state" role="status">正在核对采样…</span></summary>
+      <div class="st-capacity"></div>
+      <div class="st-observations"></div>
+      <p class="st-advice"></p>
+      <details class="st-rule"><summary>如何判断</summary>
+        <p>主机可用内存降到 10% 时提醒，降到 5% 时重点提示。探测端仅检查可用内存。本机分别检查进程和服务总量的增长。</p>
+        <p>看同一进程最近约 40 分钟、2、6 和 12 小时内的连续样本。分成四段，中位数逐段上升、首尾增量达到门槛，且最近仍在增长才提醒。重启和缺测会打断判断。</p>
+        <p>门槛取首段中位数的 10%。RSS 最低 64 MiB、最高 256 MiB，服务总量最低 128 MiB、最高 512 MiB。曲线上升不能单独证明内存泄漏。仅在本页提醒，不会自动重启服务。</p>
+      </details>
+    </details>
+    <div class="st-body"></div>
     <div class="st-foot"><span class="st-description">正在读取采样…</span><span class="st-stamp"></span></div>
     <div class="st-notice" role="status"></div>`;
   const body = card.querySelector(".st-body"), notice = card.querySelector(".st-notice");
   const description = card.querySelector(".st-description"), last = card.querySelector(".st-stamp");
+  const warning = mountWarning(home, card, clock);
   let report, mode = "rssBytes", failure = "", busy = false;
   function paint() {
     const rows = report?.rows || [];
     const latest = rows.at(-1)?.sampledAt;
     const notes = [];
     if (failure) notes.push(failure);
-    if (report?.storageStatus === "memory_only") notes.push("历史写入失败，新样本仅保存在内存里。");
+    if (report?.storageStatus === "memory_only") notes.push("新样本仅保存在内存中，磁盘历史未确认。");
     if (report?.storageStatus === "unsupported") notes.push("当前系统不支持这项采样。");
     notice.textContent = notes.join(" ");
     if (!rows.length) {
@@ -192,17 +325,23 @@ export function mountServiceTrends(home, { request }) {
     for (const b of card.querySelectorAll("[data-st-mode]")) b.setAttribute("aria-pressed", String(b === button));
     paint();
   }));
-  return async function refresh() {
+  async function refresh() {
     if (busy || !home.isConnected) return;
     busy = true;
     try {
       const result = await request("GET", "/api/service-trends");
-      if (!valid(result?.generatedAt) || result.generatedAt >= 8.63e15 || !Array.isArray(result.rows) || result.rows.length > 320) throw new Error();
+      if (!valid(result?.generatedAt) || !result.generatedAt || result.generatedAt >= 8.63e15 ||
+          !Array.isArray(result.rows) || result.rows.length > 320) throw new Error();
       report = result;
       failure = "";
     } catch (error) {
       failure = error?.status === 404 ? "当前后台暂未提供服务内存趋势。" : "内存趋势读取失败，请稍后刷新。";
     } finally { busy = false; }
-    if (home.isConnected) paint();
-  };
+    if (home.isConnected) {
+      paint();
+      warning.history(report, failure);
+    }
+  }
+  refresh.observeHost = (local, probe) => { if (home.isConnected) warning.host(local, probe); };
+  return refresh;
 }

@@ -1,0 +1,28 @@
+/* Compact entry points shared by the daily page, conversations and the overview. */
+.shell .hs-desk-nav,.shell .hs-desk-session{display:flex;align-items:center;min-width:0}
+.shell .hs-desk-nav{margin-top:12px;gap:8px;flex-wrap:wrap}
+.shell .hs-desk-nav a,.shell .hs-desk-session{
+  display:flex;align-items:center;gap:8px;min-width:0;color:var(--ink);
+  font:650 14px/1.4 var(--font);text-decoration:none;min-height:42px;
+  padding:8px 14px;border-radius:14px;border:1px solid var(--line);background:var(--surface);
+  transition:border-color .16s,color .16s
+}
+.shell .hs-desk-nav a{flex:1 1 140px;justify-content:center}
+.shell .hs-desk-nav svg,.shell .hs-desk-session svg{width:18px;height:18px;color:var(--accent);flex:none}
+.shell .hs-desk-nav a:first-child svg,.shell .hs-desk-session>svg:first-child{color:var(--xy-teal,var(--ok))}
+.shell .hs-desk-nav a:nth-child(2) svg{color:var(--ink2)}
+.shell .hs-desk-nav b:not([hidden]){border-radius:30px;padding:3px 9px;background:var(--accent-soft);color:var(--accent);font-size:12px}
+.shell .hs-desk-nav a:hover,.shell .hs-desk-session:hover{color:var(--accent);border-color:var(--accent)}
+.shell .hs-desk-nav a:focus-visible,.shell .hs-desk-session:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.shell .hs-desk-session{margin:4px 0 10px;box-shadow:none;min-height:38px;gap:7px;padding:7px 10px}
+.shell .hs-desk-session small{font-weight:400;font-size:12px;color:var(--ink2);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;flex:1;min-width:0}
+.shell .hs-desk-session>svg:last-child{width:14px;height:14px;color:var(--ink3);margin-left:auto}
+.shell .xy-life-cards .xy-world.rd-appointment{background:linear-gradient(125deg,#fbdfcf,#fff2d0);color:#813f2b}
+.shell .xy-life-cards .xy-world.rd-close{background:linear-gradient(128deg,#ecdffe,#f9e4ee);color:#6b406b}
+@media(max-width:600px){
+  .shell .hs-desk-nav{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) minmax(0,1fr);gap:6px}
+  .shell .hs-desk-nav a{min-height:64px;padding:8px 4px;font-size:12px;display:flex;flex-direction:column;gap:4px;text-align:center;height:100%}
+  .shell .hs-desk-nav b:not([hidden]){line-height:1.2;font-size:11px}
+  .shell .hs-desk-nav a:focus-visible{outline-offset:0}
+}
+@media(prefers-reduced-motion:reduce){.shell .hs-desk-nav a,.shell .hs-desk-session{transition:none}}

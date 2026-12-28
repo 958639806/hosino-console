@@ -1,4 +1,4 @@
-import { ic } from "./icons.js?v=2026.12.28.1";
+import { ic } from "./icons.js?v=2026.12.28.2";
 
 const API = "/api/companion/";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[c]));

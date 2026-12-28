@@ -1,7 +1,7 @@
 // 星野控制台导航、像素图和概览。
-import { drawPortrait, drawCat } from "../nook-cat.js?v=2026.12.28.1";
-import { drawRoom } from "../nook-room.js?v=2026.12.28.1";
-import { ic } from "../icons.js?v=2026.12.28.1";
+import { drawPortrait, drawCat } from "../nook-cat.js?v=2026.12.28.2";
+import { drawRoom } from "../nook-room.js?v=2026.12.28.2";
+import { ic } from "../icons.js?v=2026.12.28.2";
 
 const esc = x => String(x ?? "").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const groupA = [
@@ -48,12 +48,15 @@ export function paintArt(root=document) {
   }
   const defaultPeriod=isDark()?"night":"day";
   for (const c of root.querySelectorAll("canvas.hs-room")) {
-    const room=c._room, period=room?.period||defaultPeriod;
-    if(c.dataset.period===period)continue;
+    const room=c._room, period=room?.period||defaultPeriod, garden=room?.garden;
+    const appearance=[room?.lamp,room?.outfit,room?.sleeping,garden?.species,garden?.progress,
+      garden?.watered,garden?.rug,garden?.weather,garden?.pin].join("/");
+    if(c.dataset.period===period && c._appearance===appearance)continue;
     const ctx=c.getContext("2d"); if(!ctx)continue;
-    drawRoom(ctx,{period,lamp:room?.lamp??true,frame:0});
-    drawCat(ctx,{period,outfit:room?.outfit||"pink",action:room?.sleeping?"sleep":"idle",frame:.3});
+    drawRoom(ctx,{period,lamp:room?.lamp??true,frame:0,garden});
+    drawCat(ctx,{period,outfit:room?.outfit||"pink",action:room?.sleeping?"sleep":"idle",frame:.3,pin:garden?.pin});
     c.dataset.period=period;
+    c._appearance=appearance;
   }
 }
 export function navigation(hidden) {

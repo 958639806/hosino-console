@@ -12,7 +12,27 @@ function periodOf(ms) {
 const outfits = ["pink", "blue", "mint"];
 const counts = () => ({ pet: 0, feed: 0, play: 0, read: 0, sleep: 0 });
 const touches = Object.keys(counts());
-const actions = [...touches, "visit", "wake", "outfit", "lamp", "note"];
+const actions = [...touches, "visit", "wake", "outfit", "lamp", "note", "water", "decorate"];
+const companionTouches = ["pet", "feed", "play", "read"];
+const flowerKinds = ["peach", "honey", "moon"];
+const GROWTH = 8;
+const decorations = {
+  rug: { rose: 0, mint: 2, night: 8 },
+  weather: { clear: 0, petals: 0, rain: 0, snow: 0 },
+  pin: { none: 0, peach: 8, honey: 16, moon: 24 },
+};
+const challenges = body => body.action === "water" || body.action === "decorate" || body.daily === true;
+const newGarden = () => ({ version: 1, waters: 0, bonds: 0, waterDate: "", bondDate: "",
+  rug: "rose", weather: "clear", pin: "none" });
+// Unlocks and progress are always derived from two daily, server-side counters.
+function gardenView(g, date) {
+  const points = g.waters + g.bonds;
+  // Keep a flower in bloom until the next care action, even after an absence.
+  const pot = Math.floor(Math.max(0, points - 1) / GROWTH);
+  return { points, progress: points - pot * GROWTH, blooms: Math.floor(points / GROWTH),
+    species: flowerKinds[pot % flowerKinds.length], watered: g.waterDate === date, bonded: g.bondDate === date,
+    rug: g.rug, weather: g.weather, pin: g.pin };
+}
 const awards = [
   ["visit", "初次见面", "第一次来小窝看星野", 1],
   ["pet", "摸摸脑袋", "累计摸头 10 次", 10],
@@ -23,6 +43,11 @@ const awards = [
   ["note", "纸短情长", "在日记里留下第一句话", 1],
   ["streak", "七日之约", "连续 7 天来小窝", 7],
   ["night", "晚安好梦", "在夜里哄星野睡一次觉", 1],
+];
+const gardenAwards = [
+  ["water", "小小园丁", "第一次为窗边的花浇水", 1],
+  ["bloom", "第一朵花", "第一次把花儿养到盛开", 1],
+  ["bouquet", "三色花束", "集齐 3 种小花和它们的发饰", 3],
 ];
 const error = (http, message) => Object.assign(new Error(message), { http });
 const validCount = x => Number.isSafeInteger(x) && x >= 0;
@@ -65,6 +90,24 @@ function initial() {
     stats: { visits: 0, streak: 0, ...counts() }, today: null, diary: [] };
 }
 const validCounts = row => isRecord(row) && touches.every(k => validCount(row[k]));
+function eligible(g, slot, value) {
+  return typeof slot === "string" && Object.hasOwn(decorations, slot)
+    && typeof value === "string" && Object.hasOwn(decorations[slot], value)
+    && g.waters + g.bonds >= decorations[slot][value];
+}
+function isDay(d) {
+  if (typeof d !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return false;
+  const at = Date.parse(d + "T00:00:00Z");
+  return Number.isFinite(at) && new Date(at).toISOString().slice(0, 10) === d;
+}
+function validGarden(g, s) {
+  // The previous format had no garden. Never infer days of care from visit streaks.
+  if (g === undefined) return true;
+  const day = (count, d) => validCount(count) && count <= s.stats.visits
+    && (count ? isDay(d) && d <= s.diary[0].date : d === "");
+  return isRecord(g) && g.version === 1 && day(g.waters, g.waterDate) && day(g.bonds, g.bondDate)
+    && validCount(g.waters + g.bonds) && Object.keys(decorations).every(k => eligible(g, k, g[k]));
+}
 function validState(s) {
   return s?.version === 1 && validCount(s.revision) && outfits.includes(s.outfit) && typeof s.lamp === "boolean"
     && Array.isArray(s.worn) && s.worn.length <= outfits.length && s.worn.every(v => outfits.includes(v))
@@ -75,7 +118,8 @@ function validState(s) {
     && Array.isArray(s.diary) && s.diary.length > 0 && s.diary.length <= KEEP
     && s.diary.every((d, i) => /^\d{4}-\d{2}-\d{2}$/.test(d?.date) && (i === 0 || s.diary[i - 1].date > d.date)
       && validNote(d.note) && typeof d.title === "string" && typeof d.text === "string"
-      && validCount(d.mood?.score) && d.mood.score <= 100 && ["id", "label", "reason"].every(k => typeof d.mood[k] === "string"));
+      && validCount(d.mood?.score) && d.mood.score <= 100 && ["id", "label", "reason"].every(k => typeof d.mood[k] === "string"))
+    && validGarden(s.garden, s);
 }
 function load(file) {
   try {
@@ -92,7 +136,9 @@ function save(file, state) {
   const tmp = file + "." + randomUUID() + ".tmp";
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(tmp, JSON.stringify(state), { mode: 0o600, flag: "wx" });
+    const bytes = JSON.stringify(state);
+    if (Buffer.byteLength(bytes) > 512 * 1024 || !validState(state)) throw new Error();
+    fs.writeFileSync(tmp, bytes, { mode: 0o600, flag: "wx" });
     fs.renameSync(tmp, file);
   } catch {
     try { fs.unlinkSync(tmp); } catch {}
@@ -138,9 +184,11 @@ function diaryEntry(date, today, mood, note, period) {
   return { date, title, text: lines.join(""), note, mood };
 }
 function achievements(s, sleptAtNight = false) {
+  const garden = s.garden ?? newGarden(), blooms = Math.floor((garden.waters + garden.bonds) / GROWTH);
   const progress = { ...s.stats, visit: s.stats.visits, outfit: s.worn.length,
+    water: garden.waters, bloom: blooms, bouquet: blooms,
     note: Number(Boolean(s.diary[0]?.note)), night: Number(sleptAtNight) };
-  return awards.map(([id, title, description, target]) => {
+  return [...awards, ...gardenAwards].map(([id, title, description, target]) => {
     const unlockedAt = s.unlocked[id] ?? null;
     return { id, title, description, target, progress: unlockedAt != null ? target : Math.min(target, progress[id] || 0),
       unlocked: unlockedAt != null, unlockedAt };
@@ -151,6 +199,12 @@ function validate(b) {
   if (b.action === "outfit" && !outfits.includes(b.outfit)) throw error(400, "请选一种已有的衣服颜色");
   if (b.action === "lamp" && typeof b.lamp !== "boolean") throw error(400, "请指定小灯的开关状态");
   if (b.action === "note" && !validNote(b.note)) throw error(400, "留言最多 200 个字");
+  if ("daily" in b && (b.action !== "play" || b.daily !== true)) throw error(400, "请通过今日陪伴来互动");
+  if (challenges(b) && (b.confirm !== true || !isDay(b.date) || !validCount(b.revision)))
+    throw error(400, "请刷新小窝再操作");
+  if (b.action === "decorate" && !(typeof b.slot === "string" && Object.hasOwn(decorations, b.slot)
+      && typeof b.value === "string" && Object.hasOwn(decorations[b.slot], b.value)))
+    throw error(400, "请选一种已有的装扮");
 }
 
 export function createNookService({ file, now = Date.now, signals = createNookSignals(now) }) {
@@ -160,7 +214,7 @@ export function createNookService({ file, now = Date.now, signals = createNookSi
     const head = s.diary[0], fresh = head?.date !== date;
     const t = fresh ? { ...counts(), sleeping: false, last: "visit", chats: null, grudges: null } : s.today;
     let note = fresh ? "" : head.note;
-    const a = b?.action;
+    const a = b?.action, g = s.garden ?? newGarden();
     let changed = false, sleptAtNight = false;
     // Remember the last successful aggregate for this day. A cold cache is not evidence of zero activity.
     const observed = signals.read(at);
@@ -169,6 +223,13 @@ export function createNookService({ file, now = Date.now, signals = createNookSi
     }
     if (b) {
       if (head?.date > date) throw error(409, "小窝日期早于上次记录，请检查系统时间");
+      if (challenges(b)) {
+        if (b.date !== date || b.revision !== s.revision)
+          throw error(409, "小窝有新变化，请核对后再试一次");
+        if (a === "water" && g.waterDate === date) throw error(409, "今天的水已经浇过啦");
+        if (b.daily && g.bondDate === date) throw error(409, "今天已经陪过星野啦");
+        if (a === "decorate" && !eligible(g, b.slot, b.value)) throw error(409, "这件装扮还没有解锁");
+      }
       if (a === "note" && "date" in b && b.date !== date)
         throw error(409, "已经是新的一天，请刷新后再留言");
       if (a === "note" && "previousNote" in b && b.previousNote !== note)
@@ -183,6 +244,13 @@ export function createNookService({ file, now = Date.now, signals = createNookSi
       if (touches.includes(a) && !(a === "sleep" && t.sleeping)) {
         t[a]++; s.stats[a]++; t.sleeping = a === "sleep"; t.last = a; changed = true;
         sleptAtNight = a === "sleep" && period === "night";
+        if (companionTouches.includes(a) && g.bondDate !== date) {
+          g.bonds++; g.bondDate = date;
+        }
+      } else if (a === "water") {
+        g.waters++; g.waterDate = date; changed = true;
+      } else if (a === "decorate" && g[b.slot] !== b.value) {
+        g[b.slot] = b.value; changed = true;
       } else if (a === "wake" && t.sleeping) {
         t.sleeping = false; t.last = a; changed = true;
       } else if (a === "outfit" && b.outfit !== s.outfit) {
@@ -202,6 +270,8 @@ export function createNookService({ file, now = Date.now, signals = createNookSi
       s.diary.length = Math.min(KEEP, s.diary.length);
     }
     if (b && changed) {
+      // One atomic file for all actions. Old entries, wardrobe, notes and sleep remain untouched.
+      s.garden = g;
       for (const award of achievements(s, sleptAtNight)) {
         if (!award.unlocked && award.progress >= award.target) s.unlocked[award.id] = at;
       }
@@ -217,8 +287,12 @@ export function createNookService({ file, now = Date.now, signals = createNookSi
     if (fresh && !b && head?.date !== dateOf(at - DAY)) st.streak = 0;
     const stats = { ...st, affection, level: 1 + Math.floor(affection / 20) };
     const { pet, feed, play, read, sleep, chats, grudges } = t;
+    // Old cached clients only have sprites for the original nine achievements.
+    const wall = achievements(s);
     return { date, now: at, period, outfit: s.outfit, lamp: s.lamp, sleeping: t.sleeping, mood, stats,
-      today: { pet, feed, play, read, sleep, chats, grudges }, diary: s.diary, history, achievements: achievements(s), revision: s.revision };
+      today: { pet, feed, play, read, sleep, chats, grudges }, diary: s.diary, history,
+      garden: gardenView(g, date), achievements: wall.slice(0, awards.length),
+      gardenAchievements: wall.slice(awards.length), revision: s.revision };
   }
   return { get: () => run(null), action: b => { validate(b); return run(b); } };
 }

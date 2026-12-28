@@ -167,8 +167,23 @@ test("silent turn and changed gateway session cannot present a successful delive
   const r=await build([trigger,{...answer,content:"NO_REPLY"}])();
   assert.equal(r.delivery.status,"conflict");
   assert.doesNotMatch(renderReplyTrace(r),/发送已确认/);
-  const s=await build([trigger,{...tool,content:[{type:"toolCall",id:"quiet",name:"stay_silent"}]},answer],{timing:async()=>({})})();
-  assert.equal(s.delivery.status,"silent");
+  const plan={...tool,content:[{type:"toolCall",id:"quiet",name:"stay_silent"}]};
+  const quiet={...res,toolCallId:"quiet",toolName:"stay_silent",details:{status:"silent"},content:"NO_REPLY"};
+  const noTiming={timing:async()=>({})};
+  const proposed=await build([trigger,plan,answer],noTiming)();
+  assert.equal(proposed.delivery.status,"unknown");
+  const refused=await build([trigger,plan,{...quiet,isError:true,details:{status:"denied"}},answer],noTiming)();
+  assert.equal(refused.delivery.status,"unknown");
+  const marker={...answer,content:[{type:"text",text:"NO_REPLY"}]};
+  const executed=await build([trigger,plan,quiet,marker],noTiming)();
+  assert.equal(executed.delivery.status,"silent");
+  const conflicting=await build([trigger,plan,quiet,marker])();
+  assert.equal(conflicting.delivery.status,"conflict");
+  assert.doesNotMatch(renderReplyTrace(conflicting),/发送已确认/);
+  for(const flag of [{truncated:true},{__openclaw:{truncated:true}},{isError:true},{is_error:true}]) {
+    const broken={...marker,content:[{...marker.content[0],...flag}]};
+    assert.equal((await build([trigger,plan,quiet,broken],noTiming)()).delivery.status,"unknown");
+  }
   const changed=await build(messages,{sessionId:"A",session:{...session,sessionId:"B"}})();
   assert.equal(changed.status,"not_found");
 });

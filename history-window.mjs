@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { canCorrelateQqId } from "./qq-latency-tail.mjs";
 
 // Only the gateway response has a short raw cache. Everything reusable across
 // gateway reads is a detached, redacted string, keyed by its complete input.
@@ -287,7 +288,7 @@ export function createHistoryWindow({
       while (left > 0 && rows[left - 1].turn === rows[start].turn) left--;
       while (right < rows.length && rows[right].turn === rows[end - 1].turn) right++;
     }
-    const out = [], trigs = new Map(), deliveryMeta = new WeakMap();
+    const out = [], trigs = new Map(), deliveryMeta = new WeakMap(), sourceRows = new WeakMap();
     for (let i = left; i < right; i++) {
       const { m, turn, trigger, tools: list } = rows[i], o = m.__openclaw || {};
       const turnId = "t" + turn, visible = i >= start && i < end;
@@ -300,10 +301,16 @@ export function createHistoryWindow({
         if (o.idempotencyKey || m.idempotencyKey) e.idempotencyKey = o.idempotencyKey || m.idempotencyKey;
         if (o.runId) e.runId = o.runId;
         e.sender = rows[i].sender;
+        if (o.transport != null) {
+          const {channel,accountId,messageId}=o.transport;
+          e.qqInbound=channel==="qqbot" && accountId==="default" && (o.runId==null || o.runId===messageId) &&
+            canCorrelateQqId(messageId) && /^ROBOT[!-~]{1,251}$/.test(messageId) && !/["'\\]/.test(messageId);
+        }
         if (Array.isArray(m.content) && m.content.some(isResBlock)) e.content = m.content.filter(b => !isResBlock(b));
       }
       if (m.role === "assistant") {
         deliveryMeta.set(e, o);
+        sourceRows.set(e, m);
         if (!page) lazyField(e, "tokenUsage", () => messageUsage(m));
         else if (visible) {
           e.tokenUsage = messageUsage(m);
@@ -357,7 +364,7 @@ export function createHistoryWindow({
         return message;
       });
     }
-    return { out, trigs, deliveryMeta, inputs, range, expose };
+    return { out, trigs, deliveryMeta, sourceRows, inputs, range, expose };
   }
 
   return { read, project, invalidate, logout, clearRendered: () => rendered.drop(() => true),

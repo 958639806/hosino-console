@@ -19,6 +19,7 @@ docs/UPGRADE-2026.12.26.md -export-ignore
 docs/UPGRADE-2026.12.27.md -export-ignore
 docs/UPGRADE-2026.12.28.md -export-ignore
 docs/UPGRADE-2026.12.28.1.md -export-ignore
+docs/UPGRADE-2026.12.28.2.md -export-ignore
 # Patch manifests are verified against the shipped LF files, including on Windows.
 patches/qq-conversation-2026.12.3/** text eol=lf
 patches/qq-voice-2026.12.3/** text eol=lf
@@ -26,3 +27,4 @@ patches/companion-2026.12.3/** text eol=lf
 patches/qq-heartbeat-2026.12.3/** text eol=lf
 patches/qq-reply-timing-2026.12.3/** text eol=lf
 bump-version.sh text eol=lf
+patches/qq-social-2026.12.3/** text eol=lf

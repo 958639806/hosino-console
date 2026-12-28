@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -64,6 +65,11 @@ const browserArgs = [
   "--disable-gpu",
   "--no-first-run",
   "--no-default-browser-check",
+  "--disable-background-networking", "--disable-component-update", "--disable-sync",
+  "--disable-extensions", "--disable-default-apps", "--disable-breakpad",
+  "--proxy-server=http://127.0.0.1:1",
+  "--proxy-bypass-list=localhost;127.0.0.1;[::1]",
+  "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1, EXCLUDE [::1]",
   ...(process.platform === "linux" ? ["--no-sandbox", "--disable-dev-shm-usage"] : []),
 ];
 const types = {
@@ -84,6 +90,11 @@ function listen(server) {
 function servePreview() {
   return createServer((req, res) => {
     const rel = decodeURIComponent(new URL(req.url, "http://127.0.0.1").pathname).replace(/^\/+/, "") || "index.html";
+    if (/^__preview_blank__\/profile-[a-zA-Z0-9]{6}$/.test(rel)) {
+      res.writeHead(200, { "Content-Type": types[".html"], "Cache-Control": "no-store" });
+      res.end("<!doctype html><title>Starting preview</title>");
+      return;
+    }
     const file = path.resolve(root, rel);
     const ext = path.extname(file).toLowerCase();
     if (!file.startsWith(root) || !types[ext] || !existsSync(file)) {
@@ -130,38 +141,127 @@ async function waitFor(fn, timeout = 8000) {
   throw new Error("timeout");
 }
 
-async function openPreview(t) {
-  if (!browser) {
-    t.skip("Chrome, Chromium, or Edge is required for preview interaction tests");
-    return;
+// Keep Edge's automatic import/cache files out of the user's home, too.
+// One home per test file. Every launch gets its own, unshared Chromium profile.
+let sandbox;
+function scratch(parent, prefix) {
+  const dir = mkdtempSync(path.join(parent, prefix));
+  const identity = lstatSync(dir, {bigint:true});
+  const check = () => {
+    assert.equal(realpathSync(dir), dir);
+    assert.equal(path.dirname(dir), parent);
+    assert.equal(path.basename(dir).slice(0, prefix.length), prefix);
+    assert.match(path.basename(dir).slice(prefix.length), /^[a-zA-Z0-9]{6}$/);
+    const current = lstatSync(dir, {bigint:true});
+    assert.ok(current.isDirectory() && !current.isSymbolicLink());
+    assert.equal(current.dev, identity.dev);
+    assert.equal(current.ino, identity.ino);
+  };
+  check();
+  return { dir, async clean() {
+    check();
+    await rm(dir, { recursive:true, force:true, maxRetries:12, retryDelay:100 });
+    assert.ok(!existsSync(dir));
+  }};
+}
+
+function browserHome() {
+  if (sandbox) return sandbox;
+  sandbox = scratch(realpathSync(tmpdir()), "hs-preview-");
+  const dir = sandbox.dir;
+  const env = { ...process.env, TEMP:dir, TMP:dir, TMPDIR:dir, HOME:dir, USERPROFILE:dir, OPENCLAW_HOME:dir };
+  if (process.platform === "win32") {
+    env.LOCALAPPDATA = path.join(dir, "AppData", "Local");
+    env.APPDATA = path.join(dir, "AppData", "Roaming");
+    mkdirSync(env.LOCALAPPDATA, {recursive:true});
+    mkdirSync(env.APPDATA, {recursive:true});
   }
-  const server = servePreview();
-  const port = await listen(server);
-  const debugPort = 9200 + Math.floor(Math.random() * 500);
-  const profile = mkdtempSync(path.join(tmpdir(), "hs-preview-"));
+  sandbox.env = env;
+  return sandbox;
+}
+test.after(async () => { if (sandbox) await sandbox.clean(); });
+
+class BrowserNotStarted extends Error {}
+
+async function launchPreview(port) {
+  const { dir, env } = browserHome();
+  const profile = scratch(dir, "profile-");
+  const initial = "http://127.0.0.1:" + port + "/__preview_blank__/" + path.basename(profile.dir);
   const proc = spawn(browser, [
-    ...browserArgs,
-    `--remote-debugging-port=${debugPort}`,
-    `--user-data-dir=${profile}`,
-    "about:blank",
-  ], { stdio: "ignore" });
-  t.after(() => {
-    try { proc.kill(); } catch {}
-    server.close();
-    try { rmSync(profile, { recursive: true, force: true }); } catch {}
+    ...browserArgs, "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1",
+    "--user-data-dir=" + profile.dir, initial,
+  ], { stdio:"ignore", windowsHide:true, env });
+  let spawnError, ws;
+  proc.on("error", e => { spawnError = e; });
+  const closed = new Promise(resolve => proc.once("close", resolve));
+  async function close() {
+    if (ws?.readyState === WebSocket.OPEN) {
+      try { ws.send(JSON.stringify({ id:999999, method:"Browser.close" })); } catch {}
+      await Promise.race([closed, delay(1800, undefined, {ref:false})]);
+    }
+    if (proc.pid && proc.exitCode === null && proc.signalCode === null) proc.kill();
+    await closed;
+    try { ws?.close(); } catch {}
+    await profile.clean();
+  }
+  try {
+    // Retry is limited to a failed launch *before* any debugger connection.
+    const deadline = Date.now() + 20_000;
+    const marker = path.join(profile.dir, "DevToolsActivePort");
+    while (!existsSync(marker)) {
+      if (spawnError) throw spawnError;
+      if (proc.exitCode !== null || proc.signalCode !== null || Date.now() >= deadline) {
+        throw new BrowserNotStarted("This isolated browser did not publish a debugging port");
+      }
+      await delay(50);
+    }
+    const [debugPort, endpoint] = await waitFor(() => {
+      const [raw, id] = readFileSync(marker, "utf8").split(/\r?\n/);
+      return raw && id ? [Number(raw), id] : null;
+    });
+    assert.ok(Number.isInteger(debugPort) && debugPort > 0 && debugPort < 65536);
+    assert.match(endpoint, /^\/devtools\/browser\/[a-zA-Z0-9_-]+$/);
+    const base = "127.0.0.1:" + debugPort;
+    const info = route => fetch("http://" + base + "/json/" + route, {
+      signal:AbortSignal.timeout(2000), redirect:"error",
+    }).then(r => r.json());
+    // Match both the per-profile browser endpoint and the unique blank tab.
+    const page = await waitFor(async () => {
+      assert.ok(proc.exitCode === null && proc.signalCode === null);
+      const version = await info("version").catch(() => null);
+      if (!version) return null;
+      assert.equal(version.webSocketDebuggerUrl, "ws://" + base + endpoint);
+      const pages = await info("list").catch(() => []);
+      return pages.find(p => p.type === "page" && p.url === initial && p.webSocketDebuggerUrl);
+    });
+    const target = new URL(page.webSocketDebuggerUrl);
+    assert.equal(target.origin, "ws://" + base);
+    assert.equal(target.pathname, "/devtools/page/" + page.id);
+    ws = new WebSocket(target);
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("Preview debugging connection timed out")), 8000);
+      ws.addEventListener("open", () => { clearTimeout(timer); resolve(); }, {once:true});
+      ws.addEventListener("error", e => { clearTimeout(timer); reject(e); }, {once:true});
+    });
+    return { ws, profile:profile.dir, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+async function openPreview(t) {
+  assert.ok(browser, "Chrome, Chromium, or Edge is required for preview interaction tests");
+  const server = servePreview();
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const port = await listen(server);
+  const session = await launchPreview(port).catch(error => {
+    if (!(error instanceof BrowserNotStarted)) throw error;
+    t.diagnostic("The first browser did not start. Retrying once in a fresh profile.");
+    return launchPreview(port);
   });
-  const version = await waitFor(async () => {
-    try { return await fetch(`http://127.0.0.1:${debugPort}/json/version`).then(r => r.json()); }
-    catch { return null; }
-  });
-  const pages = await fetch(`http://127.0.0.1:${debugPort}/json/list`).then(r => r.json());
-  const page = pages.find(p => p.type === "page") || pages[0];
-  const ws = new WebSocket(page.webSocketDebuggerUrl || version.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener("open", resolve);
-    ws.addEventListener("error", reject);
-  });
-  t.after(() => { try { ws.close(); } catch {} });
+  t.after(session.close);
+  const { ws, profile } = session;
   const cdp = new Cdp(ws);
   await cdp.send("Page.enable");
   await cdp.send("Runtime.enable");

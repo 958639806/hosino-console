@@ -1,0 +1,75 @@
+/* QQ inbox decision. This sheet shares typography and rhythm with reply-trace. */
+[data-sheet="qq-why"] .sheet { overscroll-behavior:contain }
+.qw-root {
+  --qw-dim:color-mix(in srgb,var(--ink2) 86%,var(--ink));
+  --qw-mark:var(--qw-dim);
+  font:14px/1.55 var(--font);font-variant-numeric:tabular-nums;
+  color:var(--ink);overflow-wrap:anywhere;
+}
+.qw-head {
+  display:flex;gap:4px 8px;align-items:center;flex-wrap:wrap;position:sticky;
+  z-index:1;top:-10px;background:var(--card-solid);
+}
+.qw-root .qw-head h2 { font:700 21px/1.4 var(--font);margin:0 auto 0 0 }
+.qw-head button {
+  border:0;background:none;font:620 14px/1.5 var(--font);
+  color:var(--accent);padding:6px 9px;min-height:44px;min-width:44px;
+  border-radius:10px;cursor:pointer;
+}
+.qw-head button:hover:not(:disabled) { background:var(--accent-soft) }
+.qw-head button:focus-visible { outline:2px solid var(--accent);outline-offset:2px }
+.qw-head button:disabled { cursor:progress;color:var(--qw-dim) }
+.qw-hint,.qw-foot,.qw-note,.qw-steps small { color:var(--qw-dim);font-size:12.5px;line-height:1.6 }
+.qw-hint { margin:4px 0 12px }
+.qw-foot { padding:10px 0 0;border-top:1px solid var(--line);margin:12px 0 0 }
+.qw-note { margin:11px 0 0 }
+.qw-ok { --qw-mark:color-mix(in srgb,var(--xy-teal,var(--ok)) 68%,var(--ink)) }
+.qw-calm { --qw-mark:color-mix(in srgb,var(--xy-violet,var(--accent)) 67%,var(--ink)) }
+.qw-warn { --qw-mark:color-mix(in srgb,var(--xy-tangerine,var(--warn)) 62%,var(--ink)) }
+.qw-bad { --qw-mark:color-mix(in srgb,var(--bad) 74%,var(--ink)) }
+.qw-summary {
+  display:grid;gap:5px;padding:13px 15px;border-radius:15px;
+  background:color-mix(in srgb,var(--qw-mark) 8%,var(--card-solid));
+}
+.qw-summary strong {
+  display:flex;align-items:center;gap:10px;
+  font:680 17px/1.45 var(--font);color:var(--ink);
+}
+.qw-summary strong::before {
+  content:"";flex:none;width:9px;height:9px;margin-inline-start:3px;
+  background:var(--qw-mark);border-radius:50%;
+  box-shadow:0 0 0 4px color-mix(in srgb,var(--qw-mark) 13%,transparent);
+}
+.qw-summary p { margin:0;line-height:1.65;font-size:13px;color:var(--qw-dim);text-wrap:pretty }
+.qw-steps { list-style:none; margin:13px 2px 0 4px;padding:0 }
+.qw-steps li {
+  position:relative;display:grid;align-items:baseline;
+  grid-template-columns:minmax(6.25em,auto) minmax(0,1fr);
+  gap:0 14px;padding:7px 0 7px 18px;
+}
+.qw-steps li::before {
+  content:"";position:absolute;inset:14px auto auto 0;
+  width:8px;height:8px;border-radius:50%;
+  background:var(--qw-mark);box-sizing:border-box;
+}
+.qw-steps .qw-muted::before { background:transparent;border:1.5px solid var(--qw-mark) }
+.qw-steps li:not(:last-child)::after {
+  content:"";position:absolute;inset:24px auto -12px 3px;
+  width:2px;background:var(--line);
+}
+.qw-steps b { color:var(--qw-mark);font-weight:650;text-align:right }
+.qw-steps .qw-muted b { font-weight:450 }
+.qw-steps small { grid-column:1/-1;text-align:right;margin-top:1px }
+@media (min-width:880px) {
+  [data-sheet="qq-why"] .sheet { width:504px;padding:14px 24px 22px }
+  .qw-head { top:-14px }
+}
+@media (max-width:365px) {
+  .qw-head { column-gap:5px }
+  .qw-head button { padding-inline:6px }
+  .qw-steps li { gap:0 6px;grid-template-columns:minmax(0,auto) minmax(6em,1fr) }
+}
+@media (forced-colors:active) {
+  .qw-summary { border:1px solid CanvasText }
+  .qw-steps li::before,.qw-summary strong::before { border:1px solid CanvasText }
+}

@@ -1,4 +1,4 @@
-@import url("./weekly-letter.css?v=2026.12.28.1");
+@import url("./weekly-letter.css?v=2026.12.28.2");
 /* 星野の小窝 · 暖色手账。所有组件仅作用于小窝及其弹层。 */
 .nk,.nk-entry,.nk-dialog,.nk-load{
   --nk-base:light-dark(#fffcf7,#201d31);--nk-ink:light-dark(#493243,#f6e8f0);
@@ -122,7 +122,8 @@
 .nk-plot button[aria-pressed=true] small{font-weight:700;color:var(--nk-rose)}
 .nk-insight{display:flex;align-items:baseline;gap:9px;color:var(--nk-muted);font-size:13px;flex-wrap:wrap;row-gap:2px}
 .nk-insight b{color:var(--nk-rose);white-space:nowrap;font-weight:650}
-.nk-stamps{display:grid;grid-template-columns:repeat(9,1fr);margin-top:14px;gap:5px}
+.nk-stamps{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));margin-top:14px;gap:10px 5px}
+@container(min-width:1110px){.nk-stamps{grid-template-columns:repeat(12,minmax(0,1fr))}}
 .nk-stamps button{position:relative;display:grid;gap:3px;justify-items:center;border-radius:16px;padding:6px 0;color:var(--nk-muted)}
 .nk-stamps button>span{position:relative;display:grid;place-items:center;margin-bottom:4px;background:var(--nk-soft);border-radius:50%;width:58px;height:58px;border:1px dashed var(--nk-line)}
 .nk-stamps .nk-px{width:32px;height:32px}
@@ -180,7 +181,7 @@
   .nk-say::before{top:calc(50% - 5px);left:-5px}
   .nk-actions{grid-column:1/-1;grid-template-columns:repeat(6,1fr)}
   .nk-tools [data-tool=zoom]{display:none}
-  .nk-stamps{grid-template-columns:repeat(5,1fr);row-gap:12px}
+  .nk-stamps{grid-template-columns:repeat(4,minmax(0,1fr));row-gap:12px}
   .nk-pages section,.nk-wall{padding:16px}
   .nk-pages{grid-template-columns:1fr 1fr}
   .nk-paper{background:var(--nk-base)}
@@ -218,6 +219,141 @@
   .nk-tools button span{display:none}
   .nk-pages section,.nk-wall{padding:12px}
   .nk-row button[data-page="older"],.nk-row button[data-page="newer"]{width:24px}
+}
+/* The pot in the room and the larger plant below share the same drawing. */
+.nk-garden{
+  --leaf:light-dark(#287157,#9edfc2);--garden:light-dark(#e5f2db,#213d36);
+  --flower:light-dark(#dc7286,#f29aae);
+  background:linear-gradient(108deg,color-mix(in srgb,var(--garden),var(--nk-base) 39%),var(--nk-base) 58%);
+  padding:16px 22px 0;scroll-margin:20px
+}
+.nk-garden[data-species=honey]{--flower:light-dark(#e59c28,#ecc155)}
+.nk-garden[data-species=moon]{--flower:light-dark(#9373c5,#c3ace9)}
+.nk-garden:focus-visible{outline:2px solid var(--leaf);outline-offset:3px}
+.nk-growline{display:grid;grid-template-columns:88px minmax(205px,1fr) minmax(265px,39%);gap:17px;align-items:center}
+.nk-planter{
+  position:relative;display:grid;isolation:isolate;place-items:center;aspect-ratio:1;width:88px;
+  background:radial-gradient(circle at 25% 18%,var(--nk-base),transparent 85%),var(--garden);
+  border:1px solid color-mix(in srgb,var(--leaf) 21%,var(--nk-base));box-shadow:inset 0 0 0 3px var(--nk-base);border-radius:50% 50% 15px 15px
+}
+.nk .nk-planter canvas{width:100%;max-width:none;position:absolute;bottom:2px}
+.nk-planter:before,.nk-planter:after{content:"";position:absolute;left:22%;width:7px;height:7px;top:35%;clip-path:polygon(41% 0,59% 0,59% 41%,100% 41%,100% 59%,59% 59%,59% 100%,41% 100%,41% 59%,0 59%,0 41%,41% 41%);background:var(--flower)}
+.nk-planter:after{left:auto;right:19%;top:21%;background:var(--leaf);opacity:.65}
+.nk-growinfo{display:grid;gap:7px}
+.nk-growinfo>div,.nk-goals,.nk-goals button,.nk-decor summary,.nk-options>div,.nk-options button{display:flex;align-items:center}
+.nk-growinfo>div{gap:10px}
+.nk-growinfo [data-garden=pot]{font-weight:600;font-size:11px;padding:3px 8px;border-radius:8px;background:var(--garden);color:var(--leaf)}
+.nk-growth-text{justify-content:space-between;font-size:13px;line-height:1.5}
+.nk-growth-text b{font:700 12px var(--mono);white-space:nowrap;color:var(--leaf)}
+.nk-growinfo .nk-growth-bar{gap:4px}
+.nk-growth-bar i{height:8px;flex:1;background:color-mix(in srgb,var(--leaf) 16%,var(--nk-base));border-radius:4px 1px 4px 1px}
+.nk-growth-bar .nk-grown{background:var(--leaf)}
+.nk-growth-bar .nk-grown:last-child{background:var(--flower)}
+.nk-goals{gap:9px;padding-left:10px}
+.nk-goals button{
+  flex:1;justify-content:center;gap:7px;font-size:14px;min-height:52px;white-space:nowrap;font-weight:650;
+  background:light-dark(#e2f0ff,#283653);border:1px solid light-dark(#b9d5ed,#495e75);
+  border-radius:14px;color:light-dark(#37557c,#cde8fa);padding:6px;box-shadow:0 2px 0 #533e5a0d
+}
+.nk-goals button[data-goal=play]{background:var(--nk-wash);color:var(--nk-rose);border-color:var(--nk-line)}
+.nk-goals em{border-radius:8px;font:700 12px var(--mono)}
+.nk .nk-goals button.nk-done{color:var(--leaf);background:var(--garden);border-color:transparent;box-shadow:none;opacity:1}
+.nk-goals .nk-done .nk-px{opacity:.7}
+.nk-garden[aria-busy=true] :is([data-goal],[data-slot]){cursor:progress}
+.nk-garden .nk-garden-status{font-size:13px;color:var(--leaf);font-weight:600;line-height:1.6}
+.nk-garden .nk-garden-feedback{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;row-gap:0}
+.nk-garden .nk-show-room{font-size:13px;font-weight:650;color:var(--nk-rose);min-height:34px;text-decoration:underline;text-underline-offset:3px}
+.nk-garden .nk-garden-status:not(:empty){margin-top:6px;overflow-wrap:anywhere}
+.nk .nk-garden-hint,.nk-decor p{color:var(--nk-muted);font-size:12.5px;line-height:1.7;margin-top:10px}
+.nk-decor{border-top:1px dashed var(--nk-line);margin-top:12px}
+.nk-decor summary{list-style:none;cursor:pointer;gap:8px;min-height:51px;font-size:14px;border-radius:10px}
+.nk-decor summary::-webkit-details-marker{display:none}
+.nk-decor summary:focus-visible{outline:2px solid var(--leaf);outline-offset:3px}
+.nk-decor summary b{white-space:nowrap}
+.nk-decor summary .nk-px{width:21px;height:21px}
+.nk-decor summary span{color:var(--nk-muted);font-size:12px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.nk-decor summary small{margin-left:auto;color:var(--leaf);font-size:12px;white-space:nowrap;flex:none}
+.nk-decor summary .hs-icon{color:var(--leaf);transform:rotate(90deg);width:16px;height:16px}
+.nk-decor[open] summary .hs-icon{transform:rotate(-90deg)}
+.nk-options{display:grid;grid-template-columns:3em 1fr;align-items:center;margin:0 0 8px;font-size:13px;gap:6px}
+.nk-options>div{gap:8px}
+.nk-options button{flex:1;justify-content:center;gap:6px;padding:8px 6px;min-height:44px;border-radius:12px;background:var(--nk-base);border:1px solid var(--nk-line)}
+.nk-options button span{font-weight:560;white-space:nowrap}
+.nk-options button[aria-pressed=true]{color:var(--leaf);border-color:var(--leaf);background:var(--garden)}
+.nk-options button small{font-size:11px;margin-left:3px;color:var(--nk-muted);white-space:nowrap}
+.nk-options button small:empty{display:none}
+.nk-options [aria-pressed=true] small{color:var(--leaf)}
+.nk .nk-options .nk-locked:disabled{opacity:1;background:transparent;color:var(--nk-muted);border-style:dashed}
+.nk-options button i{--swatch:#f9ac74;display:block;flex:none;width:17px;height:17px;border-radius:50%;background:var(--swatch);box-shadow:inset 0 0 0 1px #61486326}
+.nk-options button[data-option=petals] i{--swatch:#ff97b6}
+.nk-options button[data-option=rain] i{--swatch:#78aacd}
+.nk-options button[data-option=snow] i{--swatch:#dde8ff}
+.nk-options [data-slot=rug] i{width:22px;height:14px;box-shadow:inset 0 0 0 2px #604a7133,inset 0 0 0 3px #fff2ba}
+.nk-options button[data-option=rose] i{--swatch:#ef9396}
+.nk-options button[data-option=mint] i{--swatch:#80c7af}
+.nk-options button[data-option=night] i{--swatch:#645393}
+.nk-options [data-slot=pin] i{--swatch:#f8bb4e;clip-path:polygon(50% 0,64% 34%,100% 38%,74% 62%,82% 100%,50% 80%,18% 100%,26% 62%,0 38%,36% 34%)}
+.nk-options button[data-option=peach] i,.nk-options button[data-option=honey] i{--swatch:#ea729c;clip-path:none;box-shadow:none;background:radial-gradient(circle,#ffdf91 0 21%,transparent 23%),radial-gradient(circle at 25% 25%,var(--swatch) 0 23%,transparent 25%),radial-gradient(circle at 75% 25%,var(--swatch) 0 23%,transparent 25%),radial-gradient(circle at 25% 75%,var(--swatch) 0 23%,transparent 25%),radial-gradient(circle at 75% 75%,var(--swatch) 0 23%,transparent 25%)}
+.nk-options button[data-option=honey] i{--swatch:#f1aa30;transform:rotate(45deg)}
+.nk-options button[data-option=moon] i{--swatch:#b497e5}
+.nk-options .nk-locked i{opacity:.7}
+.nk-decor p{padding-bottom:15px}
+.nk-post{display:grid;grid-template-columns:1fr 1fr;gap:var(--nk-gap)}
+.nk-post .nk-mailbox{gap:12px;padding:13px 18px}
+.nk-post .nk-promise{background:linear-gradient(112deg,var(--nk-peach),var(--nk-base) 70%)}
+.nk-promise .nk-due{color:var(--nk-rose);font-weight:600}
+@media(hover:hover){
+  .nk-goals button:not(:disabled):hover,.nk-options button:not(:disabled):hover{transform:translateY(-2px);box-shadow:0 3px 6px #72547511}
+  .nk-decor summary:hover{color:var(--leaf)}
+}
+@container(max-width:940px){
+  .nk-post .nk-mailbox{padding:12px;gap:9px}
+  .nk-post .nk-mailbox>span:last-child{font-size:12px}
+  .nk-options button{gap:4px;flex-wrap:wrap}
+  .nk-growline{grid-template-columns:74px minmax(170px,1fr) 250px;gap:12px}
+  .nk-planter{width:74px}
+  .nk-goals{padding-left:2px;gap:7px}
+  .nk-goals button{font-size:13px;gap:4px}
+  .nk .nk-goals .nk-px{width:20px;height:20px}
+}
+@container(max-width:800px){
+  .nk-post{grid-template-columns:1fr;gap:10px}
+  .nk-post .nk-mailbox{padding:12px 16px}
+  .nk-options button small{flex-basis:100%;margin-left:0}
+}
+@container(max-width:620px){
+  .nk-garden{padding:14px 16px 0}
+  .nk-growline{grid-template-columns:72px 1fr;gap:12px}
+  .nk-planter{width:72px}
+  .nk-goals{grid-column:1/-1;padding:0;gap:10px}
+  .nk-goals button{min-height:43px;gap:7px;font-size:14px}
+  .nk-options{display:block}
+  .nk-options>b{display:block;margin-bottom:6px}
+  .nk-options>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  .nk-options button{font-size:12px;padding:6px 3px;align-content:center;height:53px;line-height:1.2}
+  .nk-options div:has([data-slot=weather]){grid-template-columns:repeat(4,minmax(0,1fr))}
+  .nk-options div:has([data-slot=rug]){grid-template-columns:repeat(3,minmax(0,1fr))}
+  .nk-options [data-slot=weather]{height:46px;gap:3px}
+  .nk-options [data-slot=weather] small{display:none}
+  .nk-options [data-slot=rug]{height:70px;flex-direction:column;flex-wrap:nowrap;gap:4px}
+  .nk-options [data-slot=rug] small{flex:0}
+  .nk-options [data-slot=rug] small:empty{display:block;min-height:12px}
+  .nk-options button small{font-size:10.5px}
+  .nk-decor summary span{display:none}
+  .nk .nk-garden-hint,.nk-decor p{font-size:12px}
+}
+@container(max-width:360px){
+  .nk-post .nk-mailbox{padding:12px;gap:8px}
+  .nk-post .nk-mailbox>span:last-child{font-size:0;gap:0}
+  .nk-growline{grid-template-columns:56px 1fr;gap:10px}
+  .nk-planter{width:56px}
+  .nk-garden{padding:12px 12px 0}
+  .nk-garden .nk-growth-text{font-size:12px;gap:5px}
+  .nk-options [data-slot=weather]{flex-direction:column;flex-wrap:nowrap;height:55px}
+  .nk-options [data-slot=rug]{font-size:11.5px}
+  .nk-growinfo>div{gap:5px}
+  .nk-goals button{gap:4px;font-size:13px}
+  .nk-goals em{font-size:11px}
 }
 @media (prefers-reduced-motion:reduce){
   .nk,.nk *,.nk-dialog *{transition:none!important;animation:none!important}

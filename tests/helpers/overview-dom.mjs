@@ -27,6 +27,7 @@ export async function mountOverview(mem, firstHealth, { api = {}, renderers = {}
     ...api,
   };
   vm.runInNewContext(linkCards + "\n" + overview, {
+    hidden: () => false, agendaStatus: () => {},
     VIEWS: views, current: "overview", api: fixtures, notReady, renderHostHealth, mountServiceTrends,
     rawReq: async () => { throw Object.assign(new Error("unsupported"), { status: 404 }); },
     $: (selector, parent = root) => parent.querySelector(selector),

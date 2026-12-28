@@ -1,0 +1,123 @@
+{
+  "interfaces": {
+    "growth": [],
+    "receipt": [
+      [
+        "import {createHash} from \"node:crypto\";",
+        "const {createHash}=socialCrypto28;"
+      ],
+      [
+        "import {isAsyncFunction, isPromise, isProxy} from \"node:util/types\";",
+        "const {isAsyncFunction,isPromise,isProxy}=socialTypes28;"
+      ],
+      [
+        "import {constants as F, promises as fs} from \"node:fs\";",
+        "const {constants:F,promises:fs}=socialFS28;"
+      ],
+      [
+        "import path from \"node:path\";",
+        "const path=socialPath28;"
+      ]
+    ],
+    "hook": [
+      [
+        "import { createHash } from \"node:crypto\";",
+        "const {createHash}=socialCrypto28;"
+      ],
+      [
+        "import { verifySocialReceipt } from \"./social-receipt.mjs\";",
+        "const {verifySocialReceipt}=receipt28;"
+      ]
+    ],
+    "adapter": [
+      [
+        "import fs from \"node:fs\";",
+        "const fs=socialFS28;"
+      ],
+      [
+        "import path from \"node:path\";",
+        "const path=socialPath28;"
+      ],
+      [
+        "import {createHash, randomBytes} from \"node:crypto\";",
+        "const {createHash,randomBytes}=socialCrypto28;"
+      ],
+      [
+        "import {isAsyncFunction, isProxy, isPromise} from \"node:util/types\";",
+        "const {isAsyncFunction,isProxy,isPromise}=socialTypes28;"
+      ],
+      [
+        "import {cleanGrowth, planGrowth, confirmGrowth, validGrowthTicket} from \"./social-growth.mjs\";",
+        "const {cleanGrowth,planGrowth,confirmGrowth,validGrowthTicket}=growth28;"
+      ]
+    ],
+    "runtime": [
+      [
+        "import fs from \"node:fs/promises\";",
+        "const fs=socialPromises28;"
+      ],
+      [
+        "import { constants as F } from \"node:fs\";",
+        "const {constants:F}=socialFS28;"
+      ],
+      [
+        "import path from \"node:path\";",
+        "const path=socialPath28;"
+      ],
+      [
+        "import os from \"node:os\";",
+        "const os=socialOS28;"
+      ],
+      [
+        "import { createRequire } from \"node:module\";",
+        "const {createRequire}=socialModule28;"
+      ],
+      [
+        "import { createHash } from \"node:crypto\";",
+        "const {createHash}=socialCrypto28;"
+      ],
+      [
+        "import { createSocialHook } from \"./social-hook.mjs\";",
+        "const {createSocialHook}=hook28;"
+      ]
+    ]
+  },
+  "exposed": {
+    "growth": [
+      "cleanGrowth",
+      "growthView",
+      "validGrowthTicket",
+      "planGrowth",
+      "confirmGrowth"
+    ],
+    "receipt": [
+      "verifySocialReceipt"
+    ],
+    "hook": [
+      "createSocialHook"
+    ],
+    "adapter": [
+      "blankSocialSettings",
+      "normalizedSettings",
+      "readSocialLeaf",
+      "readSocialConfig",
+      "commitSocialConfig",
+      "socialReceipt",
+      "readSocialLedger",
+      "createSocialAdapter"
+    ],
+    "runtime": [
+      "guardSha",
+      "sameOwner",
+      "selectChannel",
+      "resolveProof",
+      "openSocialHost"
+    ]
+  },
+  "prefix": "// Social observer, sealed module sources. No work before the existing gateway scan.\nimport * as socialCrypto28 from \"node:crypto\";\nimport * as socialTypes28 from \"node:util/types\";\nimport socialFS28 from \"node:fs\";\nimport socialPromises28 from \"node:fs/promises\";\nimport socialPath28 from \"node:path\";\nimport socialOS28 from \"node:os\";\nimport * as socialModule28 from \"node:module\";\nfunction buildSocialModules28() {\n",
+  "suffix": "return runtime28;\n}\n// End of the sealed social observer.\n",
+  "lazy": [
+    "  const {createSocialAdapter}=await import(\"./social-adapter.mjs\");",
+    "  const {createSocialAdapter}=await Promise.resolve().then(beginAdapter28);"
+  ]
+}

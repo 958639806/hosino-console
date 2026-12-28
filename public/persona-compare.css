@@ -1,0 +1,88 @@
+/* Keep the preview switch in view when the form and answers stack. */
+.xy-persona-head .pr-actions { flex-wrap:wrap;max-width:100% }
+.xy-persona-head .pr-launch.xy-ab-direct { background:var(--surface);border-color:var(--line);color:var(--ink) }
+.xy-persona-head .pr-launch.xy-ab-direct:hover { color:var(--accent);background:var(--accent-soft) }
+.xy-persona-head .xy-ab-direct svg { color:var(--accent) }
+[data-sheet="persona-rehearsal"] .pr-header { flex:none }
+.xy-ab-switch { display:flex;align-items:center;gap:4px;flex:none;align-self:center;padding:4px;margin:10px auto;
+  border-radius:13px;background:var(--sunken);min-height:46px;max-width:calc(100% - 26px) }
+.xy-ab-switch button,.xy-ab-panel button { display:inline-flex;align-items:center;justify-content:center;gap:7px;
+  line-height:1.4;min-height:40px;padding:9px 14px;font-weight:640;color:var(--ink);font-size:14px;
+  background:transparent;border:1px solid transparent;border-radius:10px }
+.xy-ab-switch button { color:var(--pr-muted);min-width:138px }
+.xy-ab-switch button[aria-pressed=true] { background:var(--surface);box-shadow:0 2px 5px #1709140f;
+  border-color:var(--line);color:var(--accent) }
+.xy-ab-switch button:not([aria-pressed=true]):hover { color:var(--accent) }
+.xy-ab-switch svg,.xy-ab-panel button svg { width:16px;height:16px;flex:none }
+.xy-ab-switch:not([hidden]) + .pr-main { border-top:1px solid var(--line) }
+.xy-ab-panel { display:grid;gap:13px;overflow-wrap:anywhere;align-content:start;line-height:1.6 }
+.xy-ab-head,.xy-ab-differences,.xy-ab-actions,.xy-ab-links,.xy-ab-guide { display:flex;align-items:center;gap:8px;flex-wrap:wrap }
+.xy-ab-head { justify-content:space-between }
+.xy-ab-panel h3,.xy-ab-panel h4 { margin:0;color:var(--ink);line-height:1.45 }
+.xy-ab-panel h3 { font-size:18px;font-weight:700;letter-spacing:-.02em }
+.xy-ab-head>span { display:inline-block;color:var(--pr-muted);font-size:12px;font-weight:560 }
+.xy-ab-utterance { padding:10px 16px;border-radius:14px 14px 5px 14px;
+  background:color-mix(in srgb,var(--accent-soft) 72%,var(--surface));font-size:15px;width:fit-content;
+  max-width:96%;justify-self:end;white-space:pre-wrap;unicode-bidi:plaintext }
+.xy-ab-differences { gap:5px }
+.xy-ab-differences span { background:var(--pr-soft);border:1px solid var(--line);border-radius:7px;padding:3px 8px;color:var(--pr-muted);font-size:12px }
+.xy-ab-cards { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px }
+.xy-ab-answer { display:flex;flex-direction:column;gap:9px;border:1px solid var(--line);border-radius:16px 16px 16px 5px;
+  background:var(--pr-soft);padding:15px;min-height:134px;align-self:stretch }
+.xy-ab-answer h4 { display:flex;align-items:center;gap:8px;font-size:14px;font-weight:690 }
+.xy-ab-answer h4 i { display:inline-grid;place-items:center;background:var(--surface);color:var(--pr-muted);
+  border-radius:8px;font-size:13px;font-style:normal;font-weight:760;width:25px;height:25px }
+.xy-ab-answer[data-version=draft] { background:var(--pr-pale);border-color:color-mix(in srgb,var(--pr-teal) 23%,var(--surface)) }
+.xy-ab-answer[data-version=draft] :is(h4,h4 i) { color:var(--pr-teal) }
+.xy-ab-answer p { white-space:pre-wrap;font-size:15px;unicode-bidi:plaintext;line-height:1.7;color:var(--ink) }
+.xy-ab-panel:not([data-state=ready],[data-state=checking]) .xy-ab-answer p { color:var(--pr-muted);font-size:13px }
+.xy-ab-answer small { margin-top:auto;color:var(--pr-muted);font-size:12px }
+.xy-ab-answer small:empty { display:none }
+.xy-ab-status,.xy-ab-reason,.xy-ab-foot,.xy-ab-decision p { font-size:13px;color:var(--pr-muted) }
+.xy-ab-status[data-error=true] { color:var(--bad) }
+.xy-ab-reason { background:var(--pr-soft);padding:13px 16px;border-radius:12px }
+.xy-ab-decision { padding:14px;border:1px solid var(--line);border-radius:13px }
+.xy-ab-decision strong { display:block;margin-bottom:3px;font-size:14px }
+.xy-ab-panel button { border-color:var(--line);background:var(--surface);font-size:13px }
+.xy-ab-panel button:not(:disabled):hover { border-color:var(--accent);color:var(--accent) }
+.xy-ab-panel button:disabled { opacity:.58;cursor:wait }
+.xy-ab-links { margin-top:10px }
+.xy-ab-panel [data-xy-ab-generate] { font-size:14px;min-height:44px;padding-inline:18px }
+.xy-ab-panel:not([data-state=ready],[data-state=checking]) [data-xy-ab-generate],
+.xy-ab-panel [data-xy-ab-review] { background:var(--accent);border-color:transparent;color:var(--on-accent) }
+.xy-ab-panel:not([data-state=ready],[data-state=checking]) [data-xy-ab-generate]:not(:disabled):hover,
+.xy-ab-panel [data-xy-ab-review]:not(:disabled):hover { background:color-mix(in srgb,var(--accent),#000 8%);color:var(--on-accent) }
+.xy-ab-panel [data-xy-ab-cancel] { color:var(--accent) }
+.xy-ab-foot { border-top:1px solid var(--line);padding-top:12px }
+.xy-ab-actions:not(:has(button:not([hidden]))) { display:none }
+@media (max-width:720px){
+  .xy-persona-head:has(.xy-ab-direct) { flex-wrap:wrap }
+  .xy-persona-head .pr-actions { gap:6px;flex:1 1 100% }
+  .xy-persona-head .pr-actions>:is(button.pr-launch,button.xy-reload) { padding:7px 9px;min-height:40px;font-size:13px }
+}
+@media (max-width:879px){
+  .xy-ab-switch { margin:6px auto;min-height:46px }
+  .xy-ab-switch button { min-width:0;flex:1 1 50%;white-space:nowrap;font-size:13px;padding:6px 14px }
+  .xy-ab-panel { gap:11px }
+  .xy-ab-panel button { min-height:44px }
+}
+@container (max-width:600px) {
+  .xy-ab-switch { width:calc(100% - 26px) }
+  .xy-ab-switch button { padding-inline:4px;gap:5px }
+  .xy-ab-head h3 { font-size:16px }
+  .xy-ab-utterance { font-size:14px }
+  .xy-ab-cards { grid-template-columns:1fr;gap:10px }
+  .xy-ab-answer { min-height:0;padding:12px 14px;gap:7px }
+  .xy-ab-answer p { font-size:14px }
+  .xy-ab-links button,.xy-ab-guide button,.xy-ab-actions button { flex:1 1 auto }
+  .xy-ab-guide button { padding-inline:9px }
+}
+@media (max-width:390px) {
+  .xy-persona-head .pr-actions>:is(button.pr-launch,button.xy-reload) { padding-inline:6px;gap:4px }
+  .xy-persona-head .pr-launch svg { display:none }
+}
+@media (max-height:500px) and (orientation:landscape) {
+  .xy-ab-switch { margin-block:3px;min-height:36px }
+  .xy-ab-switch button { min-height:32px;padding-block:4px }
+  [data-sheet="persona-rehearsal"] .pr-header { padding-block:6px }
+}

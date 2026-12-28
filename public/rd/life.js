@@ -1,5 +1,5 @@
-import {ic} from "../icons.js?v=2026.12.28.1";
-import {dayKey,when} from "./conversation.js?v=2026.12.28.1";
+import {ic} from "../icons.js?v=2026.12.28.2";
+import {dayKey,when} from "./conversation.js?v=2026.12.28.2";
 const esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const array=x=>Array.isArray(x)?x:[];
 const count=x=>Number.isSafeInteger(x)&&x>=0;
@@ -36,6 +36,8 @@ export function homeHeader(hidden){
  ${hidden("sky")?"":card("sky","stars","记忆星空","按话题翻看最近的记忆","sparkle")}
  ${hidden("companion")?"":card("companion/album","album","私人相册","翻看收藏的照片","image")}
  ${hidden("sky")?"":card("sky/opinions","mind","独立观点","看看她的想法","heart")}
+ ${hidden("nook")?"":card("nook/promises","appointment","约定簿","想一起做的事","book")}
+ ${hidden("nook")?"":card("social","close","相处手帐","熟悉度、偏好和情绪","people")}
  </div></section><section class="xy-preferences"><h2>她的设置</h2><div class="xy-links">
  ${option("persona","性格与对话","拟人化、人设、实验室与主动搭话","people")}
  ${option("groups","群聊","按群设置、群报与互动统计","group")}
@@ -279,6 +281,8 @@ function renderPersona(el,inputs,options) {
  region.innerHTML=`${conditions.length?`<p class="xy-remind">${esc(conditions.join(" · "))}</p>`:""}
  <div class="xy-three">${steps}</div>
  <nav class="nav-persona" aria-label="直接调整聊天设置">
+ <a href="#/social">${ic("heart")}相处手帐</a>
+ <a href="#/settings-health">${ic("pulse")}设置生效检查</a>
  <a href="#/persona#proactive" data-quick-nav="proactive">${ic("chat")}主动搭话</a>
  <a href="#/persona#humanlike/optout" data-quick-nav="humanlike" data-hljump="optout">${ic("ban")}退出名单</a>
  <a href="#/persona#files" data-quick-nav="files">${ic("file")}人设文件</a>

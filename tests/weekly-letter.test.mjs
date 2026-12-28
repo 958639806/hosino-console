@@ -170,7 +170,7 @@ test("weekly route authenticates owners, honors quiet writes, and reads SQLite f
     ${take("function send(res, code,","const MIME =")}
     ${take("const body = req =>","const companion = createCompanionService(")}
     const companion=createCompanionService({data:DATA,workspace:DATA,isOwner:authed,env:{},subscription:{},callFactory:()=>({})});
-    ${take("const weeklyLetters = createWeeklyLetters(","const webServer = http.createServer(")}
+    ${take("const weeklyLetters = createWeeklyLetters(","// These features share the owner session.")}
     const R={${take('  "GET /api/nook/letters"','  "GET /api/nook":')}};
     (${take("const webServer = http.createServer(",").listen(PORT,").split("http.createServer(")[1]})
   `,scope);

@@ -536,7 +536,8 @@ test("without a relay sample, slower preparation is useful and never labelled as
   assert.equal(r.handoff.readyToQqPartialMs,1296);
   assert.match(html,/data-rt-part="handoff" open/);assert.match(html,/首次读取历史/);
   assert.match(html,/恢复原生会话/);assert.match(html,/交接就绪 → QQ 首段/);
-  assert.match(html,/模型用时<\/span><b>未知/);
+  assert.match(html,/模型用时<\/span><b>未记录<\/b><small>本条缺少模型单次耗时/);
+  assert.doesNotMatch(html,/模型用时<\/span><b>[\d.]+/);
   assert.doesNotMatch(html+JSON.stringify(r),/hidden-client|hidden-thread|rt-ribbon/);
 });
 test("overlapping context and thread subtimings are conditional on a verified parent",async()=>{

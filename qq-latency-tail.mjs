@@ -1,3 +1,11 @@
+// An obscured value can recur on unrelated turns. It never identifies a
+// sender, a request or a platform acknowledgement. Callers retain their own
+// syntax checks for each kind of identifier.
+export function canCorrelateQqId(value) {
+  return typeof value === "string" && value.length > 0 && value.length <= 256 &&
+    !/(?:\*{2,}|\.{3}|[<>…\[\]]|^(?:ROBOT)?(?:redacted|censored|truncated|masked|null|unknown|undefined|\*)$)/i.test(value);
+}
+
 // QQ timing lines may end with space-separated diagnostics. They cannot
 // redefine the measured event or turn an error into a successful observation.
 export function validQqLatencyTail(text, phase) {

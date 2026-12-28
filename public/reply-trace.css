@@ -156,3 +156,26 @@
   .rt-host summary .rt-insight { margin-inline-start:6px }
   .rt-host .rt-clock>div { column-gap:5px }
 }
+
+/* Keep reasons by their own measurements, including on a narrow sheet. */
+.rt-host .rt-unmeasured small {
+  flex-basis:100%; margin:0; font-weight:400; line-height:1.5;
+}
+.rt-host .rt-reason {
+  display:grid; grid-template-columns:minmax(4em,auto) minmax(0,1fr);
+  gap:4px 10px; align-items:baseline; padding-block:6px; border-top:1px solid var(--line);
+}
+.rt-host .rt-reason strong { font-size:13px; font-weight:570; color:var(--ink); }
+@media(max-width:425px) {
+  .rt-host .rt-reason { grid-template-columns:minmax(0,1fr); gap:2px; }
+}
+.rt-stage.rt-missing small,.rt-list .rt-confirm-wait {
+  text-align:left; text-wrap:pretty; padding-top:1px;
+}
+.rt-list .rt-confirm-wait { color:var(--trace-mark); font-weight:620; }
+.rt-stage.rt-missing { padding-bottom:7px; }
+.rt-stage b,.rt-price dd { min-width:0; overflow-wrap:anywhere; }
+@media(max-width:365px) {
+  .rt-host .rt-unmeasured small,.rt-stage small { font-size:12px; }
+  .rt-stage { font-size:13px; }
+}

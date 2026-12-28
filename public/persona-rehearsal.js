@@ -1,12 +1,13 @@
-import { ic } from "./icons.js?v=2026.12.28.1";
-const rules=()=>import("./persona-rehearsal-rules.js?v=2026.12.28.1");
+import { ic } from "./icons.js?v=2026.12.28.2";
+const rules=()=>import("./persona-rehearsal-rules.js?v=2026.12.28.2");
+const compareUi=()=>import("./persona-compare.js?v=2026.12.28.2");
 
 const esc = value => String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const path = {
   human:"/api/fun/humanlike", lab:"/api/fun/conversation-lab", fun:"/api/fun/params",
   runtime:"/api/fun/humanlike/runtime", scenes:"/api/fun/group-scenes"
 };
-// Fixed settings paths, no scenario fields, message text, or identifiers in any request.
+// This read and all rule-only interactions exclude example text and user IDs.
 async function readConfiguration(request){
   const pairs=await Promise.all(Object.entries(path).map(async ([field,url])=>{
     try {return [field,await request("GET",url)]} catch {return [field,null]}
@@ -92,7 +93,7 @@ function scenarioForm(data,s) {
       <div data-when="group">${check("paused","本群仍在暂停期",s)}</div>
       <div data-when="private">${check("consoleRecent","一小时内用过控制台",s)}${check("typing","正在私聊连发",s)}</div>
     </details>
-    <div class="pr-under"><button type="button" data-action="reset">${ic("refresh")}重置场景</button><span>仅保留在本页</span></div>
+    <div class="pr-under"><button type="button" data-action="reset">${ic("refresh")}重置场景</button><span>本页保留场景</span></div>
     <p class="pr-error" role="alert" hidden></p>`;
 }
 
@@ -164,9 +165,13 @@ function matrix(data,s,changedOnly,panes){
 
 
 const dialog=`<header class="pr-header"><div class="pr-intro"><div class="pr-title-line"><h2 id="pr-title">${ic("sparkle")}拟人化试聊</h2><button type="button" class="pr-skip" data-action="skip" hidden>看对比 ↓</button></div>
-  <p>本页预演规则。例句不上传，不调用模型、不写记忆、不扣次数、不发 QQ。</p></div>
+  <p data-trial-caption>本页预演规则。例句不上传，不调用模型、不写记忆、不扣次数、不发 QQ。</p></div>
   <button type="button" data-action="close" aria-label="关闭试聊">${ic("close")}</button></header>
   <div class="pr-wait" role="status">正在核对设置和草稿…</div>
+  <div class="xy-ab-switch" role="group" aria-label="选择试聊方式" hidden>
+    <button type="button" data-trial-pane="rules" aria-pressed="true">${ic("tune")}规则预演</button>
+    <button type="button" data-trial-pane="compare" aria-pressed="false">${ic("chat")}双版本试聊</button>
+  </div>
   <div class="pr-main" hidden>
     <div class="pr-left"><section class="pr-input" aria-label="场景设置"></section>
       <nav class="pr-tune" aria-label="返回设置继续调整"><span>返回调整</span>
@@ -176,6 +181,7 @@ const dialog=`<header class="pr-header"><div class="pr-intro"><div class="pr-tit
       <h3>规则对比 <small data-diffs aria-live="polite"></small></h3>
       <label class="pr-check"><input type="checkbox" data-filter>只看变化</label>
     </div><div class="pr-out"></div>
+      <div class="xy-ab-mount" hidden></div>
     </section>
   </div>`;
 
@@ -188,16 +194,59 @@ function useExample(s,k,data){
   Object.assign(s,{prior,target,text,mode:"text"});
 }
 
-function runPanel(host,close,data,s,remember,jump){
+function runPanel(host,close,data,s,remember,jump,pair){
   const q=sel=>host.querySelector(sel);
   q(".pr-wait").hidden=true;
   q(".pr-main").hidden=false;
   const form=q(".pr-input"), output=q(".pr-out"), panes={};
   const main=q(".pr-main"), right=q(".pr-right"), skip=q(".pr-skip");
+  const title=q("[data-trial-caption]"),intro=title.textContent,toolbar=q(".xy-ab-switch"),slot=q(".xy-ab-mount");
+  const stage=host.parentElement;
+  let showing=pair.direct,compare=null,loading=false,invalidPanel=false,disposed=false,typing=false,expired=false;
+  const current=()=>!disposed&&pair.alive()&&host.isConnected&&!(stage?._authSuspended);
+  const returnTo=(id,sub)=>{
+    if(!current())return;
+    close.markSaved?.();
+    Promise.resolve(close()).then(ok=>{if(ok&&pair.alive())jump(id,sub);});
+  };
+  const previous=stage?._onclose;
+  const suspend=()=>{
+    expired=true;compare?.suspend();
+    if(!compare)slot.textContent="登录已变化。请关闭后重新打开试聊。";
+  };
+  if(stage){
+    stage.addEventListener("hosino:auth-suspend",suspend);
+    stage._onclose=()=>{
+      disposed=true;
+      stage.removeEventListener("hosino:auth-suspend",suspend);
+      compare?.dispose();
+      previous?.();
+    };
+  }
+  const display=()=>{
+    slot.hidden=!showing;
+    q(".pr-heading").hidden=output.hidden=showing;
+    title.textContent=showing?"同一句例句，比较两版语气。只有点生成才会调用 ChatGPT 订阅。":intro;
+    for(const button of toolbar.querySelectorAll("button"))button.setAttribute("aria-pressed",String((button.dataset.trialPane==="compare")===showing));
+    if(compare){compare.update(s,invalidPanel||typing,showing);return;}
+    if(!showing||loading||expired)return;
+    loading=true;
+    slot.textContent="正在打开双版本试聊…";
+    compareUi().then(module=>{
+      if(!current()||expired)return;
+      compare=module.attachCompare(slot,{...pair,data,alive:current,edit:returnTo});
+      compare.update(s,invalidPanel||typing,showing);
+    }).catch(()=>{
+      if(!current()||expired)return;
+      slot.innerHTML='<p class="pr-error" role="alert">没能加载双版本试聊，仍可使用规则预演。</p><button class="btn" type="button">重试</button>';
+      slot.querySelector("button").onclick=display;
+    }).finally(()=>{loading=false;});
+  };
+  toolbar.hidden=false;
   skip.hidden=false;
   const onResult=()=>right.getBoundingClientRect().top-main.getBoundingClientRect().top<=Math.max(42,main.clientHeight*.35);
   const labelJump=()=>{
-    const next=onResult()?"改条件 ↑":"看对比 ↓";
+    const next=onResult()?"改条件 ↑":showing?"看试聊 ↓":"看对比 ↓";
     if(skip.textContent!==next)skip.textContent=next;
   };
   main.addEventListener("scroll",labelJump,{passive:true});
@@ -219,10 +268,17 @@ function runPanel(host,close,data,s,remember,jump){
       const visible={"text":text,"group":!dm,"group-text":text&&!dm,"private":dm};
       el.hidden=!visible[el.dataset.when];
     }
+    // Frequency and silent-period knobs affect delivery only. Avoid implying
+    // those fields change a one-off style sample. Keep their rule values intact.
+    for(const key of ["silence","count","sincePick","sinceCheck","ignored","never","consoleRecent","typing"]){
+      const field=form.querySelector('[data-case="'+key+'"]');
+      if(field)field.closest("label").hidden=showing;
+    }
     for(const button of form.querySelectorAll(".pr-modes button"))
       button.setAttribute("aria-pressed",String(button.dataset.action===s.mode));
-    const extra=Number(s.sincePick!==null)+Number(s.sinceCheck!==null)+Number(s.ignored!==0)+Number(text&&s.cooldown!==null)+
-      Number(s.never)+Number(s.tech)+Number(!dm&&s.paused)+Number(dm&&s.consoleRecent)+Number(dm&&s.typing)+Number(text&&!dm&&s.actor!=="unknown");
+    const delivery=showing?0:Number(s.sincePick!==null)+Number(s.sinceCheck!==null)+Number(s.ignored!==0)+
+      Number(s.never)+Number(dm&&s.consoleRecent)+Number(dm&&s.typing);
+    const extra=delivery+Number(text&&s.cooldown!==null)+Number(s.tech)+Number(!dm&&s.paused)+Number(text&&!dm&&s.actor!=="unknown");
     q("[data-extra]").textContent=extra?extra+" 项已调整":"";
     const error=q(".pr-error");
     for(const field of form.querySelectorAll("[data-case]")){
@@ -240,12 +296,16 @@ function runPanel(host,close,data,s,remember,jump){
       output.innerHTML='<p class="pr-none">补全场景后，重新显示判定结果。</p>';
       q("[data-diffs]").textContent="";
     }else{
-      const result=matrix(data,s,q("[data-filter]").checked,panes);
-      output.innerHTML=result.html;
-      q("[data-diffs]").textContent=result.incomplete?"设置未读全":result.diffs?result.diffs+" 处变化":"当前场景一致";
+      if(!showing){
+        const result=matrix(data,s,q("[data-filter]").checked,panes);
+        output.innerHTML=result.html;
+        q("[data-diffs]").textContent=result.incomplete?"设置未读全":result.diffs?result.diffs+" 处变化":"当前场景一致";
+      }
       remember({...s});
     }
     q("[data-tune=proactive]").textContent=dm?"私聊主动":"主动搭话";
+    invalidPanel=!!invalid;
+    display();
     close.markSaved?.();
   };
   function draw(){
@@ -266,7 +326,8 @@ function runPanel(host,close,data,s,remember,jump){
     update();
   }
   form.addEventListener("input",readField);
-  form.addEventListener("compositionend",readField);
+  form.addEventListener("compositionstart",()=>{typing=true;compare?.update(s,true,showing);});
+  form.addEventListener("compositionend",e=>{typing=false;readField(e);});
   form.addEventListener("change",e=>{
     const el=e.target;
     if(el.matches("[data-example]") && el.value){
@@ -285,7 +346,15 @@ function runPanel(host,close,data,s,remember,jump){
     const b=e.target.closest("button");
     if(!b)return;
     const {action,tune}=b.dataset;
-    if(action==="idle"||action==="text"){s.mode=action;update();}
+    if(b.dataset.trialPane){
+      showing=b.dataset.trialPane==="compare";
+      if(showing)s.mode="text";
+      right.scrollTop=0;update();labelJump();
+    }
+    if(action==="idle"||action==="text"){
+      if(action==="idle")showing=false;
+      s.mode=action;update();labelJump();
+    }
     if(action==="reset"){
       Object.assign(s,data.engine.defaultCase(),{scope:s.scope,mode:s.mode});
       q("[data-filter]").checked=false;
@@ -306,7 +375,10 @@ function runPanel(host,close,data,s,remember,jump){
 }
 
 function readers(el){
-  return [...el.querySelectorAll("[data-trial-editor]")].map(root=>root._trialDraft?.()).filter(Boolean);
+  return [...el.querySelectorAll("[data-trial-editor]")].map(root=>{
+    const snapshot=root._trialDraft?.();
+    return snapshot?{...snapshot,section:root.dataset.trialEditor}:null;
+  }).filter(Boolean);
 }
 
 export function exposeHumanDraft(root,formId,only,read){
@@ -324,7 +396,8 @@ export function installRehearsal(el,{request,sheet,jump}){
     const actions=el.ownerDocument.createElement("div");
     actions.className="pr-actions";
     refresh.before(actions);
-    actions.innerHTML=`<button type="button" class="pr-launch" data-rehearse="home" title="拟人化试聊，比较当前草稿与已保存设置">${ic("play")}试一下</button>`;
+    actions.innerHTML=`<button type="button" class="pr-launch" data-rehearse="home" title="拟人化试聊，比较当前草稿与已保存设置">${ic("play")}试一下</button>
+      <button type="button" class="pr-launch xy-ab-direct" data-rehearse="compare" title="比较已保存设置和草稿的回复，生成时使用订阅">${ic("chat")}双版本试聊</button>`;
     actions.append(refresh);
   }
   // Keep valid example fields only for this mounted page. There is no persistent draft store for trials.
@@ -344,13 +417,20 @@ export function installRehearsal(el,{request,sheet,jump}){
       host.setAttribute("aria-labelledby","pr-title");
       host.querySelector("[data-action=close]").onclick=()=>{close.markSaved?.();close();};
       const wait=host.querySelector(".pr-wait");
+      let suspended=false;
+      const interrupted=()=>{
+        suspended=true;
+        wait.textContent="登录已变化。请关闭后重新打开试聊。";
+      };
+      host.parentElement?.addEventListener("hosino:auth-suspend",interrupted);
       const open=async()=>{
         wait.innerHTML="正在核对设置和草稿…";
         try{
           const [config,engine]=await Promise.all([readConfiguration(request),rules()]);
-          if(!host.isConnected || !el.isConnected)return;
+          if(suspended||!host.isConnected || !el.isConnected)return;
           if(!config.human?.params && !config.lab?.settings)throw Error("No settings");
-          const data={...engine.comparison(config,readers(el)),engine}, s=last ? {...last} : engine.defaultCase();
+          const editors=structuredClone(readers(el));
+          const data={...engine.comparison(config,editors),engine}, s=last ? {...last} : engine.defaultCase();
           if(!last || s.scope!=="private"&&!data.groups.has(s.scope)){
             const group=data.draft.lab?.groups?.[0];
             const key=group && "group:"+group.toLowerCase();
@@ -359,14 +439,19 @@ export function installRehearsal(el,{request,sheet,jump}){
           if(!last&&s.scope!=="private")s.target="self";
           if(!last && origin==="humanlike" && el.querySelector('[data-hl-pane="private"]:not([hidden])'))s.scope="private";
           if(origin==="proactive"||(!last&&origin==="home"&&data.draft.h?.proactive?.mode==="heartbeat"))s.mode="idle";
-          if(origin==="lab"||origin==="feature")s.mode="text";
+          if(origin==="lab"||origin==="feature"||origin==="compare")s.mode="text";
           if(origin==="feature")useExample(s,opener.dataset.trialFeature,data);
           if(!last && origin==="proactive" && data.draft.h?.proactive?.mode==="passive"){
             s.mode="text";s.text="周末又想去露营了。";s.target="ordinary";
           }
-          runPanel(host,close,data,s,value=>last=value,jump);
+          runPanel(host,close,data,s,value=>last=value,jump,{
+            request,editors,readEditors:()=>readers(el),revision:config.lab?.revision,
+            direct:origin==="compare",alive:()=>el.isConnected
+          });
+          host.parentElement?.removeEventListener("hosino:auth-suspend",interrupted);
         }catch{
-          if(!host.isConnected || !el.isConnected)return;
+          if(suspended||!host.isConnected || !el.isConnected)return;
+          host.querySelector(".xy-ab-switch").hidden=true;
           host.querySelector(".pr-main").hidden=true;
           wait.hidden=false;
           wait.innerHTML='这次没能核对设置，页面草稿仍保留。<button type="button" class="btn">重新读取</button>';

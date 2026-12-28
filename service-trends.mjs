@@ -194,6 +194,94 @@ const publicProcess = p => p && ({
   rssBytes: p.rssBytes, serviceBytes: p.serviceBytes, startedAt: p.startedAt, restarted: p.restarted,
 });
 
+// All figures below are derived from the bounded samples already on hand.
+// An increase in memory.current can be reclaimable cache or another process.
+// Keep it separate from RSS and never claim to have diagnosed a leak.
+const MiB = 1024 * 1024;
+const windows = [9, 25, 73, 145]; // usually 40 min, 2 h, 6 h and 12 h
+const median = values => {
+  const ordered = values.slice().sort((a, b) => a - b);
+  const a = ordered[(ordered.length - 1) >> 1], b = ordered[ordered.length >> 1];
+  return a + Math.floor((b - a) / 2);
+};
+function threshold(base, metric) {
+  const floor = (metric === "rssBytes" ? 64 : 128) * MiB;
+  return Math.max(floor, Math.min(floor * 4, Math.ceil(base / 10)));
+}
+
+function assessSeries(rows, key, metric, now) {
+  const latest = rows.at(-1);
+  if (!latest) return { state: "missing", count: 0 };
+  if (now - latest.sampledAt > intervalMs * 1.5) return { state: "stale", count: 0 };
+  const samples = [];
+  let newer;
+  for (let i = rows.length - 1; i >= 0 && samples.length < windows.at(-1); --i) {
+    const row = rows[i], p = row[key], value = p?.[metric];
+    if (!uint(value)) break;
+    // The restart flag is persisted, but validate identity independently when
+    // reading older stores. A missing measurement interrupts only this metric.
+    if (newer && (changed(newer[key], p) || newer.sampledAt <= row.sampledAt ||
+        newer.sampledAt - row.sampledAt > intervalMs * 1.5)) break;
+    // A web service restart can also create a second gateway reading within
+    // seconds. It must not count as another five minutes of gateway growth.
+    if (!samples.length || samples.at(-1).at - row.sampledAt >= intervalMs * .8)
+      samples.push({ at: row.sampledAt, value });
+    if (p.restarted) break;
+    newer = row;
+  }
+  const count = samples.length;
+  if (!count) return { state: "missing", count };
+  const values = samples.reverse().map(s => s.value), last = values.at(-1);
+  const spanMs = latest.sampledAt - samples[0].at;
+  let compared = false;
+  for (const n of windows) {
+    if (count < n) break;
+    const elapsed = latest.sampledAt - samples.at(-n).at;
+    if (elapsed < intervalMs * (n - 1) * .95 || elapsed > intervalMs * (n - 1) * 1.2) continue;
+    compared = true;
+    // Four non-overlapping medians reject a short burst and a single step up.
+    // Require progress in every quarter and again recently, with no sharp
+    // drop at the end. A long window cannot mask a recent recovery.
+    const w = values.slice(-n);
+    const q = [0, 1, 2, 3].map(i => median(w.slice(Math.floor(i * n / 4), Math.floor((i + 1) * n / 4))));
+    const increase = q[3] - q[0];
+    if (increase < threshold(q[0], metric) || q.slice(1).some((m, i) => m - q[i] < increase * .1)) continue;
+    const offset = Math.max(3, Math.min(12, Math.floor(n / 4)));
+    const recent = median(w.slice(-3)) - median(w.slice(-offset - 3, -offset));
+    if (recent < increase * .05 || last < q[3] - increase * .15) continue;
+    return { state: "rising", count: n, spanMs: elapsed, deltaBytes: increase,
+      fromBytes: q[0], toBytes: q[3] };
+  }
+  // Brief, isolated bursts are explanatory only. Require an ordinary baseline
+  // and two fresh readings back near it before calling a high point recovered.
+  for (let end = count; end >= Math.max(4, count - 5); --end) {
+    if (end === count - 1) continue;
+    for (const width of [1, 2]) {
+      const start = end - width;
+      if (start < 3) continue;
+      const before = values.slice(start - 3, start), base = median(before);
+      const gate = threshold(base, metric);
+      if (before.some(v => Math.abs(v - base) > gate / 2)) continue;
+      const burst = values.slice(start, end);
+      if (!burst.every(v => v - base >= gate)) continue;
+      if (end < count && values.slice(end).some(v => v > base + gate / 2)) continue;
+      const peak = Math.max(...burst);
+      return { state: end === count ? "jump" : "recovered", count, spanMs,
+        peakBytes: peak, peakAt: samples[start + burst.indexOf(peak)].at };
+    }
+  }
+  return { state: compared ? "quiet" : "learning", count, spanMs };
+}
+
+function memoryCheck(rows, now) {
+  const services = {};
+  for (const key of keys) services[key] = {
+    rssBytes: assessSeries(rows, key, "rssBytes", now),
+    serviceBytes: assessSeries(rows, key, "serviceBytes", now),
+  };
+  return { version: 1, services };
+}
+
 export function createServiceTrends(options = {}) {
   const { filename, clock = Date.now, platform = process.platform, sample = createServiceSampler(options) } = options;
   let rows = [], timer, pending, loaded = false, diskBytes = 0, diskRows = 0;
@@ -295,9 +383,13 @@ export function createServiceTrends(options = {}) {
     stop() { clearInterval(timer); timer = null; },
     getHistory() {
       const generatedAt = clock();
+      // A restored file can describe a retired process. Until the first
+      // collection settles, no persisted row is a verified current sample.
+      const current = storageStatus === "pending" ? [] : rows.filter(r => recent(r.sampledAt, generatedAt));
       return {
         generatedAt, intervalMs, windowMs, storageStatus,
-        rows: rows.filter(r => recent(r.sampledAt, generatedAt)).map(r => ({
+        memoryCheck: memoryCheck(current, generatedAt),
+        rows: current.map(r => ({
           sampledAt: r.sampledAt, gateway: publicProcess(r.gateway), console: publicProcess(r.console),
         })),
       };

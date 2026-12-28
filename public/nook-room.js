@@ -93,7 +93,98 @@ for (let i = 0; i <= 16; i++) {
   const u = i / 16, x = Math.round(126 + u * 151);
   lights.push([x, 4 + Math.round(12 * Math.sin(u * Math.PI))]);
 }
-function plate(ctx, period, lamp) {
+const flowerPalette = {
+  peach: ["#994d65", "#e76a87", "#ffafaf", "#ffdfd2", "#fff0a0"],
+  honey: ["#9b5257", "#ee8b3e", "#ffcc4c", "#fff6a5", "#9f5050"],
+  moon: ["#594981", "#9979cd", "#c3affd", "#f8edff", "#ffe194"],
+};
+
+// One native-pixel plant for the floor and the garden panel. Eight steps from two leaves to bloom.
+function drawFlower(ctx, x, floor, g) {
+  const { rect:r, dot:d, line:l, oval:o, poly:p, panel:b, spark } = pixels(ctx);
+  const [rim, shade, main, shine, center] = flowerPalette[g.species] || flowerPalette.peach;
+  const n = g.progress, y = floor - 15, top = y - 11 - n * 3;
+  const budX = x + (n > 2 ? 1 : 0);
+  const stem = "#2e5b5f";
+  o(x, floor, 15, 2, "#6b475658");
+  function leaf(a,z,dx,dy) {
+    const side = Math.sign(dx), u = a + dx, v = z + dy;
+    const belly = a + Math.round(dx * .67), turn = a + Math.round(dx * .28);
+    p([[a,z],[turn,v+1],[belly,v-1],[u,v],[u-side,v+6],[belly,z+1],[turn,z+2],[a,z+2]], stem);
+    p([[a+side,z],[turn,v+2],[belly,v],[u-side,v+1],[u-2*side,v+5],[belly,z],[turn,z+1]], "#64ae79");
+    p([[a+side,z],[turn,v+2],[belly,v],[u-side,v+1],[belly,v+3],[turn,z-1]], "#afd680");
+    l(a+side,z,u-3*side,v+3,"#418573");
+    d(belly,v+1,"#e6ec9a");
+  }
+  const petals = (cx,cy) => {
+    const sunflower = g.species === "honey", starflower = g.species === "moon";
+    const sites = sunflower ? [[0,-5],[4,-4],[5,0],[4,4],[0,5],[-4,4],[-5,0],[-4,-4]]
+      : starflower ? [[0,-5],[5,-1],[3,4],[-3,4],[-5,-1]] : [[-3,-4],[3,-4],[5,1],[0,4],[-5,1]];
+    const w = sunflower ? 3 : 4;
+    for (const [a,z] of sites) o(cx+a,cy+z,w,w,rim);
+    for (const [a,z] of sites) {
+      o(cx+a,cy+z,w-1,w-1,shade); o(cx+a,cy+z-1,w-1,w-2,main);
+      r(cx+a-1,cy+z-2,2,1,shine);
+      if (starflower) spark(cx+a,cy+z-1,shine,1);
+    }
+    o(cx,cy,4,4,rim);o(cx,cy,3,3,center);r(cx-2,cy-2,3,1,shine);
+    if (sunflower) {
+      for (const k of [-2,0,2]) d(cx+k,cy,"#f3b051");
+      r(cx-1,cy+2,3,1,"#c27546");
+    } else {r(cx-2,cy+1,5,1,"#f9ae6c");d(cx+1,cy-1,light);}
+  };
+  // Larger lower leaves spread out first, then a stem and side buds appear.
+  l(x-1,y+1,budX-1,top,stem,3);l(x,y,budX,top,"#89c480");
+  leaf(x,y-4,-(9+Math.min(n,6)),-7);
+  leaf(x,y-6,9+Math.min(n,6),-8);
+  if (n>0) leaf(x,y-1,9,-5);
+  if (n>1) leaf(x,y,-9,-5);
+  if (n>2) leaf(x,y-11,-12,-9);
+  if (n>3) leaf(x+1,y-14,12,-9);
+  if (n>4) {
+    for (const side of [-1,1]) {
+      const u=x+10*side, z=top+8+(side>0?2:0);
+      l(x,y-11,u,z,stem,2);l(x,y-11,u,z,"#90bb72");
+      o(u,z,3,4,rim);o(u,z,2,3,shade);o(u,z-1,2,2,main);d(u-1,z-2,shine);
+      l(u-3,z+2,u,z+4,"#3e765d");l(u+3,z+2,u,z+4,"#3e765d");
+    }
+  }
+  if (n<3) {
+    l(budX,top,budX+2,top-2,stem,2);d(budX+2,top-1,"#c7ea8c");
+  } else if (n<8) {
+    const w=n<5?3:5;
+    o(budX,top,w,w+1,n<5?stem:rim);
+    o(budX,top,w-1,w,n<5?"#79ac65":shade);
+    o(budX-1,top-2,w-2,w-2,n<5?"#cbe889":main);
+    r(budX-1,top-3,2,1,shine);
+    if (n>=7) for(const side of [-1,1]) {
+      o(budX+side*4,top-2,3,3,rim);o(budX+side*4,top-3,2,2,main);
+    }
+    l(budX-w,top+2,budX,top+w,stem);l(budX+w,top+2,budX,top+w,stem);
+  } else {
+    petals(budX,top);
+    spark(x-12,top-5,"#ffffc6",2); spark(x+12,top,"#fff8d5",1);
+  }
+  // Glazed terracotta planter with a cat face and highlighted rim.
+  o(x,y,12,3,ink);o(x,y,11,2,"#825454"); r(x-7,y,3,1,"#d18e59"); d(x+6,y-1,pale);
+  p([[x-11,y+2],[x+12,y+2],[x+9,floor],[x-8,floor]],ink);
+  p([[x-10,y+2],[x+11,y+2],[x+8,floor-1],[x-7,floor-1]],"#c86a65");
+  b(x-12,y+1,25,5,"#f99f78",ink,2);r(x-9,y+2,14,1,"#ffe4ab");
+  r(x-8,y+6,16,3,"#f59375");r(x-7,y+9,14,4,"#ffbd87");
+  r(x-8,y+6,2,4,"#ffe3a3");r(x-6,y+9,1,3,"#ffefbd");
+  for(const side of [-1,1]) {r(x+side*4,y+7,1,2,ink);r(x+side*4-1,y+10,3,1,"#e68370");}
+  d(x,y+9,ink);d(x-1,y+10,ink);d(x+1,y+10,ink);
+  if(g.watered){
+    const dew=x-7;
+    o(dew,y-10,2,2,"#41899c");o(dew,y-11,1,2,"#acf4fe");d(dew,y-12,"#ffffff");
+    d(x+7,y-11,"#c2ffff");
+  }
+}
+export function drawPlanter(ctx, garden) {
+  ctx.clearRect(0,0,64,64);
+  drawFlower(ctx,32,61,garden);
+}
+function plate(ctx, period, lamp, garden) {
   const { rect:r, dot:d, line:l, oval:o, poly:p, panel:b, gradient:g, glow, spark, sprite } = pixels(ctx);
   const night = period === "night", dusk = period === "dusk";
   let seed = 3241;
@@ -219,6 +310,12 @@ function plate(ctx, period, lamp) {
     const x=29+rnd(26), y=50-Math.floor((x-30)/2)+rnd(10)-6;
     o(x,y,2+rnd(3),2+rnd(2),night?["#764e89","#9e699d","#685580"][i%3]:["#d9879c","#ffaebb","#ffd2ce"][i%3]);
   }
+  if (garden?.weather==="rain") g(25,14,104,68,["#535a9b89","#506eb55b"]);
+  if (garden?.weather==="snow") {
+    r(25,14,104,68,"#b9e7ff40");
+    for(let x=39;x<125;x+=8) o(x,76+Math.round(Math.cos(x)*2),7,3,"#fffbeb");
+  }
+  if (garden?.weather==="petals") r(25,14,104,68,"#ff9eac36");
   ctx.restore();
   for (const x of [25,75,126]) {r(x,13,4,70,"#a56561");r(x+1,14,2,67,"#fff2cf");}
   r(25,39,104,4,"#b07370");r(26,40,102,2,"#ffebc6");
@@ -279,14 +376,26 @@ function plate(ctx, period, lamp) {
   o(258,34,7,7,"#ffdbac");spark(260,39,"#fff1b2",2);
   // Carved Persian rug with stitched concentric borders.
   o(193,151,80,23,"#a95d5a");o(192,149,80,23,"#965368");
-  o(192,149,78,22,"#d78088");o(192,149,75,21,"#ffd1a7");o(192,149,72,20,"#e28d91");
-  o(192,149,68,18,"#ae5e72");o(192,149,66,17,"#ffb19f");
-  o(192,149,61,15,"#f69d95");o(192,149,58,14,"#ee9191");
+  const rug = garden?.rug;
+  const bands = rug === "mint" ? ["#578e89","#fff0bd","#65a89a","#38766d","#ade5ca","#69baac","#8ccfb2"]
+    : rug === "night" ? ["#7164a2","#ffd694","#7664aa","#40396b","#958ad6","#7160a6","#534f87"]
+    : ["#d78088","#ffd1a7","#e28d91","#ae5e72","#ffb19f","#f69d95","#ee9191"];
+  for(const [i,rx] of [78,75,72,68,66,61,58].entries()) o(192,149,rx,[22,21,20,18,17,15,14][i],bands[i]);
   for (let i=0;i<44;i++){
     const a=i*Math.PI/22,x=Math.round(192+Math.cos(a)*70), y=Math.round(149+Math.sin(a)*19);
     r(x-1,y,3,1,light);if(i%2===0) r(x,y-1,1,3,light);
   }
-  for(const [x,y] of [[150,145],[230,155],[152,155],[233,144],[192,160]]) spark(x,y,"#ffd0ad",2);
+  for(const [x,y] of [[150,145],[230,155],[152,155],[233,144],[192,160]]) {
+    if (rug==="mint") {
+      for(const [a,z] of [[-2,0],[0,-2],[0,2],[2,0]]) o(x+a,y+z,1,1,"#fff5d8");
+      o(x,y,1,1,"#f4b967");
+    } else spark(x,y,rug==="night"?"#ffd883":"#ffd0ad",2);
+  }
+  if (rug === "night") {
+    o(160,148,5,5,"#fff1a8");o(162,146,4,4,bands[6]);
+    sprite(234,145,star,{o:"#fdca75",y:"#fff1ba"});
+    for(const [x,y] of [[146,148],[169,155],[206,158],[223,141],[215,151]]) spark(x,y,"#efdeff",1);
+  }
 
   // A long floating shelf with a framed photograph, tomes, glass jar and a trailing pothos.
   for (const x of [282,351]) {
@@ -422,10 +531,13 @@ function plate(ctx, period, lamp) {
   for(let x=57;x<92;x+=6)r(x,126,3,1,"#ffb9a5");
   // Tall indoor plant on the floor, a magazine and slippers.
   o(17,151,19,4,"#994d5a93");
-  for (const [x,y,dx,dy] of [[12,113,-12,-12],[14,111,6,-19],[20,117,15,-15],[11,120,-15,-7],[21,123,14,-5],[14,116,-5,-20]]) {
-    l(17,140,x,y,leaves[0],2);leaf(x,y,dx,dy,5);
+  if (garden) drawFlower(ctx,17,152,garden);
+  else {
+    for (const [x,y,dx,dy] of [[12,113,-12,-12],[14,111,6,-19],[20,117,15,-15],[11,120,-15,-7],[21,123,14,-5],[14,116,-5,-20]]) {
+      l(17,140,x,y,leaves[0],2);leaf(x,y,dx,dy,5);
+    }
+    plant(17,152,2,"#dc8172");r(11,143,13,3,"#f9bd8b");r(12,144,11,1,light);
   }
-  plant(17,152,2,"#dc8172");r(11,143,13,3,"#f9bd8b");r(12,144,11,1,light);
   stack(30,160,2);
   function slipper(x,y) {
     o(x+1,y+3,9,4,"#9e565b9c");o(x,y+1,9,4,ink);o(x,y,8,4,"#ef9090");
@@ -477,20 +589,43 @@ function plate(ctx, period, lamp) {
   }
 }
 
-export function drawRoom(ctx, { period = "day", lamp = true, frame = 0 } = {}) {
+export function drawRoom(ctx, { period = "day", lamp = true, frame = 0, garden, watering = 0 } = {}) {
   const key = (Object.hasOwn(sky, period) ? period : "day");
   let cached = plates.get(ctx.canvas);
-  if (!cached || cached.period !== key || cached.lamp !== lamp) {
+  const decor = garden ? [garden.species,garden.progress,garden.rug,garden.weather,garden.watered].join("/") : "";
+  if (!cached || cached.period !== key || cached.lamp !== lamp || cached.decor !== decor) {
     const canvas = ctx.canvas.ownerDocument?.createElement("canvas") ?? new OffscreenCanvas(W,H);
     canvas.width = W; canvas.height = H;
-    plate(canvas.getContext("2d"),key,lamp);
-    cached = { canvas, period:key, lamp };
+    plate(canvas.getContext("2d"),key,lamp,garden);
+    cached = { canvas, period:key, lamp, decor };
     plates.set(ctx.canvas,cached);
   }
   ctx.save();
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(cached.canvas,0,0);
-  const { rect:r, dot:d, spark } = pixels(ctx);
+  const { rect:r, dot:d, spark, line:l } = pixels(ctx);
+  // Keep drifting weather behind the frame, curtains, and portrait on the desk.
+  const weather = garden?.weather;
+  if (weather && weather !== "clear") {
+    for (let i=0;i<(weather==="rain" ? 32 : 17);i++) {
+      const rain=weather==="rain", snow=weather==="snow";
+      const t=(i*.417 + frame*(rain ? .79 : snow ? .148 : .125))%1;
+      const x=Math.round(48+(i*19)%60+(rain?-5*t:Math.sin(frame*.8+i*5)*5));
+      const y=Math.round(15+t*48);
+      if (x<48 || x>106 || (x>=73 && x<=81) || (y<19 && x<54) || (y>34 && y<44)) continue;
+      if (rain) l(x,y,x-1,y+3,i%2?"#cce9ff88":"#f9fbffc9");
+      else if (snow) {if (i%4===0) spark(x,y,"#ffffff",1);else d(x,y,"#ffffff");}
+      else {r(x,y,2,1,"#ffe6df");r(x+(i%2?1:-1),y+1,2,1,"#f57caa");}
+    }
+  }
+  if (watering > 0 && watering < 1) {
+    for(let i=0;i<7;i++){
+      const f=watering*1.6-i*.1;
+      if(f<0 || f>1)continue;
+      const x=30-(19-i)*f, y=91+39*f*f;
+      r(x-1,y,3,3,"#357e9c");r(x,y-1,1,3,"#a9f3ff");d(x,y,light);
+    }
+  }
   for (let i=0;i<15;i++) {
     const t = (frame * .05 + i * .317) % 1;
     const x=36+(i*37)%112 + Math.sin(frame*.35+i)*4, y=82-t*59;

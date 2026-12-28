@@ -86,5 +86,5 @@ export function createCompanionService({
       throw problem(503, "暂时无法完成操作，请先检查当前状态");
     }
   }
-  return { handle, attach: phone.attach, logout: phone.logout, close: phone.close };
+  return { handle, attach: phone.attach, logout: phone.logout, close: phone.close, busy: phone.busy };
 }

@@ -1,5 +1,7 @@
 # 安装与升级
 
+本版提供[十项功能的使用说明、手机与桌面示例](docs/UPGRADE-2026.12.28.2.md)。只升级网页无需更改 QQ 网关。手帐的三种行为均默认关闭。若需实际学习，先核对[相处手帐安装条件](patches/qq-social-2026.12.3/README.md)，包括指定连接器、投递账本和归档宿主。用于试聊的订阅、语音等外部能力需自行配置。
+
 ## 环境
 
 - 正式部署使用 Linux、Node.js **24.21.0 或更高版本**和 npm。用量归档读取使用 Node.js 内置 SQLite 与 zstd。
@@ -7,16 +9,16 @@
 - Python 3 / systemd / voice CLI / ffmpeg 等是特定管理功能的可选宿主依赖；缺失时不会变成虚假成功。
 - 本包不安装、修改或重启网关/xray，不包含网关证书或设备配对实验。
 
-已有安装请先看[本版升级清单](docs/UPGRADE-2026.12.28.1.md)。网页、网关、语音和采样端分别升级，按需选择。
+已有安装请先看[本版升级清单](docs/UPGRADE-2026.12.28.2.md)。网页、网关、语音和采样端分别升级，按需选择。
 
 ## 完整安装包
 
-下载发布页的 `hosino-console-v2026.12.28.1.tar.gz`（或 ZIP）与 `SHA256SUMS`，校验后解包。
+下载发布页的 `hosino-console-v2026.12.28.2.tar.gz`（或 ZIP）与 `SHA256SUMS`，校验后解包。
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf hosino-console-v2026.12.28.1.tar.gz
-cd hosino-console-v2026.12.28.1
+tar -xzf hosino-console-v2026.12.28.2.tar.gz
+cd hosino-console-v2026.12.28.2
 npm ci --omit=dev
 node scripts/verify-patches.mjs
 node scripts/version-assets.mjs --check
@@ -28,7 +30,7 @@ node scripts/version-assets.mjs --check
 
 建议先升级网页和后端，再在一条已有 QQ 群聊回复中打开「查看回复过程」。已有所需日志的网关无须改动。缺少同群等待、启动前 22 项、历史预读或原生交接明细时，按[计时组件对照表](patches/qq-reply-timing-2026.12.3/README.md)确认观察点。补丁包中的模块需要宿主接入，默认关闭。
 
-网页服务重启会使当前网页登录失效。请在空闲时更新，保留服务环境、私有配置、证书与运行数据。前端、后端、Service Worker 和动态导入资源应保持同一版本。增量升级、验证和回退见[本版说明](docs/UPGRADE-2026.12.28.1.md)。
+网页服务重启会使当前网页登录失效。请在空闲时更新，保留服务环境、私有配置、证书与运行数据。前端、后端、Service Worker 和动态导入资源应保持同一版本。增量升级、验证和回退见[本版说明](docs/UPGRADE-2026.12.28.2.md)。
 
 ### 升级主动搭话与群场景
 

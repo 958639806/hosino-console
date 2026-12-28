@@ -4,7 +4,7 @@ import fs from "node:fs";
 import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
-import { validQqLatencyTail } from "./qq-latency-tail.mjs";
+import { canCorrelateQqId, validQqLatencyTail } from "./qq-latency-tail.mjs";
 
 const LOG = /^openclaw-(\d{4}-\d\d-\d\d)(?:\.\d{1,4})?\.log(?:\.\d{1,4})?$/;
 const FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0);
@@ -121,7 +121,7 @@ function timing(message, row, at) {
   const latency = elapsed.exec(message);
   if (latency) {
     const [, head, id, group, phase, ms] = latency;
-    if (prefix.test(head) && messageId(id) && duration(+ms) && head.length <= 256) {
+    if (prefix.test(head) && messageId(id) && canCorrelateQqId(id) && duration(+ms) && head.length <= 256) {
       const extra = message.slice(latency[0].length).trim();
       if ((phase === "received" || phase === "first-partial" || phase === "qq-send-ok") &&
           !validQqLatencyTail(extra, phase)) return;
@@ -417,6 +417,8 @@ export function createConsoleLogs(opts = {}) {
   }
   return {
     status, refresh, refreshSync, recordsFor,
+    // Keep the same overflow boundary as recordsFor(). Never expose the raw buckets through an API.
+    timingBuckets() { return Array.from(events.values(), b => b.overflow ? null : Array.from(b.records.values())); },
     get version() { return version; }, get from() { return indexedFrom; },
     cliHealth: () => {
       const since = stamp(now() - DAY);

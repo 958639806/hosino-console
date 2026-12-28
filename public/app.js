@@ -1,28 +1,30 @@
-import { hbPanel, hbModeHint, hbLogSummary, bindHeartbeat, morningGuide } from "./heartbeat-view.js?v=2026.12.28.1";
-import { installRehearsal, exposeHumanDraft } from "./persona-rehearsal.js?v=2026.12.28.1";
-import * as xyChat from "./rd/conversation.js?v=2026.12.28.1";
-import * as xy from "./rd/life.js?v=2026.12.28.1";
-import {chartHTML,bindChart} from "./rd/charts.js?v=2026.12.28.1";
-import * as rd from "./rd/shell.js?v=2026.12.28.1";
-import {latency,readDraft,saveDraft,scheduleDraft,clearDrafts,hasDrafts,guardComposition} from "./rd/signals.js?v=2026.12.28.1";
-import { voicePreviewPanel, bindVoicePreview } from "./voice-preview.js?v=2026.12.28.1";
-import { modelCollapse, modelSummary, modelBodyId } from "./model-collapse.js?v=2026.12.28.1";
-import { openUsageDetailPage } from "./usage-detail.js?v=2026.12.28.1";
-import { renderServerStatusCard } from "./server-status-card.js?v=2026.12.28.1";
-import { renderSub2apiStatusCard } from "./sub2api-status-card.js?v=2026.12.28.1";
-import { todayMoodLine, watchMood } from "./today-mood.js?v=2026.12.28.1";
+import { hbPanel, hbModeHint, hbLogSummary, bindHeartbeat, morningGuide } from "./heartbeat-view.js?v=2026.12.28.2";
+import { installRehearsal, exposeHumanDraft } from "./persona-rehearsal.js?v=2026.12.28.2";
+import * as xyChat from "./rd/conversation.js?v=2026.12.28.2";
+import * as xy from "./rd/life.js?v=2026.12.28.2";
+import {chartHTML,bindChart} from "./rd/charts.js?v=2026.12.28.2";
+import * as rd from "./rd/shell.js?v=2026.12.28.2";
+import {latency,readDraft,saveDraft,scheduleDraft,clearDrafts,hasDrafts,guardComposition} from "./rd/signals.js?v=2026.12.28.2";
+import { voicePreviewPanel, bindVoicePreview } from "./voice-preview.js?v=2026.12.28.2";
+import { modelCollapse, modelSummary, modelBodyId } from "./model-collapse.js?v=2026.12.28.2";
+import { openUsageDetailPage } from "./usage-detail.js?v=2026.12.28.2";
+import { renderServerStatusCard } from "./server-status-card.js?v=2026.12.28.2";
+import { renderSub2apiStatusCard } from "./sub2api-status-card.js?v=2026.12.28.2";
+import { todayMoodLine, watchMood } from "./today-mood.js?v=2026.12.28.2";
 
-import { api, setUnauthedHandler, notReady, mediaOf, rawReq } from "./api.js?v=2026.12.28.1";
-import { showReplyTrace } from "./reply-trace.js?v=2026.12.28.1";
-import { renderHostHealth, renderLinkHistory, mountServiceTrends } from "./monitoring.js?v=2026.12.28.1";
-import { makeCred } from "./cred-adapter.js?v=2026.12.28.1";
+import { api, setUnauthedHandler, notReady, mediaOf, rawReq } from "./api.js?v=2026.12.28.2";
+import { canShowQqWhy, showQqWhy } from "./qq-why.js?v=2026.12.28.2";
+import { watchPromiseSummary } from "./promise-summary.js?v=2026.12.28.2";
+import { showReplyTrace } from "./reply-trace.js?v=2026.12.28.2";
+import { renderHostHealth, renderLinkHistory, mountServiceTrends } from "./monitoring.js?v=2026.12.28.2";
+import { makeCred } from "./cred-adapter.js?v=2026.12.28.2";
 const cred = makeCred(rawReq);
-import { makeGroupScenes } from "./group-scenes.js?v=2026.12.28.1";
-import { makeMemSearch, makeMemoryTrail, mountMemoryLookup, ALL as MS_ALL, pickDefaultScope } from "./memsearch-adapter.js?v=2026.12.28.1";
+import { makeGroupScenes } from "./group-scenes.js?v=2026.12.28.2";
+import { makeMemSearch, makeMemoryTrail, mountMemoryLookup, ALL as MS_ALL, pickDefaultScope } from "./memsearch-adapter.js?v=2026.12.28.2";
 const memSearch = makeMemSearch(rawReq), memoryTrail = makeMemoryTrail();
-import { md } from "./md.js?v=2026.12.28.1";
-import { pluginCenter } from "./plugin-center.js?v=2026.12.28.1";
-import { ic, fileIcon } from "./icons.js?v=2026.12.28.1";
+import { md } from "./md.js?v=2026.12.28.2";
+import { pluginCenter } from "./plugin-center.js?v=2026.12.28.2";
+import { ic, fileIcon } from "./icons.js?v=2026.12.28.2";
 
 // ---------- 小工具 ----------
 const $ = (s, el = document) => el.querySelector(s);
@@ -59,6 +61,7 @@ const stateOf = o => {
 
 // 图标：见 icons.js（星野·线标草稿）
 const ROUTES = [
+  ["reply-performance","回复性能","pulse"],["settings-health","设置生效检查","gear"],["social","相处手帐","heart"],
   ["overview", "概览", "home"], ["sessions", "会话", "chat"], ["models", "模型与用量", "model"], ["channels", "渠道", "channel"],
   ["plugins", "插件与技能", "plug"], ["cron", "定时任务", "clock"], ["approvals", "审批与配对", "shield"], ["tools", "工具与扩展", "wrench"],
   ["digest", "群报", "digest"], ["interactions", "互动统计", "people"], ["stickers", "表情库", "smile"], ["behavior", "主动行为参数", "bolt"], ["fun", "小脾气参数", "flame"], ["humanlike", "拟人化", "people"],
@@ -142,6 +145,7 @@ function viewInterval(owner, fn, ms) {
 }
 function replaceView() {
   const old = $("#view"); if (!old) return null;
+  disposeDesk(old);
   old._releaseComposer?.();
   old._releaseNook?.();
   old._releaseSky?.();
@@ -160,7 +164,8 @@ function shell() {
   renderChrome();
 }
 function renderChrome() {
-  rd.highlight(current, location.hash.split("#")[2] || "");
+  const area = current==="reply-performance"?"sessions":current==="social"||current==="settings-health"?"persona":current;
+  rd.highlight(area, location.hash.split("#")[2] || "");
 }
 function top(title, sub, extra = "") { const back = current && current !== "more" && !TABS.includes(current) ? `<a class="iconbtn back" href="#/more" aria-label="返回更多">${ic("back")}</a>` : ""; return `<header class="top">${back}<h1>${esc(title)}${sub ? `<span class="sub">${esc(sub)}</span>` : ""}</h1>${extra}<button class="iconbtn" data-act="search" aria-label="全局搜索">${ic("search")}</button><button class="iconbtn" data-act="theme" aria-label="切换深浅色">${ic(isDark() ? "sun" : "moon")}</button></header>`; }
 
@@ -235,6 +240,7 @@ function discardSuspendedUi() {
   memoryTrail.clear(); CP_MSCACHE.clear();
   cxDrafts.clear();
   for (const node of [...suspendedUi.overlays.childNodes].reverse()) { if (node._v3close) node._v3close(true); else node.remove(); }
+  disposeDesk(suspendedUi.content.querySelector("#view"));
   suspendedUi.content.querySelector("#view")?._releaseNook?.();
   suspendedUi.content.querySelector("#view")?._releaseSky?.();
   suspendedUi.content.querySelector("#view")?._releaseMood?.();
@@ -247,6 +253,7 @@ function restoreSuspendedUi() {
   $("#view")?._resumeNook?.();
   $("#view")?._resumeSky?.();
   $("#view")?._resumeMood?.();
+  if(["overview","hoshino"].includes(saved.current) && $("#view")) agendaStatus($("#view"));
   syncChatLayout();
   for (const node of document.querySelectorAll(authOverlays)) node._authSuspended = false;
   history.replaceState(saved.history, "", saved.hash); current = saved.current;
@@ -257,8 +264,8 @@ function restoreSuspendedUi() {
 }
 async function logout() {
   if (loggingOut) return; loggingOut = true;
-  if ([...cxDrafts.values()].some(d=>d.text || d.tray.count() || d.sending) || hasDrafts()) {
-    const confirmed=await confirmDialog({title:"要退出登录吗？",body:"退出后会清空本标签页里的文字草稿和待发送附件。",ok:"确认退出",danger:true});
+  if (deskDirty() || [...cxDrafts.values()].some(d=>d.text || d.tray.count() || d.sending) || hasDrafts()) {
+    const confirmed=await confirmDialog({title:"要退出登录吗？",body:"退出后会丢弃未保存的改动，清空本标签页的文字草稿和待发送附件。",ok:"确认退出",danger:true});
     if(!confirmed){loggingOut=false;return;}
   }
   try { await api.logout(); clearDrafts(); showLogin({ preserve: false }); }
@@ -274,6 +281,8 @@ function showLogin({ preserve = true } = {}) {
   if (preserve && $(".login", app)) return;
   // Never keep an open microphone, call or photo view across authentication.
   const phone = $("#view");
+  appointmentDraft="";
+  if(!preserve || !phone?._pauseNook || !phone?._resumeNook) disposeDesk(phone);
   if (phone?._releaseCompanion) { phone._releaseCompanion(); phone.replaceChildren(); }
   if (preserve && $(".shell", app)) {
     $("#view")?._pauseNook?.();
@@ -283,7 +292,7 @@ function showLogin({ preserve = true } = {}) {
     content.append(...app.childNodes);
     for (const node of document.querySelectorAll(authOverlays)) {
       node._authSuspended = true;
-      if (node.dataset.sheet === "reply-trace") node.dispatchEvent(new Event("hosino:auth-suspend"));
+      if (["reply-trace","qq-why","persona-rehearsal"].includes(node.dataset.sheet)) node.dispatchEvent(new Event("hosino:auth-suspend"));
       overlays.append(node);
     }
   } else if (!preserve) {
@@ -317,12 +326,13 @@ async function route() {
   const generation = ++routeGeneration;
   v3stamp();
   const h = location.hash || "#/overview", p = v3parse(h);
+  if(h!=="#/nook/promises") appointmentDraft="";
   const mapped=canonicalPage(p);
   if(mapped && mapped!==h){history.replaceState(history.state,"",mapped);return route();}
   if(!(p.name==="system"&&p.sec==="config"))pendingConfigPath=null;
   const prevName = v3parse(v3pageHash).name;
   // 系统返回/手势离开时，有没保存的改动先问一句
-  if (v3pageHash && h !== v3pageHash && !v3skip && v3dirty() && (v3parse(v3pageHash).name !== p.name || document.querySelector("#view [data-letter-dirty]"))) {
+  if (v3pageHash && h !== v3pageHash && !v3skip && v3dirty() && (v3parse(v3pageHash).name !== p.name || (document.querySelector("#view [data-letter-dirty]") || deskDirty()))) {
     const ok = await confirmDialog({ title: "还有改动没保存", body: "确定离开吗？没保存的改动会丢掉。", ok: "离开", danger: true });
     if (generation !== routeGeneration) return;
     if (!ok) { history.replaceState(history.state, "", v3pageHash); return; }
@@ -359,6 +369,61 @@ const paint = (v, html) => { v.innerHTML = `<div class="view">${html}</div>`; re
 
 // ---------- 视图 ----------
 const VIEWS = {};
+// The session shell owns pending content. Lazy pages get their own lifetime, including reauthentication.
+let appointmentDraft = "";
+const deskStyles = new Map();
+function deskStyle(href) {
+  if (!deskStyles.has(href)) deskStyles.set(href,new Promise((resolve,reject)=>{
+    const css=document.createElement("link");
+    css.rel="stylesheet";css.href=href;css.onload=resolve;
+    css.onerror=()=>{deskStyles.delete(href);css.remove();reject(new Error("样式暂时没加载成功，请重试。"));};
+    document.head.append(css);
+  }));
+  return deskStyles.get(href);
+}
+function disposeDesk(v) {
+  if(!v) return;
+  v._endDesk?.(); v._endAgenda?.();
+}
+async function openDesk(v, module, style, extra={}) {
+  let closed=false, cleanup;
+  const alive=()=>!closed && v.isConnected;
+  v._endDesk=()=>{
+    if(closed)return;
+    closed=true;
+    if(typeof cleanup==="function")cleanup();
+  };
+  const [feature]=await Promise.all([module,deskStyle(style)]);
+  if(!alive())return;
+  v.replaceChildren();
+  const ctx={api,rawReq,esc,ic,alive,toast:message=>{if(alive())toast(message);},
+    go:dest=>{if(alive()&&typeof dest==="string"&&/^#?\/[a-z-]/.test(dest)) location.hash=dest.replace(/^#/,"");},
+    openTrace:({key,id,at})=>{ if(alive()) return showReplyTrace({sheet,rawReq,key,m:{role:"assistant",id,ts:at}}); },
+    ...extra};
+  cleanup=await feature.mount(v,ctx);
+  if(closed&&typeof cleanup==="function")cleanup();
+}
+function agendaStatus(v) {
+  if(hidden("nook"))return;
+  const badge = v.querySelector("[data-ten-alert]");
+  const detail = v.querySelector('[data-life="appointment"]');
+  if (!badge && !detail) return;
+  const stop=watchPromiseSummary({rawReq,alive:()=>v.isConnected,document:v.ownerDocument},data=>{
+    if(!v.isConnected)return;
+    if (badge) {
+      badge.hidden=!data?.alert;
+      badge.textContent=data?.alert?`${data.alert} 项提醒`:"";
+    }
+    if(detail) detail.textContent=!data?"计划和提醒":data.alert?`现在有 ${data.alert} 项提醒`:
+      data.pending?`${data.pending} 件约定待完成`:"把想一起做的事写下来";
+  });
+  v._endAgenda=()=>{stop?.();v._endAgenda=null;};
+}
+VIEWS["reply-performance"]=v=>openDesk(v,import("./reply-performance.js?v=2026.12.28.2"),"./reply-performance.css?v=2026.12.28.2");
+VIEWS["settings-health"]=v=>openDesk(v,import("./settings-health.js?v=2026.12.28.2"),"./settings-health.css?v=2026.12.28.2");
+VIEWS.social=(v,sub)=>openDesk(v,import("./social-growth.js?v=2026.12.28.2"),"./social-growth.css?v=2026.12.28.2",
+  {groupKey:/^[0-9a-f]{32}$/i.test(sub) ? sub : undefined});
+
 function companionEntry() {
   const link = hidden("companion") ? "" : `<a href="#/companion" aria-label="前往星野电话，选择通话模式">星野电话${ic("chev")}</a>`;
   return `<div class="voice-path"><div><b>QQ 日常语音</b><small>发送规则、合成与音色库</small></div>${link}</div>`;
@@ -392,7 +457,7 @@ VIEWS.companion = async (v, sub) => {
   const controller = new AbortController(), { signal } = controller;
   v._releaseCompanion = () => controller.abort();
   const [{ mountCompanion }, { createCallAudio }] = await Promise.all([
-    import("./companion.js?v=2026.12.28.1"), import("./call-audio.js?v=2026.12.28.1"),
+    import("./companion.js?v=2026.12.28.2"), import("./call-audio.js?v=2026.12.28.2"),
   ]);
   if (!v.isConnected || signal.aborted) return;
   const request = companionRequest(signal);
@@ -404,7 +469,7 @@ VIEWS.companion = async (v, sub) => {
 };
 VIEWS.sky = async (v, sub) => {
   if (hidden("sky")) return paint(v, top("记忆星空") + '<div class="card empty">只有主人可以打开记忆星空。</div>');
-  const { mountMemorySky } = await import("./memory-sky.js?v=2026.12.28.1");
+  const { mountMemorySky } = await import("./memory-sky.js?v=2026.12.28.2");
   if (v.isConnected) await mountMemorySky(v,{
     request:rawReq, toast, confirmDialog, sub,
     draft:memoryTrail.page("sky",history.state?.i),
@@ -419,13 +484,19 @@ VIEWS.sky = async (v, sub) => {
 };
 VIEWS.nook = async (v, sub="") => {
   if (hidden("nook")) return paint(v, top("星野の小窝") + '<div class="card empty">只有主人可以打开小窝。</div>');
+  if (sub==="promises") {
+    const draftText=appointmentDraft;
+    appointmentDraft="";
+    document.title="约定簿 · 星野控制台";
+    return openDesk(v,import("./promise-book.js?v=2026.12.28.2"),"./promise-book.css?v=2026.12.28.2",{draftText});
+  }
   if (sub==="letters" || sub.startsWith("letters/")) {
-    const { mountWeeklyLetter } = await import("./weekly-letter.js?v=2026.12.28.1");
+    const { mountWeeklyLetter } = await import("./weekly-letter.js?v=2026.12.28.2");
     if (v.isConnected) await mountWeeklyLetter(v, { request:rawReq, confirm:confirmDialog, toast, sub });
     return;
   }
-  const { mountNook } = await import("./nook.js?v=2026.12.28.1");
-  if (v.isConnected) await mountNook(v, { request: rawReq, sheet, toast, isDark, sub });
+  const { mountNook } = await import("./nook.js?v=2026.12.28.2");
+  if (v.isConnected) await mountNook(v, { request: rawReq, sheet, toast, isDark, sub, watchPromiseSummary });
 };
 
 VIEWS.overview = async v => {
@@ -481,6 +552,7 @@ VIEWS.overview = async v => {
     if (request !== hostRequest || !v.isConnected || current !== "overview") return;
     paintHost("hostla", "本机", hosts?.losAngeles);
     paintHost("hostbj", "探测端主机", hosts?.beijing);
+    loadTrends.observeHost?.(hosts?.losAngeles, hosts?.beijing);
   };
   let linkReport, historyReport, historyAvailable, checkingHistory=false, nextHistory=0;
   const paintLink = () => {
@@ -582,6 +654,13 @@ VIEWS.overview = async v => {
     la:hostHtml,bj:beijingHtml,links:linkHtml,server:serverHtml,sub2:sub2apiHtml,
   }));
   rd.paintArt(home);
+  const sunroom=home.querySelector(".xy-sunroom");
+  sunroom?.insertAdjacentHTML("afterend",`<nav class="hs-desk-nav" aria-label="常用工具">
+    <a href="#/reply-performance">${ic("pulse")}<span>回复性能</span></a>
+    <a href="#/settings-health">${ic("gear")}<span>设置生效检查</span></a>
+    ${hidden("nook")?"":`<a href="#/nook/promises">${ic("book")}<span>约定簿</span><b data-ten-alert hidden></b></a>`}
+  </nav>`);
+  agendaStatus(v);
   const loadTrends = mountServiceTrends(home, { request: rawReq });
   loadTrends();
   viewInterval(v, loadTrends, 5 * 60e3);
@@ -858,6 +937,7 @@ VIEWS.sessions = async (v, key) => {
   const secs = [...GROUPS.map(g => ({ g, items: byG.get(g.id) })), { g: null, items: byG.get(null) }].filter(o => o.g || o.items.length);
   const listHtml = list.length || GROUPS.length ? `<div class="sesslist grouped">
     <div class="rd-find"><label>${ic("search")}<input type="search" data-find-session placeholder="搜索会话、分组或模型" aria-label="筛选会话" autocomplete="off"></label><button type="button" data-act="search" aria-label="搜索历史消息" title="搜索历史消息">${ic("chat")}</button></div>
+    <a class="hs-desk-session" href="#/reply-performance">${ic("pulse")}<span>回复性能</span><small>群聊用时与瓶颈</small>${ic("chev")}</a>
     <div class="rd-empty" data-find-empty hidden>没有匹配的会话</div>${secs.map(({ g, items }) => `<details class="grp" data-gid="${esc(g?.id || "")}" ${col.has(g?.id || "_") ? "" : "open"}><summary><span class="gname">${esc(g ? g.name : GROUPS.length ? "未分组" : "全部会话")}</span><span class="gcount">${items.length}</span>${g ? `<button type="button" class="gmenu iconbtn" data-gmenu="${esc(g.id)}" aria-label="分组操作">${ic("more")}</button>` : ""}</summary><div class="list">${items.length ? items.map(rowHtml).join("") : `<div class="gempty faint">还没有会话，去会话设置里把它移进来吧</div>`}</div></details>`).join("")}<button type="button" class="newgroup" data-newgroup>${ic("plus")} 新建分组</button></div>` : `<div class="card empty"><span class="empty-ic">${ic("paw")}</span>还没有会话呢</div>`;
   if (!key) {
     const lr = paint(v, top("会话", s.partial ? `已加载 ${list.length} 个，部分会话未加载` : `共 ${list.length} 个`, `<button class="iconbtn" data-act="newsess" aria-label="新建会话">${ic("plus")}</button>`) + (wide ? `<div class="split">${listHtml}<div class="card empty" style="align-self:start"><span class="empty-ic">${ic("chat")}</span>选一个会话，看看大家在聊什么</div></div>` : listHtml));
@@ -1182,10 +1262,10 @@ function lightbox(url, name) {
   d._v3close = close;
   d.onclick = e => { if (!e.target.closest(".lb-dl")) close(); }; document.body.append(d); syncSheetInert(); focusSheet(d);
 }
-const DR = { "delivery-mirror": "网关确认已投递", "mirror-unconfirmed": "网关未确认投递", "no-channel": "这个会话不连 QQ", "silent-token": "静默回复（NO_REPLY 等）", "stay_silent": "这一轮选择了不说话（stay_silent）", "keepalive": "只是缓存保活", "run-failed": "回复前运行失败了", "non-channel-trigger": "这一轮不是 QQ 消息触发的", "intermediate-text": "中间段文本，不一定发出", "qq-send-ok": "网关日志有 qq-send-ok", "no-send-ok-log": "日志里没有发送成功记录", "final-reply-inferred": "按最终回复推断，没有日志可证" };
+const DR = { "uncertain-silence":"静默标记不完整，或与同一轮的发送记录冲突", "delivery-mirror": "网关确认已投递", "mirror-unconfirmed": "网关未确认投递", "no-channel": "这个会话不连 QQ", "silent-token": "静默回复（NO_REPLY 等）", "stay_silent": "这一轮选择了不说话（stay_silent）", "keepalive": "只是缓存保活", "run-failed": "回复前运行失败了", "non-channel-trigger": "这一轮不是 QQ 消息触发的", "intermediate-text": "中间段文本，不一定发出", "qq-send-ok": "网关日志有 qq-send-ok", "no-send-ok-log": "日志里没有发送成功记录", "final-reply-inferred": "按最终回复推断，没有日志可证" };
 const tdur = ms => ms == null ? "" : ms < 1000 ? ms + "ms" : (ms / 1000).toFixed(ms < 10000 ? 1 : 0) + "s";
 // 投递状态：只画一个小点（绿 已发 / 红 没发 / 黄 无法确认），点开才显示一句话原因；点击区用透明伪元素扩到 44px
-const DRS = { "delivery-mirror": "网关确认已投递", "mirror-unconfirmed": "网关没有确认投递", "no-channel": "这个会话不连 QQ", "silent-token": "静默回复，没有发出", "stay_silent": "这一轮选择了不说话", "keepalive": "只是缓存保活", "run-failed": "回复前运行失败了", "non-channel-trigger": "这一轮不是 QQ 消息触发的", "intermediate-text": "中间段文字，不一定发出", "qq-send-ok": "日志里有发送成功记录", "no-send-ok-log": "日志里没有发送成功记录", "final-reply-inferred": "按最终回复推断，没有日志可证" };
+const DRS = { "uncertain-silence":"静默标记缺少证据或与发送记录冲突", "delivery-mirror": "网关确认已投递", "mirror-unconfirmed": "网关没有确认投递", "no-channel": "这个会话不连 QQ", "silent-token": "静默回复，没有发出", "stay_silent": "这一轮选择了不说话", "keepalive": "只是缓存保活", "run-failed": "回复前运行失败了", "non-channel-trigger": "这一轮不是 QQ 消息触发的", "intermediate-text": "中间段文字，不一定发出", "qq-send-ok": "日志里有发送成功记录", "no-send-ok-log": "日志里没有发送成功记录", "final-reply-inferred": "按最终回复推断，没有日志可证" };
 function deliveryBadge(m, ctx) {
   const d = m.delivery; if (!d) return "";
   const r = m.deliveryReason || "", why = DRS[r] || DR[r] || r;
@@ -1703,12 +1783,16 @@ function msgMenu(m, { ta, isGroup, key, after }) {
   const showRegen = CXF.chatRegenerate === true && (isA || isU) && !!m.id;
   const showRecall = CXF.chatRecall === true && (isA || (isU && isGroup));
   const showTiming = xyChat.traceable(m);
+  const showWhy = isGroup && isU && !isAnn(m) && !isHb(m) && canShowQqWhy(key,m);
+  const offerPromise = !hidden("nook") && (isU||isA) && !!txt && !isAnn(m) && !isHb(m);
   const mode = isA ? "self" : "admin";
   sheet(`<h2>消息操作</h2>${txt ? `<div class="cx-prev">${esc(txt.slice(0, 120))}${txt.length > 120 ? "…" : ""}</div>` : ""}<div class="cx-menu">
     ${cxItem("copy", "⧉", "复制全文", "", "", txt ? "" : "没有文字")}
     ${cxItem("quote", ic("quote"), "引用到输入框", "", "", txt ? "" : "没有文字")}
     ${m.tools?.length ? cxItem("tools", ic("wrench"), "看工具详情", `${m.tools.length} 个工具`) : ""}
     ${showTiming ? cxItem("reply-trace", ic("clock"), "查看回复过程", "用时、工具、QQ 回执和模型用量") : ""}
+    ${showWhy ? cxItem("qq-why",ic("search"),"为什么没回复？","查看这条消息的处理与发送记录") : ""}
+    ${offerPromise ? cxItem("make-promise",ic("book"),"记成约定","带到约定簿，确认后才保存") : ""}
     ${isGroup && isU && isOpenId(sid) ? cxItem("prof", ic("user"), "看发言人资料", senderLabel(m)) : ""}
     ${showRegen ? cxItem("regenerate", "⟳", "重新生成", "默认只在控制台，可选同时发到 QQ") : ""}
     ${showRecall ? `<div class="cx-rc" id="cxrc"><div class="cx-rcst faint" id="cxrcst">正在查能不能撤回…</div>
@@ -1733,6 +1817,12 @@ function msgMenu(m, { ta, isGroup, key, after }) {
       if (k === "copy") { const ok = await copyText(txt); return toast(ok ? "已复制" : "复制没成功，可以长按选中后再复制"); }
       if (k === "quote") { const q = txt.slice(0, 300).split("\n").map(l => "> " + l).join("\n") + (txt.length > 300 ? "…" : "") + "\n\n"; ta.value = q + ta.value; ta.dispatchEvent(new Event("input")); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); return; }
       if (k === "reply-trace") return showReplyTrace({sheet,rawReq,key,m});
+      if (k === "qq-why" && showWhy) return showQqWhy({sheet,rawReq,key,m});
+      if (k === "make-promise" && offerPromise && current==="sessions" && $(".shell",app)) {
+        appointmentDraft=txt.replace(/\b[0-9a-f]{32}\b/gi,"…").slice(0,640);
+        location.hash="#/nook/promises";
+        return;
+      }
       if (k === "tools") { if (m.tools.length === 1) { const tk = "t" + (++TOOLSEQ); TOOLS.set(tk, m.tools[0]); return toolSheet(tk); } return sheet(`<h2>工具详情</h2><div class="cx-menu">${m.tools.map(t => { const tk = "t" + (++TOOLSEQ); TOOLS.set(tk, t); return `<button type="button" class="cx-mi ${t.isError ? "danger" : ""}" data-tool="${tk}"><span class="cx-mic">${t.isError ? "✕" : t.status === "pending" ? "…" : "✓"}</span><span class="grow"><b class="mono">${esc(String(t.name || "").replace(/^mcp__[^_]+__/, ""))}</b><small>${esc(tdur(t.durationMs))}</small></span></button>`; }).join("")}</div>`, (el2, c2) => el2.addEventListener("click", async ev => { const tb = ev.target.closest("[data-tool]"); if (tb) { await c2(true); toolSheet(tb.dataset.tool); } })); }
       if (k === "prof") return profileSheet(sid, null, isGroup ? key : null);
       if (k === "regenerate") return cxRegen(m, key, after);
@@ -4797,7 +4887,13 @@ function taskIndex(){
    ["models#catalog","模型列表","model","模型与用量 · 查看可用模型和上游型号","测试模型 上游 可用模型"],
    ["models#manage","模型管理","tune","模型与用量 · 默认模型、登录账号和备用顺序","切换默认模型 备用模型 回退渠道 全局模型 添加账号 订阅登录 模型登录 更换密钥 API 密钥 授权"],
    ["models#accounts","账号与凭据","lock","模型与用量 · 登录状态和连通测试","凭据管理 凭证 oauth 账号测试 渠道测试 凭据与测试"],
-   ["persona#conversation-lab","拟人化实验室","sparkle","性格与对话 · 聊天实验室的行为、关系和最近触发","聊天实验室 行为概率 QQ 聊天实验 拟人化试聊 试一下 预演"],
+   ["reply-performance","回复性能","pulse","会话 · 群聊速度、慢回复与阶段分布","慢消息 平均 P50 P95 瓶颈 排队 速度"],
+   ["settings-health","设置生效检查","gear","性格与对话 · 查看设置是否已读取、触发或送达","保存 网关 已读取 配置生效 验证 开关"],
+   ["social","相处手帐","heart","性格与对话 · 按群、成员管理聊天习惯","关系成长 熟悉度 个人偏好 学习 情绪延续 相处手账"],
+   ["nook/promises","约定簿","book","星野日常 · 记录约定与到期提醒","承诺 约定 提醒 改期 到期 待办"],
+   ["nook/garden","窗边花园","paw","星野的小窝 · 养植物和装饰房间","浇水 小窝养成 家具 房间装扮"],
+   ["sessions","会话","chat","打开群聊，点收到的消息菜单查看回复判断","为什么没回复 沉默 回复判断 没反应"],
+   ["persona#conversation-lab","拟人化实验室","sparkle","性格与对话 · 聊天实验室的行为、关系和最近触发","聊天实验室 行为概率 QQ 聊天实验 拟人化试聊 试一下 预演 双版本试聊 订阅试聊 对比回复"],
    ["persona#conversation-lab/groups","实验室选群","group","性格与对话 › 拟人化实验室 · QQ 群聊","群聊生效 群聊范围 开启群聊 选群"],
    ["persona#humanlike/c2c","私聊陪伴","user","性格与对话 › 拟人化 · 私聊总开关与子项","主人私聊"],
    ["persona#humanlike/c2cMerge","连发合并","chat","拟人化 › 私聊陪伴 · 一起回复连续发来的消息","私聊合并 连发消息"],
@@ -5525,7 +5621,7 @@ document.addEventListener("keydown", e => {
 
 // ---- 6 PWA ----
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
-  addEventListener("load", () => navigator.serviceWorker.register("/sw.js?v=2026.12.28.1").catch(() => {}));
+  addEventListener("load", () => navigator.serviceWorker.register("/sw.js?v=2026.12.28.2").catch(() => {}));
 }
 
 
@@ -6089,7 +6185,7 @@ function v3ResolveLab(owner,body,nav) {
 }
 async function v3ConversationLab(body) {
   const owner=V3;
-  const { mountConversationLab } = await import("./conversation-lab.js?v=2026.12.28.1");
+  const { mountConversationLab } = await import("./conversation-lab.js?v=2026.12.28.2");
   if (owner!==V3||!body.isConnected)return;
   const onReady=()=>{
     if(owner!==V3||!body.isConnected)return;
@@ -6292,8 +6388,13 @@ const v3put = (k, o) => { try { sessionStorage.setItem("v3st:" + k, JSON.stringi
 let V3 = null; // 当前主题页 { k, el, rendered:Set, lastSec }
 let v3hist = +(history.state?.i || 0), v3dir = 0;
 const v3stamp = () => { const i = history.state?.i; if (i == null) { const n = (+sessionStorage.getItem("v3i") || 0) + 1; sessionStorage.setItem("v3i", n); history.replaceState({ ...(history.state || {}), i: n }, ""); v3dir = 1; v3hist = n; } else { v3dir = i < v3hist ? -1 : i > v3hist ? 1 : 0; v3hist = i; } };
-const v3dirty=()=>!!document.querySelector('#view [data-letter-dirty],#view .savebar:not([hidden]),#view .v3page[data-t="persona"] [aria-invalid="true"]');
+const deskDirty=()=>{
+  const v=$("#view");
+  return !!(v?._promiseDirty?.() || v?._socialDirty?.());
+};
+const v3dirty=()=>deskDirty()||!!document.querySelector('#view [data-letter-dirty],#view .savebar:not([hidden]),#view .v3page[data-t="persona"] [aria-invalid="true"]');
 addEventListener("beforeunload",event=>{
+  if(deskDirty()){ event.preventDefault(); event.returnValue=true; return; }
   if(V3?.k!=="persona"||!V3.el.isConnected)return;
   if(!v3dirty()&&![...document.querySelectorAll("[data-v3sheet]")].some(s=>s._v3dirty?.()))return;
   event.preventDefault();
@@ -6382,9 +6483,9 @@ async function v3topic(T, sec, opts = {}) {
     ? `<a class="v3chip" href="#/${dest(s)}">${esc(s.title)}${ic("chev")}</a>`
     : `<a class="v3chip" href="#/${T.k}#${s.id}" data-v3chip="${s.id}">${esc(s.title)}</a>`).join("");
   const shortcuts={
-   groups:[["persona#conversation-lab/groups","实验室选群","sparkle"],["persona#humanlike/groups","拟人化范围","people"],["persona#proactive","群聊主动搭话","chat"],["persona#gags","群梗","quote"],["persona#lexicon","黑话词典","book"]],
+   groups:[["social","相处手帐","heart"],["reply-performance","回复性能","pulse"],["persona#conversation-lab/groups","实验室选群","sparkle"],["persona#humanlike/groups","拟人化范围","people"],["persona#proactive","群聊主动搭话","chat"],["persona#gags","群梗","quote"],["persona#lexicon","黑话词典","book"]],
    abilities:[["access#approvals","处理审批","shield"],["logs/audit","任务与操作记录","pulse"]],
-   system:[["access#secrets","密钥管理","lock"],["links","渠道与线路","channel"],["logs/audit","审计与诊断","pulse"]],
+   system:[["settings-health","设置生效检查","pulse"],["access#secrets","密钥管理","lock"],["links","渠道与线路","channel"],["logs/audit","审计与诊断","pulse"]],
    access:[["system#settings","网关配置","gear"],["logs/audit","审计与诊断","pulse"]],
   };
   const related=shortcuts[T.k];
@@ -6732,6 +6833,7 @@ VIEWS.hoshino = async v => {
   document.title = "星野 · 星野控制台";
   rd.paintArt(el);
   void xy.loadLife(el,{read:rawReq,hidden,repaint:rd.paintArt});
+  agendaStatus(v);
   mountMoodCard(v,"[data-rd-mood]","[data-home-stats]");
 };
 VIEWS.more = async v => {
@@ -6780,7 +6882,9 @@ async function boot() {
   const ownerChanged = CAN_COMPANION !== (me.isOwner === true);
   CAN_COMPANION = me.isOwner === true;
   if (ownerChanged || cliAllowed(me)!==CAN_CLI) searchIdx = null;
-  if (suspendedUi && suspendedUi.current !== "companion" && !ownerChanged && cliAllowed(me) === suspendedUi.canCli) { CAN_CLI = cliAllowed(me); restoreSuspendedUi(); return; }
+  const suspendedView=suspendedUi?.content?.querySelector("#view");
+  const resumable=!suspendedView?._endDesk || (suspendedView?._pauseNook && suspendedView?._resumeNook);
+  if (suspendedUi && suspendedUi.current !== "companion" && resumable && !ownerChanged && cliAllowed(me) === suspendedUi.canCli) { CAN_CLI = cliAllowed(me); restoreSuspendedUi(); return; }
   discardSuspendedUi();
   CAN_CLI = cliAllowed(me); if ($(".shell") && !CAN_CLI) app.innerHTML = "";
   if (!$(".shell")) shell();

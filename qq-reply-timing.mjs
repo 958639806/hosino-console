@@ -5,6 +5,7 @@ import path from "node:path";
 import { canonicalize, resolveQqSendTo } from "./qq-target-normalize.mjs";
 
 import { createConsoleLogs } from "./console-logs.mjs";
+import { canCorrelateQqId } from "./qq-latency-tail.mjs";
 const receiptBytes = 256 * 1024;
 const day = 86_400_000;
 const sha = value => createHash("sha256").update(value).digest("hex");
@@ -21,7 +22,8 @@ const isUser = message => message?.role === "user" && !isToolResultRow(message);
 const isBoundary = message => isUser(message) || message?.role === "system";
 const historyRunId = message => message?.__openclaw?.runId;
 const transport = message => message?.__openclaw?.transport;
-const sourceId = message => transport(message)?.channel === "qqbot" && safeId(transport(message).messageId)
+const qqMessageId = value => safeId(value) && canCorrelateQqId(value);
+const sourceId = message => transport(message)?.channel === "qqbot" && qqMessageId(transport(message).messageId)
   ? transport(message).messageId : null;
 
 function blank(status) {
@@ -83,7 +85,7 @@ export function qqHistoryScope(sessionKey, session) {
 function differentTurn(trigger, replyMeta, inbound) {
   const runId = replyMeta?.runId, triggerRun = historyRunId(trigger);
   const replyTo = replyMeta?.transport?.replyToId, outbound = replyMeta?.transport?.messageId;
-  return (given(replyTo) && replyTo !== inbound) || (given(outbound) && !safeId(outbound)) ||
+  return (given(replyTo) && replyTo !== inbound) || (given(outbound) && !qqMessageId(outbound)) ||
     (given(runId) && given(triggerRun) && runId !== triggerRun);
 }
 
@@ -241,7 +243,7 @@ async function firstReceipt(dir, route, inbound, selected, turnScoped) {
     if (!exact && !turnScoped) return null;
     const valid = operations
       .filter(([op, record]) => /^[a-f0-9]{64}$/.test(op) && record?.type === "delivery" &&
-        record.state === "confirmed" && safeId(record.messageId) && (!exact || record.messageId === outbound) &&
+        record.state === "confirmed" && qqMessageId(record.messageId) && (!exact || record.messageId === outbound) &&
         timestamp(record.preparedAt) && timestamp(record.confirmedAt) && duration(record.confirmedAt - record.preparedAt));
     // Keep preparation tied to the earliest confirmation. A tied pair with
     // contradictory starts must not support a journal-based duration.
@@ -275,7 +277,7 @@ export function qqDeliveryFromLogs(logs, trigger, sessionKey, session, replyMeta
 export function createQqReplyTiming({ logDir, logs, configFile, receiptsDir, hostPhases, now = Date.now } = {}) {
   // Standalone callers must opt in to filesystem access. The console injects its shared reader.
   const reader = logs || (logDir || configFile ? createConsoleLogs({ logDir, configFile, now }) : null);
-  return async function qqReplyTiming({ sessionKey, messageId, raw, session, includeHost = false, refresh = false }) {
+  return async function qqReplyTiming({ sessionKey, messageId, raw, session, includeHost = false, refresh = false, receiptOrigin }) {
     if (typeof sessionKey !== "string" || !sessionKey) return blank("not_qq");
     if (!/:qqbot:/i.test(sessionKey || "") && !(session?.key === sessionKey &&
         [session.deliveryContext?.channel, session.delivery?.context?.channel, session.channel, session.lastChannel]
@@ -341,11 +343,16 @@ export function createQqReplyTiming({ logDir, logs, configFile, receiptsDir, hos
       ...(useSendLog && duration(log.send.sendMs) ? { firstSendMs:log.send.sendMs } : {}),
     };
     const status = firstDeliveryAt !== null || Object.values(phases).some(value => value !== null) ? "observed" : "unknown";
+    // An incoming-message lookup can already have verified the journal. Its
+    // internal origin may only invalidate a duration, never create a receipt,
+    // weaken an existing host observation or trigger another journal query.
+    const hostOrigin = includeHost === true && hostTiming?.state === "matched" &&
+      timestamp(hostTiming.receivedAt) ? hostTiming.receivedAt : null;
+    const verifiedOrigin = timestamp(receiptOrigin) ? Math.max(receiptOrigin, hostOrigin ?? 0) : hostOrigin;
     return {
       status, phases, knownToolCount, toolCount, firstDeliveryAt, logSource,
       ...(hostTiming ? {hostTiming} : {}),
-      ...(includeHost === true && receipt && hostTiming?.state === "matched" &&
-        timestamp(hostTiming.receivedAt) && (receipt.preparedAt < hostTiming.receivedAt ||
+      ...(receipt && verifiedOrigin !== null && (receipt.preparedAt < verifiedOrigin ||
           ((logSource?.status === "ready" || logSource?.status === "partial") &&
             timestamp(log.receivedAt) && receipt.preparedAt < log.receivedAt))
         ? {journalReceiptConflict:true} : {}),

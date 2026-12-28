@@ -1,5 +1,13 @@
 // 小窝专用的 16 格像素图章。相邻同色的像素合并为一条 SVG 路径。
 const sprites = {
+  water: ["#52688e #589fca #91dbed #e8ffff #2d7abd",
+    ".......kk......./......kppk....../......kppk....../.....kpwwpk...../....kpwwwppk..../...kpwwpppppk.../...kwppppppprk.../..kpwppppprrrk../..kpwpppprrtrk../..kpwppprrrtrk../..kpppprrrttrk../...kprrrrtttk.../...krrrtttttk.../....krrrrttk..../.....kkkkkk...../................"],
+  bloom: ["#945275 #ed7b95 #ffb3b9 #ffe494 #74aa6c",
+    "......kkk......./.....kpppk....../..kkkprprpkkk.../.kpppprprppppk../.kprprkkkrprpk../..kprkwwwkrpk.../...kpkwwwkwk..../..kprkwwwkrpk.../.kprppkkkpprpk../.kpppkptkppppk../..kkk.ktkkkkk.../....k.ktk.kkk.../...ktkktktttk.../...kttktkttk..../....kkktkk...../......kkk......."],
+  bouquet: ["#835275 #f57a91 #c4a6f2 #ffd479 #82b988",
+    ".......kk......./......kppk....../.....kppppk...../..kk.kpwwpk.kk../.krrkkkppkkkwwk./krrrrkkppkkwwwwk/krwwrkkttkkwppwk/.krrkttttttkwwk./..kkkttttttkkk../...kwwttttwwk.../...kwwwttwwwk.../....kpwwwwpk..../.....krpprk...../.....krwwrk...../......kkkk....../................"],
+  promise: ["#8a566c #ce7786 #ffb293 #fff1ca #7aaf95",
+    "....kk....kk..../...kwwk..kwwk.../.kkkkkkkkkkkkkk./krrkwwkrrkwwkrrk/kppkkkkppkkkkppk/krrrrrrrrrrrrrrk/kkkkkkkkkkkkkkkk/kwwwwwwwwwwwwwwk/kwwwpppwwpppwwwk/kwwwwwwwwwwttwwk/kwwwwwwwwwttwwwk/kwwwwwttwttwwwwk/kwwwwwwtttwwwwwk/kwwwwwwwtwwwwwwk/.kkkkkkkkkkkkkk./................"],
   house: ["#825066 #e67777 #ffb08c #ffe7bc #9fcfcc",
     ".......kk...kk../......krrk..krk./.....krpprk.kkk./....krpwwprkkwk./...krpwwwwprkkk./..krpwwkkwwprk../.krpwwkttkwwprk./krpwwwkttkwwwprk/kkwwwwwkkwwwwwkk/..kwwwwwwwwwwk../..kwkkkwwkkkwk../..wktwtkwkrkwk../..kktwtkwkrkwk../..kwkkkwwkppwk../..kppppppkrkpk../.kkkkkkkkkkkkkk."],
   pet: ["#914e64 #ef7e93 #ffafad #fff0dc #d36179",

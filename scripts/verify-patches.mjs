@@ -9,7 +9,8 @@ const hash=b=>createHash("sha256").update(b).digest("hex");
 let total=0;
 const heartbeat="qq-heartbeat-2026.12.3";
 const timing="qq-reply-timing-2026.12.3";
-for(const name of ["openclaw","qq-conversation-2026.12.3","companion-2026.12.3","qq-voice-2026.12.3",heartbeat,timing]){
+const social="qq-social-2026.12.3";
+for(const name of ["openclaw","qq-conversation-2026.12.3","companion-2026.12.3","qq-voice-2026.12.3",heartbeat,timing,social]){
   const dir=path.join(patches,name);
   if(!lstatSync(dir).isDirectory() || realpathSync(dir)!==dir)throw Error("Unexpected bundle path: "+name);
   const seen=new Set();
@@ -26,7 +27,7 @@ for(const name of ["openclaw","qq-conversation-2026.12.3","companion-2026.12.3",
     seen.add(m[2]);
   }
   if(!seen.size)throw Error("Empty manifest: "+name);
-  if(name===heartbeat || name===timing) {
+  if(name===heartbeat || name===timing || name===social) {
     function inventory(base, prefix=""){
       for(const file of readdirSync(base,{withFileTypes:true})){
         const rel=prefix+file.name;

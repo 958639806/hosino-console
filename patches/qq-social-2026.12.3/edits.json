@@ -1,0 +1,450 @@
+{
+  "gate/index.js": [
+    {
+      "before": [
+        "const {readGroupScene111,inspectGroupScenes111,scenePreference111}=(()=>{\n"
+      ],
+      "after": [
+        "const {readGroupScene111,inspectGroupScenes111,scenePreference111,withSocialPolicy111}=(()=>{\n"
+      ]
+    },
+    {
+      "before": [
+        "  function json(dir,name,limit) {\n"
+      ],
+      "after": [
+        "  function sameParent111(dir,parent) {\n",
+        "    const current=fs.lstatSync(dir,statOptions);\n",
+        "    return current?.isDirectory()===true && parent.dev===current.dev && parent.ino===current.ino &&\n",
+        "      parent.mode===current.mode && parent.size===current.size && parent.ctimeNs===current.ctimeNs &&\n",
+        "      parent.mtimeNs===current.mtimeNs;\n",
+        "  }\n",
+        "  function json(dir,name,limit,frame) {\n"
+      ]
+    },
+    {
+      "before": [
+        "    const parent=fs.lstatSync(dir,statOptions);\n"
+      ],
+      "after": [
+        "    const parent=frame??fs.lstatSync(dir,statOptions);\n"
+      ]
+    },
+    {
+      "before": [
+        "    if (cached?.key===key) return cached;\n"
+      ],
+      "after": [
+        "    if (cached?.key===key) return cached;\n",
+        "    // Only a cache hit may omit the immediately preceding directory check.\n",
+        "    if (frame && !sameParent111(dir,parent)) throw Error();\n"
+      ]
+    },
+    {
+      "before": [
+        "  function refresh(dir) {\n"
+      ],
+      "after": [
+        "  function refresh(dir,frame) {\n"
+      ]
+    },
+    {
+      "before": [
+        "      const current=json(dir,\"group-scenes.json\",65536);\n"
+      ],
+      "after": [
+        "      const current=json(dir,\"group-scenes.json\",65536,frame);\n"
+      ]
+    },
+    {
+      "before": [
+        "  function readGroupScene111(dir,gk,now=Date.now()) {\n",
+        "    if (typeof gk!==\"string\" || !QQ_STABLE_WRAPPER_GROUP_KEYS.has(\"agent:main:qqbot:\"+gk)) return \"normal\";\n",
+        "    refresh(dir);\n"
+      ],
+      "after": [
+        "  function readGroupScene111(dir,gk,now=Date.now(),requireValid=false,frame) {\n",
+        "    if (typeof gk!==\"string\" || !QQ_STABLE_WRAPPER_GROUP_KEYS.has(\"agent:main:qqbot:\"+gk)) return requireValid ? null : \"normal\";\n",
+        "    const current=refresh(dir,frame);\n",
+        "    if (requireValid && current.valid!==true) return null;\n"
+      ]
+    },
+    {
+      "before": [
+        "  return {readGroupScene111,inspectGroupScenes111,scenePreference111};\n"
+      ],
+      "after": [
+        "  // A single synchronous consent check, never a request or a turn. Do not\n",
+        "  // store this reader in the host, the queue, a token or an async callback.\n",
+        "  function withSocialPolicy111(dir,check) {\n",
+        "    if (typeof dir!==\"string\" || !path.isAbsolute(dir)) return false;\n",
+        "    let frame=fs.lstatSync(dir,statOptions);\n",
+        "    if (!frame?.isDirectory()) return false;\n",
+        "    try {\n",
+        "      const ok=check({\n",
+        "        sceneOK:sk=>!!frame && [\"normal\",\"friends\"].includes(\n",
+        "          readGroupScene111(dir,\"group:\"+sk.slice(-32),Date.now(),true,frame)),\n",
+        "        preference:name=>{\n",
+        "          if (!frame || ![\"conversation-lab.json\",\"humanlike.json\",\"params.json\"].includes(name)) throw Error();\n",
+        "          return json(dir,name,512*1024,frame)?.data || {};\n",
+        "        },\n",
+        "      });\n",
+        "      return ok===true && sameParent111(dir,frame);\n",
+        "    } finally { frame=null; }\n",
+        "  }\n",
+        "  return {readGroupScene111,inspectGroupScenes111,scenePreference111,withSocialPolicy111};\n"
+      ]
+    },
+    {
+      "before": [
+        "    const supportedGroups111=()=>[...QQ_STABLE_WRAPPER_GROUP_KEYS]\n",
+        "      .filter(sk=>proactive111.inScope(sk)).map(sk=>sk.slice(\"agent:main:qqbot:\".length));\n"
+      ],
+      "after": [
+        "    const supportedGroups111=()=>{scanSocial28();return [...QQ_STABLE_WRAPPER_GROUP_KEYS]\n",
+        "      .filter(sk=>proactive111.inScope(sk)).map(sk=>sk.slice(\"agent:main:qqbot:\".length));};\n"
+      ]
+    },
+    {
+      "before": [
+        "    const lab = createConversationRuntime({\n"
+      ],
+      "after": [
+        "    let socialInput28;\n",
+        "    const lab = createConversationRuntime({\n",
+        "      linkSocial:read=>{socialInput28=read;},\n"
+      ]
+    },
+    {
+      "before": [
+        "    lab.currentShort73=observer35.currentShort73;\n"
+      ],
+      "after": [
+        "    lab.currentShort73=observer35.currentShort73;\n",
+        "    let social28, opening28=false;\n",
+        "    const savedSent28=lab.sent, savedStop28=lab.stop;\n",
+        "    lab.stop=()=>{social28?.stop();social28=undefined;return savedStop28();};\n",
+        "    // Generic message_sent calls savedSent28 directly, not the archive observer.\n",
+        "    lab.sent=(event,ctx)=>{const result=savedSent28(event,ctx);social28?.settled(event,ctx);return result;};\n",
+        "    function scanSocial28() {\n",
+        "      if (stopped111 || opening28 || globalThis[bridgeKey]!==lab)return;\n",
+        "      if (social28){void social28.scan();return;}\n",
+        "      opening28=true;\n",
+        "      Promise.resolve().then(buildSocialModules28).then(({openSocialHost})=>{\n",
+        "        const dir=path.join(mediaCfg().workspace,\"fun\");\n",
+        "        const live=()=>!stopped111 && globalThis[bridgeKey]===lab;\n",
+        "        if(!live())return;\n",
+        "        return openSocialHost({\n",
+        "          dir,live,order,inputRef:socialInput28,fun:()=>hsFun,peer:observer35.peer,classify:classifyTurn35,\n",
+        "          preference:name=>scenePreference111(dir,name),\n",
+        "          withPolicy:check=>withSocialPolicy111(dir,check),\n",
+        "          inScope:sk=>QQ_STABLE_WRAPPER_GROUP_KEYS.has(sk) && proactive111.inScope(sk),\n",
+        "          direct:(e,c)=>sceneInput111(e,c)===\"group:\"+e.sessionKey.slice(-32) && sceneAddress111(e),\n",
+        "          sceneOK:sk=>[\"normal\",\"friends\"].includes(readGroupScene111(dir,\"group:\"+sk.slice(-32),Date.now(),true))\n",
+        "        });\n",
+        "      }).then(observer=>{\n",
+        "        if(!observer)return;\n",
+        "        if (stopped111 || globalThis[bridgeKey]!==lab){observer.stop();return;}\n",
+        "        social28=observer;void social28.scan();\n",
+        "      }).catch(()=>{}).finally(()=>{opening28=false;});\n",
+        "    }\n",
+        "    api.on(\"gateway_start\",()=>{scanSocial28();});\n",
+        "    api.on(\"gateway_stop\",()=>{social28?.stop();social28=undefined;});\n"
+      ]
+    },
+    {
+      "before": [
+        "    api.on(\"before_tool_call\",(e,c)=>observer35.tool(e,c),{priority:120});\n"
+      ],
+      "after": [
+        "    api.on(\"before_tool_call\",(e,c)=>{social28?.tool(e,c);return observer35.tool(e,c);},{priority:120});\n"
+      ]
+    },
+    {
+      "before": [
+        "    api.on(\"message_sent\",(event,ctx)=>{lab.sent(event,ctx);});\n"
+      ],
+      "after": [
+        "    api.on(\"message_sent\",(event,ctx)=>{savedSent28(event,ctx);});\n"
+      ]
+    },
+    {
+      "before": [
+        "        if (channels.has(channel)) return onSceneDispatch111(event,ctx,hsFun,other35,scenePrior111);\n"
+      ],
+      "after": [
+        "        if (channels.has(channel)) {\n",
+        "          const gated=onSceneDispatch111(event,ctx,hsFun,other35,scenePrior111);\n",
+        "          if (!gated && !other35) social28?.dispatch(event,ctx);\n",
+        "          return gated;\n",
+        "        }\n"
+      ]
+    },
+    {
+      "before": [
+        "        if (sceneHint111 && !/NO_REPLY|技术模式|不玩梗|别玩梗|不接梗|认真】|旁观|静默|不追问|不再补梗|不喜欢被调侃/u.test((hsFh||\"\")+\" \"+(labHint||\"\"))) hint += \"\\n\"+sceneHint111;\n"
+      ],
+      "after": [
+        "        if (sceneHint111 && !/NO_REPLY|技术模式|不玩梗|别玩梗|不接梗|认真】|旁观|静默|不追问|不再补梗|不喜欢被调侃/u.test((hsFh||\"\")+\" \"+(labHint||\"\"))) hint += \"\\n\"+sceneHint111;\n",
+        "        if (exact && addressed && stableWrapper && base===ACTIVE_GROUP_HINT_AUTO && social28?.ready() &&\n",
+        "            !tool && !join91 && !plain60 && !noVoice) {\n",
+        "          const blocked=lab.choices(ctx)?.labQuiet || /NO_REPLY|技术模式|不玩梗|别玩梗|不接梗|认真】|旁观|静默|不追问|不再补梗|不喜欢被调侃/u.test((hsFh||\"\")+\" \"+(labHint||\"\"));\n",
+        "          const tone=social28.prompt(_event,ctx,row,!!blocked);\n",
+        "          if (tone) hint+=(hint?\"\\n\":\"\")+tone;\n",
+        "        }\n"
+      ]
+    }
+  ],
+  "gate/conversation-runtime.mjs": [
+    {
+      "before": [
+        "  delay=(ms)=>new Promise(resolve=>setTimeout(resolve,ms))}) {\n"
+      ],
+      "after": [
+        "  delay=(ms)=>new Promise(resolve=>setTimeout(resolve,ms)),linkSocial}) {\n"
+      ]
+    },
+    {
+      "before": [
+        "  function playRound(row) {\n"
+      ],
+      "after": [
+        "  // Private lookup of a pre-existing lab input. It never returns its text,\n",
+        "  // identifiers or profile, and does not extend the lifetime of that record.\n",
+        "  if (typeof linkSocial===\"function\") {\n",
+        "    const refs=new WeakMap();\n",
+        "    linkSocial((sk,id,u,text,orderRow)=>{\n",
+        "      if (stopped || !GROUP.test(sk) || !valid(id) || !hex(u) || !plain(text)) return;\n",
+        "      const key=keyOf(\"default\",sk,id), r=inbound.get(key);\n",
+        "      if (!r || r.id!==id || r.sk!==sk || r.u!==u || r.a!==\"default\" || r.text!==text ||\n",
+        "          r.conflict || r.silent || r.game || r.quiet || r.end || r.amendedBy ||\n",
+        "          r.scope?.kind!==\"group\" || r.scope.group!==GROUP.exec(sk)[1].toUpperCase() ||\n",
+        "          ![\"ordinary\",\"self\"].includes(r.target) ||\n",
+        "          single.get(key)!==hash(tuple(u,text))) return;\n",
+        "      if (orderRow && (r.order!==orderRow || r.run!==id || runs.get(key)!==r ||\n",
+        "          orderRow.mixed || orderRow.uncertain || orderRow.source?.conflict)) return;\n",
+        "      let ref=refs.get(r);\n",
+        "      if (!ref) {\n",
+        "        if (orderRow) return;\n",
+        "        ref=Object.freeze({revision:r.scope.revision,epoch:r.scope.epoch});\n",
+        "        refs.set(r,ref);\n",
+        "      }\n",
+        "      return ref;\n",
+        "    });\n",
+        "  }\n",
+        "  function playRound(row) {\n"
+      ]
+    }
+  ],
+  "qqbot/index.cjs": [
+    {
+      "before": [
+        "const __qqArchiveRuns = new (require(\"node:async_hooks\").AsyncLocalStorage)();\n",
+        "const __qqArchiveOrigins = new WeakMap();\n",
+        "let __qqArchiveSink;\n",
+        "function __qqSubscribeConfirmedFinalText(sink) {\n",
+        "  if (typeof sink !== \"function\" || __qqArchiveSink) throw Error(\"QQ archive observer unavailable\");\n",
+        "  __qqArchiveSink = sink;\n",
+        "  return () => { if (__qqArchiveSink === sink) __qqArchiveSink = undefined; };\n",
+        "}\n",
+        "function __qqArchiveBind(deliver, account, route, envelope, msg) {\n"
+      ],
+      "after": [
+        "const __qqArchiveRuns = new (require(\"node:async_hooks\").AsyncLocalStorage)();\n",
+        "const __qqArchiveOrigins = new WeakMap();\n",
+        "let __qqArchiveSink, __qqArchiveGeneration;\n",
+        "const __qqArchiveRegistrations = new WeakMap();\n",
+        "function __qqSubscribeConfirmedFinalText(sink) {\n",
+        "  if (typeof sink !== \"function\" || __qqArchiveSink) throw Error(\"QQ archive observer unavailable\");\n",
+        "  const generation = {};\n",
+        "  __qqArchiveSink = sink;\n",
+        "  __qqArchiveGeneration = generation;\n",
+        "  return () => {\n",
+        "    if (__qqArchiveSink === sink && __qqArchiveGeneration === generation) { __qqArchiveSink = undefined; __qqArchiveGeneration = undefined; }\n",
+        "  };\n",
+        "}\n",
+        "function __qqArchiveBind(deliver, account, route, envelope, msg) {\n"
+      ]
+    },
+    {
+      "before": [
+        "  __qqArchiveOrigins.set(deliver,{accountId:account.accountId,agentId:route.agentId,sessionKey:route.sessionKey,\n",
+        "    sourceId:msg.messageId,senderId:msg.senderId,peerId:target[2].toLowerCase(),kind:group?\"group\":\"direct\",appId:account.appId});\n",
+        "}\n",
+        "// Keep the wire acknowledgement private until the dispatcher has finished every delivery.\n"
+      ],
+      "after": [
+        "  __qqArchiveOrigins.set(deliver,{accountId:account.accountId,agentId:route.agentId,sessionKey:route.sessionKey,\n",
+        "    sourceId:msg.messageId,senderId:msg.senderId,peerId:target[2].toLowerCase(),kind:group?\"group\":\"direct\",appId:account.appId});\n",
+        "  if (group && __qqArchiveGeneration) __qqArchiveRegistrations.set(__qqArchiveOrigins.get(deliver),__qqArchiveGeneration);\n",
+        "}\n",
+        "// Keep the wire acknowledgement private until the dispatcher has finished every delivery.\n"
+      ]
+    },
+    {
+      "before": [
+        "      !result.receiptReused) frame.settled=true;\n",
+        "}\n",
+        "function __qqArchiveFinish(state, dispatch) {\n",
+        "  const frame = __qqArchiveTurns.get(state.ctx);\n",
+        "  __qqArchiveTurns.delete(state.ctx);\n"
+      ],
+      "after": [
+        "      !result.receiptReused) frame.settled=true;\n",
+        "}\n",
+        "// The existing direct sent event is eligible only on this synchronous stack.\n",
+        "// A regular hook, a clone and a later replay never own the event object.\n",
+        "const __qqSettledProofs = new WeakMap();\n",
+        "// Each subscription has an identity of its own, even when the same\n",
+        "// callback is reattached. No input or reply is captured by this closure.\n",
+        "function __qqSettlementWindow(generation, sink, signal) {\n",
+        "  if (!generation || generation !== __qqArchiveGeneration || __qqArchiveSink !== sink ||\n",
+        "      signal?.aborted !== false) return;\n",
+        "  const start = process.hrtime.bigint();\n",
+        "  if (typeof start !== \"bigint\") return;\n",
+        "  let last = start, active = true;\n",
+        "  return () => {\n",
+        "    if (!active) return false;\n",
+        "    try {\n",
+        "      const now = process.hrtime.bigint();\n",
+        "      active = typeof now === \"bigint\" && now >= last && now - start < 3000000000n &&\n",
+        "        signal.aborted === false && generation === __qqArchiveGeneration && __qqArchiveSink === sink;\n",
+        "      last = now;\n",
+        "    } catch { active = false; }\n",
+        "    return active;\n",
+        "  };\n",
+        "}\n",
+        "function __qqAfterArchive(result, eligible, fields) {\n",
+        "  // A fulfilled Promise alone proves nothing. The broker's capture reply\n",
+        "  // is {ok:true}. The caller must keep the original proof through commit.\n",
+        "  return Promise.prototype.then.call(result, reply => {\n",
+        "    try {\n",
+        "      if (!reply || typeof reply !== \"object\" || require(\"node:util/types\").isProxy(reply) ||\n",
+        "          Reflect.ownKeys(reply).length !== 1 || Object.getOwnPropertyDescriptor(reply,\"ok\")?.value !== true ||\n",
+        "          !eligible()) return null;\n",
+        "      const proof = Object.freeze({...fields,current(expected) {\n",
+        "        return this === proof && (arguments.length === 0 ||\n",
+        "          (arguments.length === 1 && expected === proof)) && eligible();\n",
+        "      }});\n",
+        "      Object.freeze(proof.current);\n",
+        "      return proof;\n",
+        "    } catch { return null; }\n",
+        "  }, () => null);\n",
+        "}\n",
+        "function __qqTakeSettledProof(sent) {\n",
+        "  const slot = __qqSettledProofs.get(sent);\n",
+        "  if (!slot) return null;\n",
+        "  __qqSettledProofs.delete(sent);\n",
+        "  try {\n",
+        "    const {source,frame,result,eligible,operationHash} = slot;\n",
+        "    const {origin,ack} = frame;\n",
+        "    const {accountId,agentId,sessionKey,sourceId,senderId,peerId,kind} = origin;\n",
+        "    if (!eligible() || !require(\"node:util/types\").isPromise(result) ||\n",
+        "        accountId !== \"default\" || agentId !== \"main\" || kind !== \"group\" ||\n",
+        "        sessionKey !== \"agent:main:qqbot:group:\" + peerId || !/^[a-f0-9]{32}$/.test(peerId) ||\n",
+        "        typeof senderId !== \"string\" || !/^[a-f0-9]{32}$/i.test(senderId) ||\n",
+        "        typeof sourceId !== \"string\" || !sourceId || sourceId.length > 512 ||\n",
+        "        sourceId === ack.messageId || frame.text !== ack.text ||\n",
+        "        source?.kind !== \"group\" || source.senderId !== senderId || source.messageId !== sourceId ||\n",
+        "        source.groupOpenid?.toLowerCase() !== peerId || source.refMsgIdx || source.attachments?.length ||\n",
+        "        source.raw?.id !== sourceId || source.raw.author?.member_openid !== senderId ||\n",
+        "        source.raw.group_openid !== source.groupOpenid || source.raw.attachments?.length ||\n",
+        "        (source.raw.message_type != null && source.raw.message_type !== 0)) return null;\n",
+        "    const input = source.content;\n",
+        "    if (typeof input !== \"string\" || !input || input.length > 4096) return null;\n",
+        "    return __qqAfterArchive(result,eligible,Object.freeze({\n",
+        "      accountId,agentId,sessionKey,sourceId,senderId,kind,messageId:ack.messageId,\n",
+        "      inputHash:__qqArchiveDigest(input),replyHash:__qqArchiveDigest(ack.text),operationHash\n",
+        "    }));\n",
+        "  } catch { return null; }\n",
+        "}\n",
+        "function __qqArchiveFinish(state, dispatch, source) {\n",
+        "  const frame = __qqArchiveTurns.get(state.ctx);\n",
+        "  __qqArchiveTurns.delete(state.ctx);\n"
+      ]
+    },
+    {
+      "before": [
+        "  const {appId:_,...route} = origin;\n",
+        "  const event = Object.freeze({...route,...ack});\n",
+        "  try { Promise.resolve(frame.sink(event)).catch(()=>{}); } catch {}\n",
+        "  try { globalThis[Symbol.for(\"hosino.qqConversation.v1\")]?.sent(\n",
+        "    {to:target,sessionKey:origin.sessionKey,runId:origin.sourceId,content:text,success:true},\n",
+        "    {channelId:\"qqbot\",accountId:origin.accountId,runId:origin.sourceId,sessionKey:origin.sessionKey});\n",
+        "  } catch {}\n",
+        "}\n"
+      ],
+      "after": [
+        "  const {appId:_,...route} = origin;\n",
+        "  const event = Object.freeze({...route,...ack});\n",
+        "  let capture, eligible;\n",
+        "  if (origin.kind === \"group\") try {\n",
+        "    eligible = __qqSettlementWindow(__qqArchiveRegistrations.get(origin),frame.sink,state.ctx.__qqRequestSignal);\n",
+        "  } catch {}\n",
+        "  try { capture = frame.sink(event); Promise.resolve(capture).catch(()=>{}); } catch {}\n",
+        "  try {\n",
+        "    const lab = globalThis[Symbol.for(\"hosino.qqConversation.v1\")];\n",
+        "    if (lab != null) {\n",
+        "      const sent = {to:target,sessionKey:origin.sessionKey,runId:origin.sourceId,content:text,success:true};\n",
+        "      const ctx = {channelId:\"qqbot\",accountId:origin.accountId,runId:origin.sourceId,sessionKey:origin.sessionKey};\n",
+        "      if (eligible && capture) {\n",
+        "        try { __qqSettledProofs.set(sent,{source,frame,result:capture,eligible,operationHash:opHash}); } catch {}\n",
+        "        try { lab.sent(sent,ctx); } finally { __qqSettledProofs.delete(sent); }\n",
+        "      } else lab.sent(sent,ctx);\n",
+        "    }\n",
+        "  } catch {}\n",
+        "}\n"
+      ]
+    },
+    {
+      "before": [
+        "    await debouncer.flushAll();\n",
+        "  }\n",
+        "  try { __qqArchiveFinish(deliverState, settledDispatch); } catch {}\n",
+        "  if(newPlainSource && !nativeWorkObserved && !ctx.signal.aborted) {\n",
+        "    try { __qqReceipts.completeSimpleDirect(__qqReceiptIdentity,sourceFingerprint,settledDispatch,observedPayloads,plainText,plainKind); }\n"
+      ],
+      "after": [
+        "    await debouncer.flushAll();\n",
+        "  }\n",
+        "  try { __qqArchiveFinish(deliverState, settledDispatch, msg); } catch {}\n",
+        "  if(newPlainSource && !nativeWorkObserved && !ctx.signal.aborted) {\n",
+        "    try { __qqReceipts.completeSimpleDirect(__qqReceiptIdentity,sourceFingerprint,settledDispatch,observedPayloads,plainText,plainKind); }\n"
+      ]
+    },
+    {
+      "before": [
+        "  tryGetBotForAccount\n",
+        "});\n",
+        "//# sourceMappingURL=index.cjs.map\n",
+        "Object.defineProperty(module.exports,\"qqArchiveRelease\",{value:\"@@ARCHIVE_VERSION@@\"});\n"
+      ],
+      "after": [
+        "  tryGetBotForAccount\n",
+        "});\n",
+        "Object.defineProperty(qqbotPlugin,\"takeSettledProof\",{value:__qqTakeSettledProof,enumerable:true});\n",
+        "Object.defineProperty(qqbotPlugin,\"settledProofVersion\",{value:2,enumerable:true});\n",
+        "//# sourceMappingURL=index.cjs.map\n",
+        "Object.defineProperty(module.exports,\"qqArchiveRelease\",{value:\"@@ARCHIVE_VERSION@@\"});\n"
+      ]
+    }
+  ],
+  "outbound/site-qq-delivered.mjs": [
+    {
+      "before": [
+        "    const task=Promise.resolve().then(()=>withScope(scope,({engine})=>engine.ingestBatch({\n",
+        "      sessionId:scope.scopeKey,messages:[{role:'assistant',content:[{type:'text',text:receipt.text,id}],timestamp}]\n",
+        "    }))).catch(()=>logger?.warn?.('[QQ archive] 已确认回复的归档写入失败。'));\n",
+        "    pending.add(task);\n",
+        "    task.finally(()=>pending.delete(task));\n"
+      ],
+      "after": [
+        "    const task=Promise.resolve().then(()=>withScope(scope,({engine})=>engine.ingestBatch({\n",
+        "      sessionId:scope.scopeKey,messages:[{role:'assistant',content:[{type:'text',text:receipt.text,id}],timestamp}]\n",
+        "    }))).catch(async()=>{try{await logger?.warn?.('[QQ archive] 已确认回复的归档写入失败。');}catch{}});\n",
+        "    pending.add(task);\n",
+        "    task.finally(()=>pending.delete(task));\n"
+      ]
+    }
+  ]
+}

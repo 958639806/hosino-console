@@ -21,8 +21,10 @@ async function req(method, path, body) {
   if (r.status === 401 && path !== "/api/login") notifyUnauthed(epoch);
   if (!r.ok) throw new ApiError(data?.error || `请求失败（${r.status}）`, r.status, data?.code, data?.detail, data);
   if (path === "/api/login" || path === "/api/logout") ++authEpoch;
-  if (method==="POST" && epoch===authEpoch && ["/api/fun/params/set","/api/fun/humanlike/set","/api/fun/conversation-lab/set","/api/fun/conversation-lab/person","/api/fun/humanlike/c2c/resume"].includes(path))
+  if (method==="POST" && epoch===authEpoch && ["/api/fun/params/set","/api/fun/humanlike/set","/api/fun/conversation-lab/set","/api/fun/conversation-lab/person","/api/fun/humanlike/c2c/resume","/api/fun/group-scenes/set","/api/fun/voice-tts/set","/api/fun/opinions/set","/api/fun/social","/api/stickers/params/set"].includes(path)) {
     globalThis.document?.querySelector?.(".v3page[data-t=persona]")?.dispatchEvent(new Event("xy-settings-saved"));
+    globalThis.document?.dispatchEvent?.(new Event("xy-settings-saved"));
+  }
   return data;
 }
 const get = (p, q) => req("GET", p + (q ? "?" + new URLSearchParams(Object.entries(q).filter(([, v]) => v != null && v !== "")) : ""));

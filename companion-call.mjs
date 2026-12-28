@@ -312,6 +312,8 @@ export function createCompanionCall({
   }
   return {
     status, ticket,
+    // A call holds the text slot from a usable ticket through the WebSocket handshake.
+    busy: () => calls.size > 0 || [...tickets.values()].some(t => t.expires > now()),
     attach(server) {
       if (closed || ownerServer) throw failure(500, "通话服务已经启动或关闭");
       ownerServer = server;

@@ -19,7 +19,7 @@ const code = [
   section("const FUN_TRASH =", "function funMergeFeat("),
   section("function funPhrases(", "function funMerge("),
   section("const HL_FEATS =", "const opinions = createOpinionService("),
-  section("const personaEvidence = createPersonaEvidence(", "let PR_ ="),
+  section("const personaInputs = {", "let PR_ ="),
   "const routes = {",
   section('"POST /api/fun/humanlike/set":', '"GET /api/fun/humanlike/followups":'),
   "}; return { routes, hlMerge, hlEffective, hlStored };"

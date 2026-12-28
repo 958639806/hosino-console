@@ -1,7 +1,7 @@
-import { ic } from "./icons.js?v=2026.12.28.1";
-import { drawRoom } from "./nook-room.js?v=2026.12.28.1";
-import { drawCat, drawPortrait } from "./nook-cat.js?v=2026.12.28.1";
-import { pixel } from "./nook-pixels.js?v=2026.12.28.1";
+import { ic } from "./icons.js?v=2026.12.28.2";
+import { drawRoom, drawPlanter } from "./nook-room.js?v=2026.12.28.2";
+import { drawCat, drawPortrait } from "./nook-cat.js?v=2026.12.28.2";
+import { pixel } from "./nook-pixels.js?v=2026.12.28.2";
 
 const periods = { morning: "清晨", day: "白天", dusk: "黄昏", night: "夜晚" };
 const outfits = { pink: "樱花粉", blue: "晴空蓝", mint: "薄荷绿" };
@@ -13,7 +13,8 @@ const lines = {
   read: ["再念一页嘛，我还不困。", "这一段，想和你一起再读一次。"],
   wake: ["唔……我刚才梦见你了。"], sleep: ["晚安。梦里也给你留个位置。"],
   note: ["你的小纸条，我收好啦。"], outfit: ["这个颜色和我的发卡配吗？"],
-  plant: ["嘘，今天新长了一片小叶子。", "我给它起名叫小葱。别告诉它。"],
+  plant: ["来看看我们的花吧，今天也在等你呢。", "我给它起名叫小葱。别告诉它。"],
+  water: ["听，叶子上还挂着一小滴水。", "喝饱了，明天见呀。"],
 };
 const greetings = {
   morning: "早呀，今天的阳光刚好晒到耳朵。",
@@ -34,9 +35,91 @@ const fold = smallIcon("M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5");
 const nudge = smallIcon("M12 2v4m0 12v4M2 12h4m12 0h4M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0M14 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0");
 const hotspots = [
   ["cat","摸摸星野",162,73,62,79], ["window","切换窗景",30,13,97,52], ["lamp","开关台灯",233,56,34,40],
-  ["books","读书",268,15,101,36], ["bed","哄睡",273,76,110,67], ["desk","写纸条",36,66,100,48], ["plant","看看盆栽",1,92,35,63],
+  ["books","读书",268,15,101,36], ["bed","哄睡",273,76,110,67], ["desk","写纸条",36,66,100,48], ["plant","窗边花园",1,92,35,63],
 ];
 const buttonFace = id => `${pixel(id)}<span>${labels[id]}</span>`;
+
+const flowerNames = { peach:"桃色雏菊", honey:"小向日葵", moon:"月光星花" };
+const decor = {
+  weather: ["窗景", [["clear","晴空",0],["petals","花雨",0],["rain","小雨",0],["snow","初雪",0]]],
+  rug: ["地毯", [["rose","珊瑚粉",0],["mint","薄荷花田",2],["night","星月夜",8]]],
+  pin: ["发饰", [["none","星星夹",0],["peach","雏菊",8],["honey","向日葵",16],["moon","月光花",24]]],
+};
+function gardenPanel() {
+  const rows = Object.entries(decor).map(([slot,[label,items]]) =>
+    `<div class="nk-options" role="group" aria-label="${label}"><b>${label}</b><div>${items.map(([id,title]) =>
+      `<button type="button" data-slot="${slot}" data-option="${id}" aria-pressed="false"><i aria-hidden="true"></i><span>${title}</span><small></small></button>`
+    ).join("")}</div></div>`
+  ).join("");
+  return `<section class="nk-panel nk-garden" aria-labelledby="nk-garden-title" tabindex="-1" hidden>
+    <div class="nk-growline">
+      <div class="nk-planter"><canvas width="64" height="64" aria-hidden="true"></canvas></div>
+      <div class="nk-growinfo">
+        <div><h2 id="nk-garden-title">窗边花园</h2><span data-garden="pot"></span></div>
+        <div class="nk-growth-text"><span data-garden="stage"></span><b data-garden="count"></b></div>
+        <div class="nk-growth-bar" role="progressbar" aria-valuemin="0" aria-valuemax="8" aria-label="花朵成长">${"<i></i>".repeat(8)}</div>
+      </div>
+      <div class="nk-goals">
+        <button type="button" data-goal="water">${pixel("water")}<span></span><em></em></button>
+        <button type="button" data-goal="play">${pixel("play")}<span></span><em></em></button>
+      </div>
+    </div>
+    <p class="nk-garden-hint">每天浇一次水，摸摸、投喂、陪玩或读书任选一次，各长 1 点。偶尔不来也不会枯萎。</p>
+    <div class="nk-garden-feedback"><p class="nk-garden-status" role="status"></p>
+      <button type="button" class="nk-show-room" data-tool="scene" hidden>回房间看看</button></div>
+    <details class="nk-decor">
+      <summary>${pixel("house")}<b>装扮小窝</b><span data-garden="selected"></span><small data-garden="bouquet"></small>${ic("chev")}</summary>
+      ${rows}
+      <p>每长满 8 点开一朵花，送你一枚对应的发饰。再照料一次就开始种下一盆。</p>
+    </details>
+  </section>`;
+}
+function renderGarden(root,data,locked) {
+  const g=data.garden, panel=root.querySelector(".nk-garden");
+  panel.hidden=!g;
+  if (!g) return;
+  const q=selector=>panel.querySelector(selector);
+  const text=(name,value)=>{q(`[data-garden="${name}"]`).textContent=value;};
+  const bloom=flowerNames[g.species] || "小花", step=g.progress;
+  const phase=step===8?"盛开":step>=6?"含苞":step>=3?"花蕾":step>0?"长叶":"新芽";
+  text("stage",`${bloom} · ${phase}`);
+  text("pot",`第 ${g.blooms + Number(step !== 8)} 盆`);
+  text("count",`${step} / 8`);
+  text("bouquet",`累计开花 ${g.blooms} 朵`);
+  const track=q(".nk-growth-bar");
+  track.setAttribute("aria-valuenow",String(step));
+  track.setAttribute("aria-valuetext",`${bloom} · ${phase}，已长 ${step} 点，共 8 点`);
+  track.querySelectorAll("i").forEach((el,i)=>el.classList.toggle("nk-grown",i<step));
+  panel.dataset.species=g.species;
+  const canvas=q("canvas").getContext("2d");
+  if (canvas) drawPlanter(canvas,g);
+  for (const [id,title,done,completed] of [["water","浇水",g.watered,"已浇水"],["play","陪玩",g.bonded,"已陪伴"]]) {
+    const button=q(`[data-goal="${id}"]`);
+    button.disabled=locked||done;
+    button.classList.toggle("nk-done",done);
+    button.querySelector("span").textContent=done?completed:title;
+    button.querySelector("em").textContent=done?"✓":"+1";
+    button.setAttribute("aria-label",done?"今天"+completed:title+"，成长加一点");
+  }
+  const selection=[];
+  for (const [slot,[label,items]] of Object.entries(decor)) {
+    for(const [i,[id,title,required]] of items.entries()){
+      const button=q(`[data-slot="${slot}"][data-option="${id}"]`);
+      const acquired=g.points>=required, chosen=g[slot]===id;
+      const count=slot==="pin"&&i>0?Math.max(0,Math.ceil((g.blooms-i+1)/3)):0;
+      const info=!acquired?`还差 ${required-g.points} 点`:count?`${count} 朵`:chosen?"已选":"";
+      button.classList.toggle("nk-locked",!acquired);
+      button.setAttribute("aria-pressed",String(chosen));
+      button.setAttribute("aria-label",label+"，"+title+(info?"，"+info:""));
+      button.querySelector("small").textContent=info;
+      button.disabled=locked||!acquired;
+      if (chosen) selection.push(title);
+    }
+  }
+  text("selected",selection.join(" · "));
+  q(".nk-garden-status").textContent="";
+  q('[data-tool="scene"]').hidden=true;
+}
 
 function layout(dark) {
   return `<div class="view nk">
@@ -73,11 +156,19 @@ function layout(dark) {
         <div class="nk-actions">${["pet","feed","play","read","sleep","outfit"].map(id => `<button data-do="${id}">${buttonFace(id)}</button>`).join("")}</div>
       </section>
     </div>
-    <a class="nk-mailbox" href="#/nook/letters">
-      <span class="nk-mailmark">${pixel("note")}</span>
-      <span><b>每周来信</b><small>挑几篇日记、收藏照和新观点，留一封给你的信。</small></span>
-      <span>打开信箱${ic("chev")}</span>
-    </a>
+    ${gardenPanel()}
+    <div class="nk-post">
+      <a class="nk-mailbox" href="#/nook/letters">
+        <span class="nk-mailmark">${pixel("note")}</span>
+        <span><b>每周来信</b><small>把日记、照片和观点装进信里。</small></span>
+        <span>打开信箱${ic("chev")}</span>
+      </a>
+      <a class="nk-mailbox nk-promise" href="#/nook/promises">
+        <span class="nk-mailmark">${pixel("promise")}</span>
+        <span><b>约定簿</b><small>和星野约好的事，都记在这里。</small></span>
+        <span>翻开看看${ic("chev")}</span>
+      </a>
+    </div>
     <div class="nk-pages">
       <section class="nk-panel nk-paper">
         <div class="nk-row"><h2>${pixel("read")}星野日记</h2>
@@ -147,9 +238,11 @@ function selectDay(root, data, i) {
     : `<b>${label}${esc(day.label)} · ${day.score}</b><span>${esc(day.reason)}</span>`;
 }
 
+const wallItems = data => [...data.achievements, ...(data.gardenAchievements || [])];
 function renderWall(root, data) {
-  root.querySelector(".nk-total").textContent = `已点亮 ${data.achievements.filter(a => a.unlocked).length} / ${data.achievements.length}`;
-  root.querySelector(".nk-stamps").innerHTML = data.achievements.map((a,i) =>
+  const wall = wallItems(data);
+  root.querySelector(".nk-total").textContent = `已点亮 ${wall.filter(a => a.unlocked).length} / ${wall.length}`;
+  root.querySelector(".nk-stamps").innerHTML = wall.map((a,i) =>
     `<button data-stamp="${i}" class="${a.unlocked ? "nk-lit" : ""}" aria-label="${esc(a.title)}，${a.unlocked ? "已点亮" : a.progress+" / "+a.target}">
       <span>${pixel(stamps[a.id] || a.id)}${a.unlocked ? "" : ic("lock")}</span>
       <b>${esc(a.title)}</b><small>${a.unlocked ? "已点亮" : `${a.progress} / ${a.target}`}</small>
@@ -165,7 +258,7 @@ function showSheet(sheet, title, body, bind) {
   },"nook");
 }
 
-export async function mountNook(view, { request, sheet, toast, isDark, sub="" }) {
+export async function mountNook(view, { request, sheet, toast, isDark, sub="", watchPromiseSummary }) {
   const doc = view.ownerDocument, win = doc.defaultView;
   const diaryLink = /^diary\/(\d{4}-\d{2}-\d{2})$/.exec(sub)?.[1];
   if ((sub==="diary" || sub.startsWith("diary/")) && !diaryLink) {
@@ -176,6 +269,7 @@ export async function mountNook(view, { request, sheet, toast, isDark, sub="" })
   const q = s => view.querySelector(s);
   const ask = body => request("POST", "/api/nook/action", body);
   let data, busy = false, disposed = false, paused = false, visible = true;
+  let stopSummary, waterStart = null;
   let canvas, ctx, avatar, watch, tick, animate, reset, reaction, preview, clockOffset;
   let page, selected = 6, lastGreeting, lastAttempt = 0, quiet = false, epoch = 0;
   const nextLine = {};
@@ -189,7 +283,9 @@ export async function mountNook(view, { request, sheet, toast, isDark, sub="" })
     if (!ctx || disposed || paused || doc.hidden || !view.isConnected || !visible) return;
     const frame = motion.matches ? .3 : win.performance.now()/1000;
     const action = reaction || (data.sleeping ? "sleep" : "idle");
-    const scene = { period: period(), frame, lamp: data.lamp, outfit: data.outfit, action };
+    const watering = waterStart != null && !motion.matches ? (frame-waterStart)/1.35 : 0;
+    const scene = { period: period(), frame, lamp: data.lamp, outfit: data.outfit, action,
+      garden:data.garden, pin:data.garden?.pin, watering };
     drawRoom(ctx, scene);
     drawCat(ctx, scene);
   }
@@ -201,6 +297,7 @@ export async function mountNook(view, { request, sheet, toast, isDark, sub="" })
   }
   function pose(action) {
     win.clearTimeout(reset);
+    waterStart = action === "water" && !motion.matches ? win.performance.now()/1000 : null;
     reaction = ["pet","feed","play","read"].includes(action) ? action : null;
     if (reaction) reset = win.setTimeout(() => { reaction = null; draw(); }, 3400);
     draw();
@@ -244,6 +341,7 @@ export async function mountNook(view, { request, sheet, toast, isDark, sub="" })
     q(".nk-quiet").hidden = !locked;
     view.querySelectorAll('[data-do],[data-tool="note"],[data-tool="lamp"],[data-spot]:not([data-spot="plant"],[data-spot="window"])')
       .forEach(b => { b.disabled = locked; });
+    if (locked) view.querySelectorAll("[data-goal],[data-slot]").forEach(b=>{ b.disabled=true; });
   }
   function render() {
     clockOffset = data.now-Date.now();
@@ -255,7 +353,7 @@ export async function mountNook(view, { request, sheet, toast, isDark, sub="" })
     q(".nk-love span").textContent = `亲密度 ${data.stats.affection}`;
     if (avatar) {
       avatar.clearRect(0,0,48,48);
-      drawPortrait(avatar,{ frame:.3, outfit:data.outfit, action:data.sleeping ? "sleep" : "idle" });
+      drawPortrait(avatar,{ frame:.3, outfit:data.outfit, pin:data.garden?.pin, action:data.sleeping ? "sleep" : "idle" });
     }
     const bed = q('[data-spot="bed"]');
     const sleep = data.sleeping ? "wake" : "sleep";
@@ -271,14 +369,18 @@ export async function mountNook(view, { request, sheet, toast, isDark, sub="" })
     q(".nk-plot").innerHTML = weekGraph(data.history,data.date);
     selectDay(view,data,selected);
     renderWall(view,data);
+    renderGarden(view,data,quiet);
   }
   async function submit(body, dialog, onConflict) {
     if (busy || disposed || paused) return false;
     ++epoch;
     busy = true;
     q(".nk-hero").setAttribute("aria-busy","true");
+    q(".nk-garden").setAttribute("aria-busy","true");
     if (dialog) dialog.querySelector(".nk-error").textContent = "";
     const action = body.action, old = data;
+    const gardenAction = action === "water" || action === "decorate" || body.daily === true;
+    const gardenStatus = message=>{ q(".nk-garden-status").textContent=message; };
     try {
       const result = await ask(body);
       if (disposed) return false;
@@ -295,12 +397,42 @@ export async function mountNook(view, { request, sheet, toast, isDark, sub="" })
         if (old.date === data.date && data.revision === old.revision+1 && ["pet","feed","play","read","sleep"].includes(action))
           sparkle(data.stats.affection - old.stats.affection);
       }
-      const wins = data.achievements.filter(a => a.unlocked && !old.achievements.some(b => a.id === b.id && b.unlocked));
+      const g=data.garden;
+      if (g && old.garden) {
+        if (action==="decorate") {
+          const [label,options]=decor[body.slot];
+          const labelText=options.find(([id])=>id===g[body.slot])?.[1];
+          if (labelText) {
+            gardenStatus(`${label}已换成${labelText}。`);
+            q('[data-tool="scene"]').hidden=false;
+          }
+        } else if ((gardenAction || ["pet","feed","play","read"].includes(action)) && g.points===old.garden.points+1) {
+          if (g.progress===8) gardenStatus(`${flowerNames[g.species]}开花啦！点「装扮小窝」就能戴上花朵发饰。`);
+          else if (g.points===2) gardenStatus("解锁了薄荷花田地毯，到「装扮小窝」里试试吧。");
+          else gardenStatus(`${action==="water"?"浇好了":"今天的陪伴收到了"}，再长 ${8-g.progress} 点就开花。`);
+        }
+      }
+      const before = wallItems(old);
+      const wins = wallItems(data).filter(a => a.unlocked && !before.some(b => a.id === b.id && b.unlocked));
       if (wins.length && view.isConnected) toast("点亮成就 · " + wins.map(a => a.title).join("、"));
       return true;
     } catch (e) {
       if (disposed) return false;
       if (e.status === 423) readOnly(true);
+      if (e.status === 409 && gardenAction) {
+        try {
+          const snap = await request("GET","/api/nook");
+          if (disposed || paused || !view.isConnected) return false;
+          if (snap.revision >= data.revision) {
+            if (snap.date !== data.date) {page=snap.date;selected=6;}
+            data=snap;render();greet();
+          }
+          gardenStatus("已经同步小窝的新变化，请核对后再操作。");
+        } catch {
+          if (!disposed && !paused) gardenStatus("小窝有新变化，暂时没能同步，请刷新后再试。");
+        }
+        return false;
+      }
       if (e.status === 409 && onConflict) {
         try {
           const latest = await request("GET","/api/nook");
@@ -310,12 +442,14 @@ export async function mountNook(view, { request, sheet, toast, isDark, sub="" })
       }
       const message = e.status === 401 ? "请重新登录后再试一次。" : (e.message || "暂时没能保存，请稍后重试。");
       if (dialog) dialog.querySelector(".nk-error").textContent = message;
+      else if (gardenAction) gardenStatus(e.status===423?"静默时段，暂时只能看花。":message);
       else if (action === "visit") toast("小窝更新失败，保留上一次记录。");
       else say(message);
       return false;
     } finally {
       busy = false;
       q(".nk-hero")?.removeAttribute("aria-busy");
+      q(".nk-garden")?.removeAttribute("aria-busy");
     }
   }
   function clockTick() {
@@ -344,11 +478,28 @@ export async function mountNook(view, { request, sheet, toast, isDark, sub="" })
       if (!disposed && !paused && epoch === read && e.status !== 401) toast("未能同步小窝，保留上次的记录。");
     }
   }
+  function startSummary() {
+    if (typeof watchPromiseSummary !== "function" || stopSummary || paused || disposed || !view.isConnected) return;
+    try {
+      const alive=()=>!disposed&&!paused&&view.isConnected;
+      stopSummary=watchPromiseSummary({rawReq:request,alive,document:doc},summary=>{
+        const el=q(".nk-promise small");
+        if (!alive() || !el) return;
+        const count=n=>Number.isSafeInteger(n)&&n>0?n:0;
+        const reminders=count(summary?.alert), pending=count(summary?.pending), today=count(summary?.today);
+        el.textContent=reminders?`有 ${reminders} 项提醒，翻开看看吧。`:today?`今天有 ${today} 项约定。`:
+          pending?`还有 ${pending} 项约定待完成。`:"和星野约好的事，都记在这里。";
+        el.classList.toggle("nk-due",!!reminders);
+      });
+    } catch { /* The notebook link is still usable without a summary. */ }
+  }
   function pause() {
     ++epoch;
     paused = true;
     win.clearInterval(tick); win.clearInterval(animate); win.clearTimeout(reset);
-    reaction = null;
+    reaction = null; waterStart = null;
+    if (typeof stopSummary === "function") stopSummary();
+    stopSummary = null;
     watch?.disconnect();
   }
   function resume(refresh = true) {
@@ -358,6 +509,7 @@ export async function mountNook(view, { request, sheet, toast, isDark, sub="" })
     win.clearInterval(tick);
     tick = win.setInterval(clockTick,15000);
     watch?.observe(canvas);
+    startSummary();
     void visibility(refresh);
   }
   function release() {
@@ -419,7 +571,7 @@ export async function mountNook(view, { request, sheet, toast, isDark, sub="" })
         close.isBusy = () => busy;
         el.querySelectorAll("[data-color]").forEach(b => {
           const outfit = b.dataset.color, stage = b.querySelector("canvas").getContext("2d");
-          if (stage) drawCat(stage,{x:48,y:87,frame:.3,action:"idle",outfit});
+          if (stage) drawCat(stage,{x:48,y:87,frame:.3,action:"idle",outfit,pin:data.garden?.pin});
           b.onclick = async () => {
             if (busy) return;
             if (await submit({action:"outfit",outfit},el)) close(true);
@@ -442,12 +594,18 @@ export async function mountNook(view, { request, sheet, toast, isDark, sub="" })
       <p>${esc(award.description)}</p><progress max="${award.target}" value="${award.progress}"></progress>
       <span>${award.unlocked ? "点亮于 "+sgt(award.unlockedAt).slice(0,10) : `已完成 ${award.progress} / ${award.target}`}</span></div>`);
   }
+  function focusGarden() {
+    const panel = q(".nk-garden");
+    if (paused || disposed || !view.isConnected || !panel || panel.hidden) return;
+    panel.focus({preventScroll:true});
+    panel.scrollIntoView?.({block:"nearest",behavior:motion.matches?"instant":"smooth"});
+  }
   function onClick(e) {
     const b = e.target.closest("button");
     if (!b || b.disabled || !data || disposed || paused) return;
     const { tool, spot, do:action, page:dir, stamp, day } = b.dataset;
     if (day != null) { selected = +day; return selectDay(view,data,selected); }
-    if (stamp != null) return showStamp(data.achievements[+stamp]);
+    if (stamp != null) return showStamp(wallItems(data)[+stamp]);
     if (dir === "pick") return choosePage();
     if (dir) {
       const i = data.diary.findIndex(d => d.date === page);
@@ -468,8 +626,19 @@ export async function mountNook(view, { request, sheet, toast, isDark, sub="" })
       preview = tool === "auto" || next === data.period ? null : next;
       renderPeriod(); greet(); return;
     }
-    if (spot === "plant") return respond("plant");
+    if (spot === "plant") {respond("plant");return focusGarden();}
+    if (tool === "scene") {
+      q('[data-spot="plant"]').focus({preventScroll:true});
+      q(".nk-room").scrollIntoView?.({block:"center",behavior:motion.matches?"instant":"smooth"});
+      return;
+    }
     if (busy) return;
+    const {goal,slot,option} = b.dataset;
+    if (goal || slot) {
+      if (!data.garden || quiet || b.getAttribute("aria-pressed")==="true") return;
+      const task = slot ? {action:"decorate",slot,value:option} : goal==="water" ? {action:"water"} : {action:"play",daily:true};
+      return void submit({...task,confirm:true,revision:data.revision,date:data.date});
+    }
     if (tool === "retry") return void submit({action:"visit"});
     if (spot === "desk" || tool === "note") return editNote();
     if (action === "outfit") return wardrobe();
@@ -513,6 +682,7 @@ export async function mountNook(view, { request, sheet, toast, isDark, sub="" })
     motion.addEventListener("change",play);
     readOnly(quiet); render(); greet();
     if (!paused) resume(false);
+    if (sub==="garden") win.requestAnimationFrame ? win.requestAnimationFrame(focusGarden) : focusGarden();
     if (diaryLink) win.requestAnimationFrame(() => {
       const paper=q(".nk-paper");
       if (!paper || disposed || paused || !view.isConnected) return;

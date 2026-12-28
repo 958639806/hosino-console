@@ -13,6 +13,11 @@ const colors = {
 const heart = ["0110110","1221221","1322221","1222221","0122210","0012100","0001000"];
 const star = ["0001000","0012100","1112311","0123210","0122210","0121210","0100010"];
 const sparkle = ["00200","01210","22322","01210","00200"];
+const pins = {
+  peach: [["001101100","012212210","012323210","122222221","132232231","012222210","001232100","001221000","000110000"], "#b24972", "#ff91af", "#ffedd0"],
+  honey: [["000101000","001212100","012323210","123111321","012111210","123111321","012323210","001212100","000101000"], "#a35548", "#ffac35", "#fff295"],
+  moon: [["000010000","000131000","010232010","123232321","012333210","001232100","012212210","013101310","001000100"], "#75529a", "#c3a3ff", "#fffacc"],
+};
 const bow = ["110000011","122101221","132212321","122232221","012212210","011101110","012101210","021000120"];
 const glyphZ = ["1111","0010","0100","1111"];
 const sheet = new Map();
@@ -194,7 +199,13 @@ function face(p, outfit, action, blink, beat, shutL = false, shutR = false) {
   path(line,-1,9, 1,6, 4,5, 7,5, 9,7, 7,7);
   path(pearl,0,9, 2,7, 4,6, 7,6);
   stamp(bow,12,20,edge,main,tint);
-  stamp(star,13,19,bronze,gold,glint);
+  if (p.pin) {
+    const [petals,edge,blossom,shine] = pins[p.pin];
+    path("#428571",12,21,10,19,11,19,13,20);
+    stamp(petals,12,16,edge,blossom,shine);
+    dot(gold,16,20);dot(white,15,19);
+    path(edge,18,25,18,27);box(shine,17,28,3);dot(gold,18,29);
+  } else stamp(star,13,19,bronze,gold,glint);
   path(edge,-20,22, -16,20); path(fold,-19,23, -15,21);
   path(bronze,-19,25, -16,24); box(glint,-17,24,2);
   mirror(() => {
@@ -360,9 +371,11 @@ function renderPose(ctx, options, portrait) {
   const beat = Math.floor(t * 3) % 8;
   const blink = action !== "sleep" && t % 4.1 > 3.85 && t % 4.1 < 4.03;
   const phase = portrait ? (action === "play" || action === "feed" ? beat % 2 : 0) : beat;
-  const key = [portrait,action,outfit,phase,blink,shutL,shutR].join("/");
+  const pin = Object.hasOwn(pins,options.pin) ? options.pin : "";
+  const key = [portrait,action,outfit,phase,blink,shutL,shutR,pin].join("/");
   if (sheet.has(key)) return sheet.get(key);
   const p = sprite(portrait ? 48 : 96);
+  p.pin = pin;
   const sway = [0,1,2,1,0,-1,-2,-1][beat];
   const lift = action === "play" ? -(beat % 2) * 2 : +(beat > 3);
   if (portrait) {

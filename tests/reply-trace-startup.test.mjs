@@ -106,9 +106,14 @@ test("the historical preparation sample cannot substitute actual native history 
   assert.deepEqual(values(part(view({historyFast:{ms:0,cold:true,hot:false}}),"history-fast")),["采用","未采用"]);
 });
 
-test("missing optional samples share one note, and conflicting channels are isolated",()=>{
+test("missing samples have their own reasons in original order and conflicts stay isolated",()=>{
   const missing=view({mailbox:null,preclock:undefined,historyFast:null,handoff:undefined});
-  assert.match(missing.body.textContent,/本轮未采到同群等待、启动前准备、原生请求交接准备/);
+  const gaps=[...missing.querySelectorAll(".rt-host .rt-reason")];
+  assert.deepEqual(gaps.map(row=>row.querySelector("strong").textContent),["同群等待","启动前准备","原生请求交接准备"]);
+  assert.match(gaps[0].querySelector("span").textContent,/250 毫秒.*未采到/);
+  assert.match(gaps[1].querySelector("span").textContent,/22 项.*限量采样.*未匹配/);
+  assert.match(gaps[2].querySelector("span").textContent,/准备较慢.*未见慢日志/);
+  assert.equal(gaps.some(row=>row.closest("details,[hidden]")!=null),false);
   assert.equal(missing.querySelector(".rt-conflict"),null);
   assert.equal(missing.querySelectorAll(".rt-unmeasured").length,1);
   for (const [key,id,label] of [

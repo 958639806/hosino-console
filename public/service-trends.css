@@ -61,17 +61,82 @@
 .hs-trends .st-axis {grid-column:2;position:relative;margin:7px 0}
 .hs-trends .st-axis span:nth-child(2) {position:absolute;left:50%;transform:translateX(-50%)}
 .hs-trends .st-summary {align-items:baseline}
-.hs-trends .st-event,.hs-trends details {color:var(--warn)}
+.hs-trends .st-event,.hs-trends .st-service details {color:var(--warn)}
 .hs-trends summary {cursor:pointer}
-.hs-trends details span {display:block;margin-top:4px}
+.hs-trends .st-service details span {display:block;margin-top:4px}
 .hs-trends .st-foot {border-top:1px solid var(--line);padding:10px 17px}
 .hs-trends .st-notice {padding:10px 17px;background:var(--warn-soft);color:var(--warn)}
+/* Host pressure and persistent growth share an entry point, with separate evidence. */
+.st-attention, .hs-trends .st-check {
+  --st-accent:var(--warn);
+  --st-fill:var(--warn-soft);
+  border-radius:var(--r-s,8px);
+  color:var(--ink);
+  background:var(--st-fill);
+  overflow-wrap:anywhere;
+}
+.st-attention[data-level=bad],.hs-trends .st-check[data-level=bad] {
+  --st-accent:var(--bad);
+  --st-fill:var(--bad-soft)
+}
+.st-attention[hidden] {display:none}
+.st-attention {
+  width:100%;text-align:start;padding:11px 15px;margin-top:10px;cursor:pointer;
+  font:650 var(--t-sm,13px)/1.5 var(--font);border:1px solid var(--st-accent);color:var(--st-accent);
+  min-height:44px;font-variant-numeric:tabular-nums
+}
+.hs-trends .st-check {margin:12px 17px 0;min-width:0}
+.hs-trends .st-check:not([data-level=bad],[data-level=warn]) {
+  --st-accent:var(--ink2);
+  --st-fill:color-mix(in srgb,var(--sunken) 60%,var(--surface))
+}
+.hs-trends .st-check>summary {
+  display:flex;gap:6px 12px;align-items:center;min-height:40px;padding:9px 13px;
+  list-style:none;line-height:1.5
+}
+.hs-trends .st-check>summary::-webkit-details-marker {display:none}
+.hs-trends .st-check>summary::after {
+  content:"";flex:none;width:7px;height:7px;transform:rotate(45deg);
+  border-block-end:1.5px solid var(--ink2);border-inline-end:1.5px solid var(--ink2);
+  margin-inline:4px 2px;align-self:center
+}
+.hs-trends .st-check[open]>summary::after {transform:rotate(225deg)}
+.hs-trends .st-check>summary b {flex:none;font-weight:660}
+.hs-trends .st-check>summary span {flex:1;color:var(--st-accent);min-width:0}
+.hs-trends .st-check:where([data-level=bad],[data-level=warn])>summary span {font-weight:620}
+.hs-trends .st-capacity, .hs-trends .st-advice {
+  margin:0 13px 8px;line-height:1.65
+}
+.hs-trends .st-advice {margin:8px 13px 0}
+.hs-trends .st-advice:empty,.hs-trends .st-capacity:empty {display:none}
+.hs-trends .st-observations {
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;
+  background:var(--line);border-radius:var(--r-s,8px);
+  overflow:hidden;margin:0 12px
+}
+.hs-trends .st-observations>div {
+  display:flex;flex-direction:column;gap:3px;padding:9px 12px;background:var(--surface)
+}
+.hs-trends .st-observations b {font-weight:600}
+.hs-trends .st-observations span,.hs-trends .st-rule {font-size:var(--t-xs,12px);color:var(--ink2)}
+.hs-trends .st-observations [data-state=rising] span {color:var(--warn);font-weight:620}
+.hs-trends .st-rule {padding:0 13px 4px}
+.hs-trends .st-rule summary {padding-block:8px}
+.hs-trends .st-rule p {margin:0 0 7px;line-height:1.65}
+.st-attention:focus-visible,.hs-trends .st-check summary:focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
 @media (max-width:780px) {
+  .hs-trends .st-check {margin-inline:13px}
   .hs-trends .st-body {grid-template-columns:minmax(0,1fr)}
   .hs-trends .st-console {border-left:0;border-top:1px solid var(--line);margin-top:14px;padding-top:13px}
   .hs-trends .st-head,.hs-trends .st-foot,.hs-trends .st-service,.hs-trends .st-notice {padding-inline:13px}
   .hs-trends .st-head {row-gap:10px}
   .hs-trends .st-tabs button {min-height:36px}
+}
+@media (max-width:560px) {
+  .hs-trends .st-observations {grid-template-columns:minmax(0,1fr)}
+  .hs-trends .st-observations>div {gap:1px;padding:8px 10px}
+  .hs-trends .st-check>summary {gap:7px;padding:11px 10px;min-height:44px}
+  .hs-trends .st-rule summary {padding-block:10px}
 }
 @media (max-width:430px) {
   .hs-trends .st-head .st-tabs {width:100%}

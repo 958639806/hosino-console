@@ -14,13 +14,18 @@ function equivalent(estimate) {
     ? a === b ? money(a) : money(a) + " – " + money(b)
     : null;
 }
-function toolText(summary) {
-  if (!count(summary?.count) || !summary.count) return [null, ""];
+function toolText(summary, scope) {
+  if (scope==="turn" && summary?.count===0 && summary.timed===0 && summary.failed===0 &&
+      summary.voice===false && summary.ms==null) return ["本段历史未见调用", ""];
+  if (!count(summary?.count) || !summary.count)
+    return [null, scope==="turn" ? "缺少可核对的调用记录。" : "无法唯一关联触发消息，不能统计整轮工具。"];
   const {timed, failed, ms, count:n} = summary;
   const details = [];
   if (count(timed) && timed > 0 && duration(ms)) details.push(`${timed}/${n} 次有起止记录，重叠时段只算一次`);
   if (count(failed) && failed > 0) details.push(`${failed} 次报错`);
-  return [`${n} 次 · ${timed && duration(ms) ? "约 " + duration(ms) : "用时未知"}`, details.join("，")];
+  const paired = count(timed) && timed>0 && duration(ms);
+  if (!paired) details.unshift("未匹配到成对的调用和结束时间");
+  return [`${n} 次 · ${paired ? "约 " + duration(ms) : "未计时"}`, details.join("，")];
 }
 function preflightTime(phases) {
   const {preflightMs:ms,queueMs} = phases;
@@ -51,8 +56,25 @@ function deliveryText(delivery,receivedAt) {
   const send = d.status==="qq_send_log" && d.scope==="turn" ? duration(d.firstSendMs) : null;
   return [scope + "发送已确认", [what, clock(d.at), elapsed, send && "首次成功发送用时 " + send].filter(Boolean).join(" · ")];
 }
-function stage(label, value, note = "") {
-  return `<li class="rt-stage${value ? "" : " rt-missing"}"><span>${escape(label)}</span><b>${escape(value || "未知")}</b>${note ? `<small>${escape(note)}</small>` : ""}</li>`;
+// A platform confirmation and the plugin's first text are different events.
+// Only subtract if both belong to this turn and share a verified origin.
+function waitForConfirmation(result) {
+  const p=result.phases || {}, d=result.delivery || {}, h=result.hostTiming;
+  const first=p.firstTextMs, end=d.afterMs, journal=d.afterMsSource==="journal";
+  // A file-only partial, a different ingress clock, or an SDK send log
+  // does not establish both ends of this platform-receipt interval.
+  if (result.scope!=="turn" || d.status!=="receipt" || !["turn","reply"].includes(d.scope) ||
+      h?.version!==1 || h.state!=="matched" || h.firstTextSource==="file-only" ||
+      !validTime(p.receivedAt) || !validTime(d.at) || h.receivedAt!==p.receivedAt ||
+      !count(first) || !count(end) || !duration(end) || h.firstTextMs!==first ||
+      end<first || d.at-p.receivedAt!==end || (d.afterMsSource!=null && !journal) ||
+      !count(h.beforeAgentMs) || !count(h.agentToFirstTextMs) ||
+      h.beforeAgentMs+h.agentToFirstTextMs!==first ||
+      (journal ? end>180000 : !["ready","partial"].includes(result.logStatus))) return "";
+  return "首段后又等" + (journal?"约 ":" ") + duration(end-first) + " 到平台确认。";
+}
+function stage(label, value, note = "", fallback="未知", extra="") {
+  return `<li class="rt-stage${value ? "" : " rt-missing"}"><span>${escape(label)}</span><b>${escape(value || fallback)}</b>${note ? `<small>${escape(note)}</small>` : ""}${extra ? `<small class="rt-confirm-wait">${escape(extra)}</small>` : ""}</li>`;
 }
 const notes = {
   missing:"找不到 QQ 日志，仍会单独核对投递回执。",
@@ -65,10 +87,14 @@ function tokenCost(result) {
   const date = price && /^\d{4}-\d\d-\d\d$/.test(result.estimate?.priceDate) ? "（" + result.estimate.priceDate + "）" : "";
   const tokens = [["输入",u.input ?? u.inputInclusive],["输出",u.output ?? u.outputInclusive],["读缓存",u.cacheRead],["写缓存",u.cacheWrite]];
   const sum = count(u.totalTokens) ? number(u.totalTokens) + " token" : "总量未记录";
-  const estimateNote = price ? "按内置 API 价表" + date + "估算美元金额。" : "用量明细或对应单价不足，无法估价。";
+  const complete=[u.input,u.output,u.cacheRead,u.cacheWrite].every(count);
+  const estimateNote = price ? "按内置 API 价表" + date + "折算美元金额。" :
+    !complete ? "缺少可拆分的用量明细，无法估价。" :
+    !count(u.totalTokens) || !u.totalTokens || u.totalTokens!==u.input+u.output+u.cacheRead+u.cacheWrite
+      ? "用量总数缺失、为零或与明细不符，无法估价。" : "没有可核对的模型单价或估值。";
   return `<section class="rt-usage"><h3>本条模型用量 <b>${sum}</b></h3>
     <dl class="rt-counts">${tokens.map(([k,n]) => `<div><dt>${k}</dt><dd>${number(n)}</dd></div>`).join("")}</dl>
-    <dl class="rt-price"><div><dt>估算价格</dt><dd>${price || "未知"}</dd></div><div><dt>实际扣费</dt><dd>未知 · 无账单凭据</dd></div></dl>
+    <dl class="rt-price"><div><dt>API 等价估值</dt><dd>${price || "暂无法估价"}</dd></div><div><dt>实际扣费</dt><dd>未知 · 无逐条账单</dd></div></dl>
     <p>${u.derived === true ? "总量由四项相加。" : ""}${count(u.inputInclusive) ? "输入可能已含缓存。" : ""}${estimateNote}仅计本条模型调用，不含其他步骤和语音费。${u.totalTokens === 0 ? "记录为 0 也无法确认免费。" : ""}</p></section>`;
 }
 
@@ -128,7 +154,7 @@ function preclockDetail(c) {
     <p>从准备消息来源到核对定时权限。各项按先后排列，条长表示占这段准备的比例。${partial?"运行环境与许可未单独记录。":""}</p>`,false,hint);
 }
 function extraTimings(h) {
-  const m=h.mailbox, f=h.historyFast, missing=[], conflicts=[];
+  const m=h.mailbox, f=h.historyFast, gaps=[];
   const validQueue=!h.mailboxInvalid && precise(m?.waitMs) && precise(m.heldMs) && precise(m.otherMs) &&
     m.heldMs<=m.waitMs && m.otherMs<=m.waitMs && Math.abs(m.heldMs+m.otherMs-m.waitMs)<=1;
   const queue=validQueue ? hostDetail("mailbox","同群等待",precise(m.waitMs),`
@@ -141,17 +167,17 @@ function extraTimings(h) {
     ? hostDetail("history-fast","历史准备",precise(f.ms),`<dl>
         ${hostRow("冷路径",f.cold?"采用":"未采用")}${hostRow("热路径",f.hot?"采用":"未采用")}
       </dl><p>历史准备单独采样，无法用它推断原生交接时首次读取历史的耗时。</p>`) : "";
-  for (const [key,label,present] of [
-    ["mailbox","同群等待",queue],["preclock","启动前准备",startup],
-    ["handoff","原生请求交接准备",!h.handoffInvalid && precise(h.handoff?.ms)],
-    ["historyFast","历史准备",history]
+  for (const [key,label,present,reason] of [
+    ["mailbox","同群等待",queue,"仅记录等待达到 250 毫秒的样本，本轮未采到。"],
+    ["preclock","启动前准备",startup,"22 项明细只在部分路径限量采样，本轮未匹配。"],
+    ["handoff","原生请求交接准备",!h.handoffInvalid && precise(h.handoff?.ms),"仅在准备较慢时记录，本轮未见慢日志。"],
+    ["historyFast","历史准备",history,null]
   ]) {
     if (present) continue;
-    if (h[key+"Invalid"] || h[key]!=null) conflicts.push(label);
-    else if (key!=="historyFast") missing.push(label);
+    const invalid=h[key+"Invalid"] || h[key]!=null;
+    if (invalid || reason) gaps.push(`<p class="rt-reason${invalid?" rt-conflict":""}"><strong>${label}</strong><span>${invalid?"记录不完整或有冲突，无法核对。":reason}</span></p>`);
   }
-  const note=(conflicts.length ? `<p class="rt-conflict">${conflicts.join("、")}记录不完整或有冲突，无法核对。</p>` : "")+
-    (missing.length ? `<p>本轮未采到${missing.join("、")}。</p>` : "");
+  const note=gaps.join("");
   return {queue,startup,history,note};
 }
 const fileOnlyFirst = h => h?.firstTextSource==="file-only" && h.firstTextMs==null;
@@ -172,7 +198,9 @@ function firstTextSteps(h,fileOnly) {
     <p>仅在准备较慢时记录。交接后仍有客户端处理、上游响应和插件等待，不能全部算作模型生成。</p>`,r?.state!=="matched" && r?.state!=="partial") : "";
   if (!r) return ready;
   if (r.state!=="matched" && r.state!=="partial") {
-    return `<div class="rt-unmeasured"><span>主任务启动 → 上游首字</span><b>${r.state==="missing"?"未采到":"无法核对"}</b></div>`+ready;
+    const reason=r.state==="missing" ? "中继仅限量采样，本轮没有匹配的首字样本。" :
+      "中继记录的来源或时序无法与本轮核对。";
+    return `<div class="rt-unmeasured"><span>主任务启动 → 上游首字</span><b>${r.state==="missing"?"未采到":"无法核对"}</b><small>${reason}</small></div>`+ready;
   }
   const full=r.state==="matched" && !!precise(r.relayToTextMs);
   const anchored=r.clock==="aligned" && !!precise(r.agentToRelayMs);
@@ -245,7 +273,7 @@ function hostSteps(h) {
         ${hostRow("策略处理",precise(a.policyMs))}
         ${hostRow("视觉能力判断",precise(a.visionMs))}
       </dl><p>这些步骤发生在主任务启动前，已包含在启动前的等待里。</p>`)
-    : `<div class="rt-unmeasured"><span>运行准备</span><b>${h.setupInvalid?"记录不完整":"未采到"}</b></div>`;
+    : `<div class="rt-unmeasured"><span>运行准备</span><b>${h.setupInvalid?"记录不完整":"未采到"}</b><small>${h.setupInvalid?"准备记录有缺项或冲突，无法核对。":"模块加载、目录查询等只做限量采样。"}</small></div>`;
   const modes=[["runtime-tools","运行时工具"],["registered-tools","注册工具"]];
   const available=modes.flatMap(([key,label])=>{
     const seen=Array.isArray(h.builds)?h.builds.filter(x=>x?.phase===key):[];
@@ -258,7 +286,7 @@ function hostSteps(h) {
       ${hostRow("其中，节点别名",item.aliasCalled===false?"未调用":precise(item.aliasMs),true)}
       </dl><p>节点别名的耗时包含在命令行工具准备中。分项只覆盖部分构建过程。</p>`)];
   });
-  const builds=available.join("") || `<div class="rt-unmeasured"><span>动态工具构建</span><b>${h.buildsInvalid?"记录不完整":"未采到慢日志"}</b></div>`;
+  const builds=available.join("") || `<div class="rt-unmeasured"><span>动态工具构建</span><b>${h.buildsInvalid?"记录不完整":"未采到慢日志"}</b><small>${h.buildsInvalid?"构建记录缺项或相互冲突。":"只在构建较慢时记录明细，和实际调用工具分开计时。"}</small></div>`;
   return `<li class="rt-host">
     <div class="rt-host-title"><b>首段文字前</b><span>${firstLabel}</span></div>
     ${split?`<svg class="rt-split" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true"><rect width="${p}" height="4"/><rect x="${p}" width="${100-p}" height="4"/></svg>`:""}
@@ -268,7 +296,7 @@ function hostSteps(h) {
     </dl>
     ${extra.queue}${extra.startup}${firstTextSteps(h,fileOnly)}${extra.history}${preparation}${builds}
     ${extra.note}
-    <p>QQ 首段是插件收到的局部回复，发送时间另看回执。首字与准备阶段限量采样，工具构建只在慢日志中细分。${available.length>1?"两次构建分别记录。":""}各段有重叠，明细不重复加到总用时。</p>
+    <p>QQ 首段是插件收到的局部回复，发送时间另看回执。${available.length>1?"两次构建分别记录。":""}各段有重叠，明细不重复加到总用时。</p>
   </li>`;
 }
 
@@ -282,9 +310,11 @@ export function renderReplyTrace(result) {
   const interval = duration(result.intervalMs);
   const when = clock(result.at);
   const [delivery, detail] = deliveryText(result.delivery,p.receivedAt);
-  const [tools, toolNote] = toolText(result.tools);
+  const [tools, toolNote] = toolText(result.tools,result.scope);
+  const preflight=preflightTime(p), first=duration(p.firstTextMs);
+  const token=duration(p.firstTokenMs), modelTime=duration(p.modelMs), voice=duration(p.ttsMs);
   const warning = mirror ? "这是一条投递记录，无法据此确定模型和用量。" :
-    result.scope === "message" ? "无法唯一关联触发消息。这里只显示本条记录，其他阶段保留未知。" :
+    result.scope === "message" ? "无法唯一关联触发消息，只能核对这条回复自身的记录。" :
     result.hostTiming?.state==="matched" && !fileOnlyFirst(result.hostTiming) && ["stale","partial","missing"].includes(result.logStatus)
       ? "网关文件日志不完整。首段文字前的计时已单独核对系统日志。"
       : notes[result.logStatus] || "";
@@ -295,18 +325,18 @@ export function renderReplyTrace(result) {
     ${warning ? `<p class="rt-notice">${warning}</p>` : ""}
     <ol class="rt-list" aria-label="回复过程记录">
       ${mirror ? "" : [
-        stage("收到 QQ 消息", clock(p.receivedAt)),
-        stage("预检排队", preflightTime(p)),
+        stage("收到 QQ 消息", clock(p.receivedAt), clock(p.receivedAt)?"":"没有可核对的同轮收件时刻。","未记录"),
+        stage("预检排队", preflight, preflight?"":"未取得一致的 SDK 预检记录，和同群等待分开计时。"),
         result.scope==="turn" ? hostSteps(result.hostTiming) : "",
-        stage("模型首 token", duration(p.firstTokenMs)),
-        stage("首段文字", duration(p.firstTextMs), duration(p.firstTextMs) ? "从收到消息起算，可能包含多个 token。" : ""),
-        stage("模型用时", duration(p.modelMs)),
-        stage("工具调用", tools, toolNote),
-        stage("语音合成", duration(p.ttsMs), !duration(p.ttsMs) && result.tools?.voice ? "有语音工具记录，未单独记录合成时长。" : "")
+        stage("模型首 token",token,token?"":"本条缺少独立的首 token 计时，无法从首段文字推算。"),
+        stage("首段文字",first,first?"从收到消息起算，可能包含多个 token。":"没有可核对的 QQ 首段文字计时。","未采到"),
+        stage("模型用时",modelTime,modelTime?"":"本条缺少模型单次耗时，整轮用时还可能包含排队等步骤。","未记录"),
+        stage("工具调用",tools,toolNote,"无法核对"),
+        stage("语音合成",voice,voice?"":result.tools?.voice===true?"有语音工具记录，未单独记录合成时长。":"缺少合成计时，无法判断是否生成了语音。","未记录")
       ].join("")}
-      ${stage("QQ 发送", delivery, detail)}
+      ${stage("QQ 发送",delivery,detail,"未知",waitForConfirmation(result))}
     </ol>
-    <p class="rt-method">${mirror ? "发送确认不能证明对方已读。" : "各阶段可能重叠。缺少证据时标为未知。发送确认不代表已读。"}</p>
+    <p class="rt-method">${mirror ? "发送确认不能证明对方已读。" : "各阶段可能重叠。发送确认不代表已读。"}</p>
     ${mirror ? "" : tokenCost(result)}`;
 }
 
@@ -322,6 +352,8 @@ export function showReplyTrace({sheet, rawReq, key, m}) {
     panel.querySelector("[data-rt-close]").onclick = () => close();
     const expanded = new Map();
     const replace = html => {
+      const focused=body.ownerDocument.activeElement;
+      const part=focused?.matches?.("summary") && body.contains(focused) ? focused.parentElement?.dataset.rtPart : null;
       for (const section of body.querySelectorAll("details[data-rt-part]")) {
         expanded.set(section.dataset.rtPart, section.hasAttribute("open"));
       }
@@ -329,6 +361,7 @@ export function showReplyTrace({sheet, rawReq, key, m}) {
       for (const section of body.querySelectorAll("details[data-rt-part]")) {
         const id = section.dataset.rtPart;
         if (expanded.has(id)) section.toggleAttribute("open", expanded.get(id));
+        if (part && id===part) section.querySelector("summary")?.focus({preventScroll:true});
       }
     };
     const host = panel.closest?.('[data-sheet="reply-trace"]');

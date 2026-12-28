@@ -28,6 +28,13 @@ import { checkModelProbe, probeAuditLabel } from "./model-probe.mjs";
 import { registerFiveFeatureRoutes, makeSameOrigin, profileRef } from "./five-features.mjs"; // HOSINO-CONSOLE-5FEATURES v2
 const sameOrigin = makeSameOrigin();
 import { makeOpenAIApiUsage } from "./openai-api-usage.mjs"; // HOSINO-OPENAI-API-USAGE v1
+import { createReplyPerformance } from "./reply-performance.mjs";
+import { createQqWhy } from "./qq-why.mjs";
+import { groupAliasFor } from "./qq-why-journal.mjs";
+import { createPromiseBook } from "./promise-book.mjs";
+import { createSettingsHealth } from "./settings-health.mjs";
+import { createSocialStore } from "./social-store.mjs";
+import { createPersonaCompare } from "./persona-compare.mjs";
 import { createPersonaEvidence } from "./persona-evidence.mjs";
 import { readGatewayStart as readPersonaGatewayStart } from "./service-trends.mjs";
 import { makePersonaRuntime, personaPluginStatus } from "./persona-runtime.mjs"; // HOSINO-PERSONA-RUNTIME v1
@@ -205,7 +212,7 @@ function formatHistory(raw, sess, view, key = raw.sessionKey || sess?.key) {
   const qq = /:qqbot:/i.test(key) || [sess?.deliveryContext?.channel, sess?.delivery?.context?.channel, sess?.channel, sess?.lastChannel]
     .some(c => typeof c === "string" && c.toLowerCase() === "qqbot");
   const log = qq ? sendOkIds() : null;
-  const { out, trigs, deliveryMeta, inputs } = view;
+  const { out, trigs, deliveryMeta, inputs, sourceRows } = view;
   // inputs already counts genuine inbound turns before paging. Gateway IDs
   // occupy a separate namespace and can also repeat on omitted tool rows.
   const duplicates = new Set();
@@ -223,7 +230,9 @@ function formatHistory(raw, sess, view, key = raw.sessionKey || sess?.key) {
   // 投递判定
   const turns = new Map(); for (const e of out) if (e.role === "assistant") { (turns.get(e.turnId) || turns.set(e.turnId, []).get(e.turnId)).push(e); }
   const trigOf = trigs;
-  const silentTurns = new Set(); for (const e of out) if (e.tools?.some(t => /stay_silent$/.test(t.name || ""))) silentTurns.add(e.turnId);
+  // A requested tool can be refused. Never treat a plan as proof of a silent delivery.
+  const silencePlan = new Set();
+  for (const e of out) if (e.tools?.some(t => /(?:^|__)stay_silent$/.test(t.name || ""))) silencePlan.add(e.turnId);
   for (const [tid, list] of turns) {
     const trig = trigOf.get(tid); const tr = trig?.__openclaw?.transport; const runId = tr?.messageId;
     const trigText = typeof trig?.content === "string" ? trig.content : "";
@@ -239,15 +248,21 @@ function formatHistory(raw, sess, view, key = raw.sessionKey || sess?.key) {
       }
       if (e.model === "delivery-mirror") { /not confirmed/i.test(t) ? set("unknown", "mirror-unconfirmed", "low") : set("sent", "delivery-mirror", "high"); continue; }
       if (!qq) { set("silent", "no-channel", "high"); continue; }
-      if (/^(NO_REPLY|HEARTBEAT_OK|No response requested\.?)$/i.test(t)) { set("silent", "silent-token", "high"); continue; }
-      if (silentTurns.has(tid)) { set("silent", "stay_silent", "high"); continue; }
+      if (traceSilenceToken(t)) {
+        const code = log.lookup(trig, key, sess, deliveryMeta?.get(e));
+        if (code === "sent" || code === "conflict" || !traceSilenceMarker(sourceRows?.get(e) || e)) {
+          e.turnConflict=true;
+          set("unknown", "uncertain-silence", "low");
+        } else set("silent", "silent-token", "high");
+        continue;
+      }
       if (!tr || trig.role !== "user") { /^Cache keepalive only/.test(trigText) ? set("silent", "keepalive", "high") : set("unknown", "non-channel-trigger", "low"); continue; }
       if (e !== final) { set("unknown", "intermediate-text", "low"); continue; }
       const replyMeta = deliveryMeta.get(e);
       const evidence = log.lookup(trig, key, sess, replyMeta);
       if (evidence === "conflict") e.turnConflict = true;
       if (evidence === "sent" && texts.length === 1) { set("sent", "qq-send-ok", "high"); continue; }
-      if (evidence || texts.length !== 1) { set("unknown", "no-send-ok-log", "low"); continue; }
+      if (evidence || texts.length !== 1 || silencePlan.has(tid)) { set("unknown", "no-send-ok-log", "low"); continue; }
       set("sent", "final-reply-inferred", "medium");
     }
   }
@@ -1054,6 +1069,18 @@ const traceModel = value => {
   return id && /^[a-z0-9][a-z0-9_.:/+-]{0,159}$/i.test(id) && !/^(?:sk-|gh[pousr]_|github_pat_)/i.test(id)
     && redactText(id) === id ? id : null;
 };
+const traceSilenceToken = text => /^(NO_REPLY|HEARTBEAT_OK|No response requested\.?)$/i.test(text);
+function traceSilenceMarker(row) {
+  if (!row || row.__openclaw?.truncated || row.truncated || row.isError || row.is_error ||
+      ["aborted","cancelled","canceled","length","content_filter","error"].includes(row.stopReason)) return false;
+  const media = b => [b?.mediaUrl,b?.mediaUrls,b?.attachments].some(x=>Array.isArray(x) ? x.length : x!=null && x!=="");
+  if (media(row)) return false;
+  if (typeof row.content === "string") return traceSilenceToken(row.content.trim());
+  const blocks = traceBlocks(row), texts = blocks.filter(b=>b?.type==="text");
+  return texts.length===1 && typeof texts[0].text==="string" && traceSilenceToken(texts[0].text.trim()) &&
+    blocks.every(b=>!media(b) && !b?.truncated && !b?.__openclaw?.truncated && !b?.isError && !b?.is_error &&
+      (b===texts[0] || b?.type==="thinking"));
+}
 function tracePrice(row, usage, provider, model) {
   // Use the bundled API comparison rates only. A transcript cost, a zero
   // counter or a subscription cannot establish a charge for this reply.
@@ -1152,7 +1179,7 @@ function journalReceiptDelay(host, confirmed, fileAt, fileFirst, measured) {
   return delay;
 }
 
-async function replyTrace(raw, key, id, at, refresh = false) {
+async function replyTrace(raw, key, id, at, refresh = false, onTrace = null) {
   const missing = {schema:1, status:"not_found"};
   if (!Array.isArray(raw?.messages) || (raw.sessionKey != null && raw.sessionKey !== key)) return missing;
   const rows = raw.messages.slice(-1000);
@@ -1181,9 +1208,7 @@ async function replyTrace(raw, key, id, at, refresh = false) {
     return result;
   }
   if (!turn) return result;
-  const silent = /^(NO_REPLY|HEARTBEAT_OK|No response requested\.?)$/i.test(textOf(row).trim()) ||
-    turn.rows.some(step => step?.role === "assistant" &&
-      traceBlocks(step).some(tool => isToolBlock(tool) && /(?:^|__)stay_silent$/.test(tool.name)));
+  const silent = traceSilenceMarker(row);
   if (silent) result.delivery.status = "silent";
   if (!traceId(turn.inbound) || turn.trigger.role !== "user") {
     if (!silent && !/:qqbot:/i.test(key) && !turn.trigger.__openclaw?.transport) result.delivery.status = "no_qq_source";
@@ -1213,10 +1238,16 @@ async function replyTrace(raw, key, id, at, refresh = false) {
       result.phases.firstTextMs ??= traceMs(timing.hostTiming.firstTextMs);
     }
   }
+  const observed = () => onTrace?.({key, id, inbound:turn.inbound, result, sourceRun:turn.trigger.__openclaw?.runId,
+    replyRun:row.__openclaw?.runId, triggerAt:turn.trigger.timestamp});
   const confirmed = traceStamp(timing?.firstDeliveryAt), scope = timing?.deliveryScope;
   if (confirmed && ["reply","turn"].includes(scope) &&
       (timing.deliverySource === "receipt" || (logs && timing.deliverySource === "qq_send_log"))) {
-    if (silent) { result.delivery.status = "conflict"; return result; }
+    if (silent || traceSilenceToken(textOf(row).trim())) {
+      result.delivery.status = "conflict";
+      observed();
+      return result;
+    }
     result.delivery = {status:timing.deliverySource, scope, at:confirmed,
       afterMs:logs ? traceMs(phase.deliveredMs) : null,
       ...(logs && timing.deliverySource==="qq_send_log" && traceMs(phase.firstSendMs)!=null ?
@@ -1228,6 +1259,7 @@ async function replyTrace(raw, key, id, at, refresh = false) {
       if (d.afterMs != null && fileReceivedAt == null) d.afterMsSource = "journal";
     }
   }
+  observed();
   return result;
 }
 // End single-reply projection.
@@ -1441,6 +1473,8 @@ const R = {
     // every read. A receipt can arrive while chat.history itself is still cached.
     const h = formatHistory(raw, sess, view, key);
     const page = view.expose((messages, window) => chatAttIdx.merge(key, messages, window));
+    if (group) try { replyPerformance.observePage({ key, page, view, session: sess, raw }, sid); }
+    catch { /* The history endpoint stays available when statistics cannot be derived. */ }
     if (sess && (!raw.sessionKey || raw.sessionKey === key)) for (const m of page) {
       const ref = qqAvatars.sender(sess, m);
       if (ref) m.qqAvatarRef = ref;
@@ -1458,11 +1492,13 @@ const R = {
     if (!sid) throw httpErr(401, "请先登录");
     const flags = u.searchParams.getAll("refresh");
     const refresh = flags.length === 1 && flags[0] === "1";
-    const result = await replyTrace(await readHistory(key, req), key, id, at, refresh);
+    let observed;
+    const result = await replyTrace(await readHistory(key, req), key, id, at, refresh, data => { observed = data; });
     if (authed(req) !== sid) {
       historyWindows.logout(sid);
       throw httpErr(401, "登录状态已变化，请重新登录");
     }
+    if (observed) try { replyPerformance.observe(observed, sid); } catch { /* Optional summary must not block reply details. */ }
     return result;
   },
   "GET /api/qq/reply-timing": async (u, b, req) => {
@@ -3061,7 +3097,7 @@ const conversationLab = createConversationLab({
   }),
 });
 // Use the intersection of live group sessions and groups supported by this gateway process.
-const personaEvidence = createPersonaEvidence({
+const personaInputs = {
   dir: FUN_DIR,
   gatewayStart: () => readPersonaGatewayStart(GW, gwHello?.server?.pid),
   listGroups: async force => {
@@ -3074,7 +3110,8 @@ const personaEvidence = createPersonaEvidence({
       return [{ key: "group:" + match[1].toLowerCase(), name: aliasFor(row.key) || row.groupSubject || row.displayName }];
     });
   }
-});
+};
+const personaEvidence = createPersonaEvidence(personaInputs);
 function hlMerge(stored, inP) {
   if (!inP || typeof inP !== "object" || Array.isArray(inP)) throw httpErr(400, "需要 params 对象");
   const s = { ...stored };
@@ -3160,7 +3197,7 @@ Object.assign(R, {
     const out={};
     try{
       const room=nook.get();
-      out.room={outfit:room.outfit,period:room.period,lamp:room.lamp,sleeping:room.sleeping};
+      out.room={outfit:room.outfit,period:room.period,lamp:room.lamp,sleeping:room.sleeping,garden:room.garden};
       out.visits=room.stats?.visits;
       if(Array.isArray(room.diary))out.diaries=room.diary.length;
     }catch{}
@@ -3589,6 +3626,110 @@ const weeklyLetters = createWeeklyLetters({
   file: path.join(DATA, "nook-letters.json"), diary: () => nook.get().diary, opinions: () => opinions.view(),
   photos: async req => (await companion.handle({ method: "GET", headers: req.headers }, { pathname: "/api/companion/album" })).items,
 });
+// These features share the owner session. Keep samples and transient prompts out of access logs.
+async function performanceGroups() {
+  const list=await cached("hist-sess",30000,()=>call("sessions.list",{limit:500},3500));
+  if (!Array.isArray(list?.sessions)) throw httpErr(503,"无法确认可查看的群，请稍后重试。");
+  return list.sessions.flatMap(row=>{
+    if (typeof row?.key!=="string" || !/^agent:main:qqbot:(?:default:)?group:[a-f0-9]{32}$/i.test(row.key) ||
+        row.archived || qqHistoryScope(row.key,row)!=="group") return [];
+    const types=[row.chatType,row.origin?.chatType,row.deliveryContext?.chatType,row.delivery?.context?.chatType];
+    if(types.some(kind=>kind!=null && !/^(?:group|groupchat)$/i.test(kind))) return [];
+    const accounts=[row.accountId,row.lastAccountId,row.origin?.accountId,row.deliveryContext?.accountId,row.delivery?.context?.accountId];
+    if (accounts.some(id=>id!=null && id!=="default"))return [];
+    return [{key:row.key,label:aliasFor(row.key)||row.groupSubject||row.displayName}];
+  });
+}
+const replyPerformance = createReplyPerformance({
+  logs:consoleLogs, cleanModel:traceModel, groups:performanceGroups
+});
+const qqWhy = createQqWhy({
+  gatewayUrl:GW, logs:consoleLogs, audit:params=>call("audit.list",params,2600), qqReplyTiming, groupAliasFor
+});
+const promiseBook = createPromiseBook({
+  file:path.join(DATA,"nook-promises.json"),
+  assertCurrent:(req,write)=>{
+    if(!authed(req)) throw httpErr(401,"请重新登录。");
+    if(write) quietGuard("nook.promises");
+  }
+});
+const socialStore = createSocialStore({...personaInputs, aliases:loadAliases});
+const settingsHealth = createSettingsHealth({
+  routes:R, dir:FUN_DIR, gatewayStart:personaInputs.gatewayStart, gatewayUrl:GW,
+  gatewayPid:()=>gwHello?.server?.pid, stickerDir:STICKER_DIR, social:()=>socialStore.summary(),
+  counters:()=>personaRuntime()._state().c
+});
+const personaCompare = createPersonaCompare({
+  dir:FUN_DIR, human:()=>hlEffective(hlStored()), owner:authed, quietGuard, phoneBusy:()=>companion.busy()
+});
+
+function ownerOperation(action) {
+  return async (u,b,req) => {
+    const sid=authed(req);
+    if(!sid) throw httpErr(401,"请重新登录。");
+    const check = () => {
+      if (authed(req)!==sid) {
+        historyWindows.logout(sid);
+        replyPerformance.logout?.(sid);
+        qqWhy.logout?.(sid);
+        throw httpErr(401,"登录状态已变化，请重新登录。");
+      }
+    };
+    try {
+      const data=await action(u,b,req,sid,check);
+      check();
+      return data;
+    } catch(error) {
+      check();
+      const code=error?.http ?? error?.status;
+      // Only return controlled application failures, never raw filesystem or gateway errors.
+      if(Number.isInteger(code) && code>=400 && code<=599) {
+        const issue=httpErr(code,operationText(error.message || "操作未完成"));
+        if (typeof error.code==="string" && /^[a-z][a-z0-9_]{0,63}$/i.test(error.code)) issue.code=error.code;
+        if (error.code==="quiet_window") issue.body=error.body;
+        throw issue;
+      }
+      throw httpErr(503,"这部分暂时不可用，请稍后重试。");
+    }
+  };
+}
+
+Object.assign(R,{
+  "GET /api/qq/performance":ownerOperation((u,b,req,sid)=>replyPerformance.read(u.searchParams,sid)),
+  "GET /api/qq/why":ownerOperation(async(u,b,req,sid,check)=>{
+    const q=u.searchParams, key=q.get("key"), id=q.get("id"), at=q.get("at");
+    if (["key","id","at"].some(n=>q.getAll(n).length!==1) ||
+        !/^agent:main:qqbot:(?:default:)?group:[a-f0-9]{32}$/i.test(key) ||
+        !traceId(id) || !/^\d{13}$/.test(at)) throw httpErr(400,"请从 QQ 群聊中选择一条收到的消息。");
+    const refresh=q.getAll("refresh");
+    if(refresh.length>1 || (refresh.length && refresh[0]!=="1")) throw httpErr(400,"刷新参数无效。");
+    const raw=await readHistory(key,req);
+    check();
+    if (raw?.sessionKey && raw.sessionKey!==key) throw httpErr(404,"会话记录不匹配。");
+    let session;
+    try {
+      const list=await cached("hist-sess",30000,()=>call("sessions.list",{limit:500}));
+      session=list?.sessions?.find(x=>x.key===key);
+    } catch {}
+    check();
+    if (session?.sessionId && raw?.sessionId && session.sessionId!==raw.sessionId) throw httpErr(404,"会话记录已切换，请刷新。");
+    return qqWhy({sessionKey:key,messageId:id,at,raw,session,sid,refresh:refresh.length===1});
+  }),
+  "GET /api/settings/health":ownerOperation(()=>settingsHealth.view()),
+  "GET /api/nook/promises":ownerOperation((u,b,req)=>promiseBook.get(req,u.searchParams)),
+  "POST /api/nook/promises":ownerOperation(W("nook.promises","nook",(b,u,req)=>promiseBook.change(req,b),{confirm:true})),
+  "GET /api/fun/social":ownerOperation(()=>socialStore.view()),
+  "POST /api/fun/social":ownerOperation(W("fun.social.set","social",(b,u,req)=>{
+    const sid=authed(req);
+    if(!sid) throw httpErr(401,"请重新登录。");
+    return socialStore.change(b,()=>{
+      if (authed(req)!==sid) throw httpErr(401,"登录已失效，未保存设置。");
+      quietGuard("fun.social.set");
+    });
+  },{confirm:true})),
+  "POST /api/fun/persona-compare":ownerOperation((u,b,req)=>personaCompare.compare(b,req)),
+  "POST /api/fun/persona-compare/cancel":ownerOperation((u,b,req)=>personaCompare.cancel(b,req))
+});
 const webServer = http.createServer(async (req, res) => {
   try {
     let u; try { u = new URL(req.url, "http://x"); } catch { return send(res, 400, { error: "请求地址无效" }); }
@@ -3615,13 +3756,16 @@ const webServer = http.createServer(async (req, res) => {
         clearTimeout(timer); loginPending.delete(ip);
       }
     }
-    if (u.pathname === "/api/logout") { const s = cookieSid(req); if (s) { sessions.delete(s); historyWindows.logout(s); companion.logout(s); modelAuth.closeOwner(s); } return send(res, 200, { ok: true }, { "set-cookie": "hs_sid=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0" }); }
+    if (u.pathname === "/api/logout") { const s = cookieSid(req); if (s) { sessions.delete(s); historyWindows.logout(s); replyPerformance.logout?.(s); qqWhy.logout?.(s); personaCompare.logout(s); companion.logout(s); modelAuth.closeOwner(s); } return send(res, 200, { ok: true }, { "set-cookie": "hs_sid=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0" }); }
     if (u.pathname === "/api/me") { const a = !!authed(req); return send(res, 200, { authed: a, isOwner: a }); } // 单密码登录：登录即主人
     if (u.pathname.startsWith("/api/cli/") && !authed(req)) return send(res, 403, { error: "仅主人可用", code: "forbidden" });
     if (u.pathname.startsWith("/api/")) {
       if (!authed(req)) return send(res, 401, { error: "请先登录" });
       if (u.pathname.startsWith("/api/companion/")) {
-        const result = await companion.handle(req, u, req.method === "POST" ? await body(req) : null);
+        const payload = req.method === "POST" ? await body(req) : null;
+        const run = () => companion.handle(req, u, payload);
+        const result = u.pathname === "/api/companion/ticket" && req.method === "POST"
+          ? await personaCompare.withTicket(run) : await run();
         if (result?.__raw) {
           const { buf, type } = result.__raw;
           res.writeHead(200, { "content-type": type, "content-length": buf.length, "cache-control": "private, no-store",

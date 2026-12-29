@@ -331,3 +331,25 @@ test("DOM → persisted settings → reopened store → real adapter → confirm
   assert.equal(await adapter.scan(),true);
   assert.ok(reloaded.btn("clearPreferences").disabled);assert.equal(reloaded.input("banter").value,"auto");
 });
+
+test("foreground recheck detects a changed group scene and never writes preferences",async t=>{
+  const data=sample();
+  data.runtime={connected:true,readAt:t0-50,revision:7,applied:true};
+  data.groups[0].members[0].active=true;
+  data.groups[0].scene={state:"open",until:t0+300000};
+  const s=await setup(t,data,null,{groupKey:"group:"+a.toLowerCase(),personId:p});
+  const status=()=>s.host.querySelector(".sg-who .sg-badge").textContent;
+  const visibility=hidden=>{
+    Object.defineProperty(s.document,"hidden",{configurable:true,value:hidden});
+    s.document.dispatchEvent(new s.document.defaultView.Event("visibilitychange"));
+  };
+  assert.equal(status(),"已就绪");
+  for(const mode of ["mention","open"]){
+    visibility(true);
+    data.groups[0].scene.state=mode;
+    visibility(false);
+    await tick();
+    assert.equal(status(),mode==="mention"?"本群暂缓":"已就绪");
+  }
+  assert.deepEqual(s.calls.map(x=>x.method),["GET","GET","GET"]);
+});

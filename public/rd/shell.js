@@ -1,7 +1,7 @@
 // 星野控制台导航、像素图和概览。
-import { drawPortrait, drawCat } from "../nook-cat.js?v=2026.12.28.2";
-import { drawRoom } from "../nook-room.js?v=2026.12.28.2";
-import { ic } from "../icons.js?v=2026.12.28.2";
+import { drawPortrait, drawCat } from "../nook-cat.js?v=2026.12.29";
+import { drawRoom } from "../nook-room.js?v=2026.12.29";
+import { ic } from "../icons.js?v=2026.12.29";
 
 const esc = x => String(x ?? "").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const groupA = [

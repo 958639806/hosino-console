@@ -212,11 +212,12 @@ export function createConversationLab({dir,humanlike,aliases=()=>({}),groups=()=
       status:{installed:installed(),observedAt:Number.isSafeInteger(o.at)?o.at:null,humanlike:h?.enabled===true,
         privateEnabled:privateEnabled(h),...privateScopeStatus(dir,h,c,o)}};
   }
-  function change(body,person=false) {
+  function change(body,person=false,committed) {
     if (!record(body) || body.confirm!==true) throw error(400,"需要确认后再保存");
     const c=readConfig(dir);
     if (body.revision!==c.revision) throw error(409,"设置已变化，请刷新后再保存");
     const seen=observations(dir);
+    const before=c.settings;
     c.revision++;
     if (person) {
       const {id,action}=body;
@@ -235,6 +236,7 @@ export function createConversationLab({dir,humanlike,aliases=()=>({}),groups=()=
     }
     const result=project(c,seen);
     writeFile(configPath,c);
+    if(!person && committed)result.change=committed({kind:"lab",before,after:c.settings,revision:c.revision,stamp:now()});
     return result;
   }
   // The gateway receives a tiny allowlist of facts. It never opens the diary file.
@@ -250,5 +252,5 @@ export function createConversationLab({dir,humanlike,aliases=()=>({}),groups=()=
       writeFile(file,{epoch:c.lifeEpoch,at,sleeping:snap.sleeping===true,period:snap.period,moodId:snap.mood.id,last:action==="visit"?null:action});
     } catch { /* A companion hint must never break the owner's room write. */ }
   }
-  return {view:()=>project(readConfig(dir),observations(dir)),save:b=>change(b),person:b=>change(b,true),noteNook};
+  return {view:()=>project(readConfig(dir),observations(dir)),save:(b,committed)=>change(b,false,committed),person:b=>change(b,true),noteNook};
 }

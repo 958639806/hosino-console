@@ -300,6 +300,101 @@ function hostSteps(h) {
   </li>`;
 }
 
+// Build the shareable text from typed measurements alone. Do not redact
+// rendered markup, tool output, model strings, request URLs or error messages.
+export function diagnosticText(result) {
+ if(result?.schema!==1||result.status!=="ok"||!["turn","message","mirror"].includes(result.scope))return "";
+ const p=result.phases||{},d=result.delivery||{},lines=["星野控制台 · 回复诊断"];
+ const phase=(label,n,note="缺少独立计时",max=86400000)=>{
+  const ok=typeof n==="number"&&Number.isFinite(n)&&n>=0&&n<=max;
+  lines.push(label+"　"+(ok?(n>0&&n<.001?"不到 0.001":String(Math.round(n*1000)/1000))+" 毫秒":note));
+ };
+ const confirmed=["receipt","qq_send_log"].includes(d.status)&&["reply","turn"].includes(d.scope)&&validTime(d.at);
+ const received=validTime(p.receivedAt);
+ const turn=result.scope==="turn",h=turn&&received&&result.hostTiming?.state==="matched"&&result.hostTiming.version===1&&result.hostTiming.receivedAt===p.receivedAt?result.hostTiming:null;
+ const end=turn&&confirmed&&received&&count(d.afterMs)&&d.afterMs<=86400000&&d.at-p.receivedAt===d.afterMs&&
+   (d.afterMsSource==null||d.afterMsSource==="journal"&&d.status==="receipt"&&d.afterMs<=180000);
+ const first=turn&&received&&count(p.firstTextMs)&&p.firstTextMs<=86400000&&(!h||h.firstTextSource==="file-only"||h.firstTextMs===p.firstTextMs);
+ const same=first&&h&&h.receivedAt===p.receivedAt&&h.firstTextSource!=="file-only"&&count(h.beforeAgentMs)&&count(h.agentToFirstTextMs)&&h.beforeAgentMs+h.agentToFirstTextMs===p.firstTextMs;
+ if(result.scope==="mirror")return lines.concat("投递镜像 · 缺少独立的 QQ 平台回执时间。").join("\n");
+ if(turn){
+  lines.push(received?"本轮有收件记录":"本轮收件时刻未核实");
+  lines.push("预检排队　"+(preflightTime(p)||"缺少一致记录"));
+  const mail=h?.mailbox;
+  if(mail&&!h.mailboxInvalid&&[mail.waitMs,mail.heldMs,mail.otherMs].every(v=>!!precise(v))&&mail.heldMs<=mail.waitMs&&mail.otherMs<=mail.waitMs&&Math.abs(mail.waitMs-mail.heldMs-mail.otherMs)<=1){
+   phase("同群等待",mail.waitMs);
+   phase("其中上一轮占用",mail.heldMs)
+  }else lines.push("同群等待　无可用的同轮记录");
+  if(h&&!h.preclockInvalid&&preclockDetail(h.preclock)){
+   const c=h.preclock;
+   phase("启动前准备",c.ms);
+   const costly=preclockNames.map(([key,label])=>({label,ms:c.parts[key]})).filter(t=>t.ms!=null&&t.ms>0).sort((a,b)=>b.ms-a.ms).slice(0,2);
+   for(const t of costly)phase("其中"+t.label,t.ms);
+  }
+  phase("收件到主任务启动",same?h.beforeAgentMs:null,"缺少可核对的起点或分段",180000);
+  phase("启动到 QQ 首段",same?h.agentToFirstTextMs:null,"缺少一致的首段记录");
+  const relay=h?.relay;
+  const aligned=same&&relay?.state==="matched"&&relay.clock==="aligned"&&precise(relay.relayToTextMs)&&precise(relay.agentToRelayMs)&&
+    precise(relay.agentToTextMs)&&Math.abs(relay.agentToTextMs-relay.relayToTextMs-relay.agentToRelayMs)<0.002;
+  phase("启动到上游首字",aligned?relay.agentToTextMs:null,"未采到或无法对齐",180000);
+  if(aligned)phase("其中中继至上游首字",relay.relayToTextMs);
+  if(h?.handoff&&!h.handoffInvalid&&precise(h.handoff.ms)){
+   phase("原生请求交接准备",h.handoff.ms);
+   const read=h.handoff.historyReadMs;
+   if(precise(read)&&read<=h.handoff.ms)phase("其中首次读取历史",read)
+  }else lines.push("原生请求交接准备　无可核对的慢日志");
+  if(h&&!h.setupInvalid&&precise(h.setup?.ms))phase("运行准备",h.setup.ms);
+  if(h&&!h.buildsInvalid&&Array.isArray(h.builds))for(const [key,name] of [["runtime-tools","运行时工具构建"],["registered-tools","注册工具构建"]]){
+    const hits=h.builds.filter(b=>b?.phase===key);
+    if(hits.length===1&&precise(hits[0].ms))phase(name,hits[0].ms);
+  }
+ }else lines.push("仅有本条记录，无法唯一关联上游回合。");
+ phase("模型首 token",p.firstTokenMs);
+ if(turn)phase("QQ 首段文字",first?p.firstTextMs:null,"未采到或存在冲突");
+ phase("模型用时",p.modelMs);
+ const t=result.tools;
+ if(turn&&count(t?.count)&&t.count<=10000&&count(t.timed)&&count(t.failed)&&t.timed<=t.count&&t.failed<=t.count){
+  if(t.count===0)lines.push(t.ms==null&&t.voice===false?"工具调用　本段历史未见调用":"工具调用　缺少一致记录");
+  else {
+   const valid=t.timed>0&&Number.isFinite(t.ms)&&t.ms>=0&&t.ms<=86400000;
+   const observed=valid?`，其中 ${t.timed}/${t.count} 次有起止记录`:"";
+   phase(`工具调用 ${t.count} 次，已记录报错 ${t.failed} 次${observed}`,valid?t.ms:null,"无配对计时");
+   if(valid&&t.timed<t.count)lines.push("仅合计有起止记录的时段，重叠部分只算一次。");
+  }
+ }else lines.push("工具调用　缺少同轮记录");
+ phase("语音合成",p.ttsMs,"无独立合成计时");
+ lines.push("QQ 发送　"+(d.status==="conflict"?"证据冲突，无法确认":d.status==="silent"?"已标记静默":confirmed?(d.scope==="turn"?"本轮首次":"本条")+(d.status==="receipt"?"回执已确认":"有成功日志"):"无可核对的确认"));
+ if(end)phase(d.status==="receipt"?"收件至回执"+(d.afterMsSource==="journal"?"（估算）":""):"收件至发送日志",d.afterMs);
+ if(same&&end&&waitForConfirmation(result))phase("首段至平台确认"+(d.afterMsSource==="journal"?"（估算）":""),d.afterMs-p.firstTextMs);
+ lines.push("分段可能重叠，不能直接相加。平台确认不代表对方已读。");
+ return lines.join("\n")
+}
+function diagnosticPanel(body,result){
+ const tool=body.querySelector("[data-rt-card]");if(!tool)return;
+ const text=diagnosticText(result);
+ if(!text){tool.remove();return}
+ const box=tool.querySelector("textarea"),msg=tool.querySelector("[role=status]"),copy=tool.querySelector("[data-sx-copy]");
+ const preview=tool.querySelector("#sx-trace-preview"),open=tool.querySelector(".sx-card-opener");
+ open.onclick=()=>{
+   if(!tool.isConnected||tool.closest("[aria-busy=true]"))return;
+   preview.hidden=!preview.hidden;
+   open.setAttribute("aria-expanded",String(!preview.hidden));
+   open.querySelector("span").textContent=preview.hidden?"预览与复制":"收起";
+   msg.textContent="";
+ };
+ box.value=text;
+ copy.onclick=async()=>{
+  if(!tool.isConnected||tool.closest("[aria-busy=true]")||tool.closest("[inert]"))return;
+  box.value=text;box.focus();box.select();
+  try{
+   await navigator.clipboard.writeText(text);
+   if(tool.isConnected)msg.textContent="已复制这份诊断卡。"
+  }catch{
+   if(tool.isConnected)msg.textContent="已选中摘要，请长按或用快捷键复制。"
+  }
+ };
+}
+
 export function renderReplyTrace(result) {
   if (result?.schema !== 1 || result.status !== "ok") {
     return '<p class="rt-state" role="status">当前历史窗口里无法唯一定位这条回复。刷新会话后再试。</p>';
@@ -386,10 +481,24 @@ export function showReplyTrace({sheet, rawReq, key, m}) {
       retry.disabled = true;
       retry.textContent = "读取中…";
       body.setAttribute("aria-busy", "true");
+      body.querySelector?.("[data-rt-card]")?.remove?.();
       if (!body.childElementCount) body.innerHTML = '<p class="rt-state" role="status">正在核对这条回复的记录…</p>';
       try {
         const result = await rawReq("GET", "/api/chat/reply-trace?" + query + (refresh ? "&refresh=1" : ""));
-        if (current()) replace(renderReplyTrace(result));
+        if (current()) {
+          replace(renderReplyTrace(result));
+          const list=body.querySelector?.(".rt-list");
+          if (list?.insertAdjacentHTML) {
+            list.insertAdjacentHTML("beforebegin", `<section class="sx-card" data-rt-card>
+              <button type="button" class="sx-card-opener" aria-expanded="false" aria-controls="sx-trace-preview">脱敏诊断卡 <span>预览与复制</span></button>
+              <div id="sx-trace-preview" hidden>
+              <p>仅含分段时长和回执状态，省略消息、身份、时间点、模型和费用。确认内容后再分享。</p>
+              <textarea readonly rows="8" aria-label="脱敏诊断卡预览"></textarea>
+              <div class="sx-copy-row"><button type="button" data-sx-copy class="btn">复制诊断卡</button><span role="status"></span></div>
+              </div></section>`);
+            diagnosticPanel(body,result);
+          }
+        }
       } catch (error) {
         if (!current()) return;
         const reason = error?.status === 404 ? "当前服务尚未提供回复过程。" : "暂时读不到这条回复的记录，请稍后重试。";

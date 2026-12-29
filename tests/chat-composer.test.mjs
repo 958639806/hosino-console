@@ -19,7 +19,7 @@ const setup = between(app, "const cxDrafts =", "VIEWS.sessions =") +
   "function attach(key, v, root, ta, form, loadHist) {\n" +
   'const asbot = $("#asbot", root), deliverC = $("#deliver", root), msgs = $("#msgs", root), abortB = $("#abort", root), wide = true, sess = {key}; let lastSig = "";\n' +
   'const draft = cxComposer(key, v, root, ta, form), tray = draft.tray;\n' +
-  between(app, "  const composing=guardComposition(ta,form);", '  root.addEventListener("click", e => { const b = e.target.closest("[data-x]"); if (!b) return; if (b.dataset.x === "menu")') +
+  between(app, "  const composing=guardComposition(ta,form);", '  root.addEventListener("click", e => { const b = e.target.closest("[data-x]"); if (!b) return; if (b.dataset.x==="sx-scene"') +
   "\nreturn draft; }\n({attach, cxDrafts, cxSessionList})";
 
 function fixture(storage) {

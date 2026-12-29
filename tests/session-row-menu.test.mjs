@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
+import * as deskSix from "../public/desk-six.js";
 import { parseHTML } from "linkedom";
 import { sessionBrowser } from "./helpers/session-browser.mjs";
 
@@ -30,7 +31,7 @@ async function render({ wide = false, key } = {}) {
   }));
   const noop = () => {};
   const ctx = vm.createContext({
-    ...browser.globals,
+    ...browser.globals, deskSix, CAN_COMPANION: false,
     VIEWS: {}, document, location: { hash: "#/sessions" }, history: { pushState: noop },
     routeGeneration: 1, scrollY: 37, CXF: {}, GROUPS: [{ id: "work", name: "工作" }],
     api: {

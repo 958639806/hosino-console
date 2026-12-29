@@ -34,6 +34,7 @@ import { groupAliasFor } from "./qq-why-journal.mjs";
 import { createPromiseBook } from "./promise-book.mjs";
 import { createSettingsHealth } from "./settings-health.mjs";
 import { createSocialStore } from "./social-store.mjs";
+import { createSettingChanges } from "./setting-changes.mjs";
 import { createPersonaCompare } from "./persona-compare.mjs";
 import { createPersonaEvidence } from "./persona-evidence.mjs";
 import { readGatewayStart as readPersonaGatewayStart } from "./service-trends.mjs";
@@ -3219,8 +3220,8 @@ Object.assign(R, {
     try { await cached("hist-sess", 30e3, () => call("sessions.list", { limit: 500 }, 3000)); } catch { /* retain configured groups */ }
     return conversationLab.view();
   },
-  "POST /api/fun/conversation-lab/set": W("fun.conversation.set", "conversation", b => conversationLab.save(b), { confirm:true }),
-  "POST /api/fun/conversation-lab/person": W("fun.conversation.person", "conversation", b => conversationLab.person(b), { confirm:true }),
+  "POST /api/fun/conversation-lab/set": W("fun.conversation.set", "conversation", b => conversationLab.save(b,settingChanges.capture), { confirm:true }),
+  "POST /api/fun/conversation-lab/person": W("fun.conversation.person", "conversation", b => {const result=conversationLab.person(b);settingChanges.invalidate();return result;}, { confirm:true }),
   "POST /api/fun/humanlike/set": W("fun.humanlike.set", b => Object.keys(b.params || {}).join(","), async b => {
     const saved = hlStored(); checkPersonaSave(b.expected, hlEffective(saved));
     const s = hlMerge(saved, b.params); s.version = 1; const backup = funWriteJ("humanlike.json", s);
@@ -3238,7 +3239,7 @@ Object.assign(R, {
     return personaEvidence.save(b, () => {
       if (authed(req) !== sid) throw httpErr(401, "登录已失效，未修改群场景。");
       quietGuard("fun.group-scenes.set");
-    });
+    },settingChanges.capture);
   }, { confirm: true }),
   /* HOSINO-PRIVATE-COMPANION v1：私聊主动“没回已暂停”→ 恢复。只写 fun/c2c-resume.json，网关 5 秒内读到；不发消息 */
   "POST /api/fun/humanlike/c2c/resume": W("fun.humanlike.c2c.resume", () => "c2c-resume", async () => {
@@ -3659,6 +3660,10 @@ const settingsHealth = createSettingsHealth({
   gatewayPid:()=>gwHello?.server?.pid, stickerDir:STICKER_DIR, social:()=>socialStore.summary(),
   counters:()=>personaRuntime()._state().c
 });
+const settingChanges = createSettingChanges({
+  dir:DATA,liveIdentity:()=>gwHello,scenes:force=>personaEvidence.scenes(force),social:(force,accept)=>socialStore.audit(force,accept),
+  lab:()=>conversationLab.view(),health:()=>settingsHealth.view()
+});
 const personaCompare = createPersonaCompare({
   dir:FUN_DIR, human:()=>hlEffective(hlStored()), owner:authed, quietGuard, phoneBusy:()=>companion.busy()
 });
@@ -3716,6 +3721,14 @@ Object.assign(R,{
     return qqWhy({sessionKey:key,messageId:id,at,raw,session,sid,refresh:refresh.length===1});
   }),
   "GET /api/settings/health":ownerOperation(()=>settingsHealth.view()),
+  "GET /api/settings/changes":ownerOperation((u,b,req,sid,check)=>{
+    const q=u.searchParams;
+    const keys=[...q.keys()].sort().join(",");
+    if(q.size>0 && !(q.size===1&&keys==="brief"&&q.get("brief")==="1") &&
+      !(q.size===2&&["draft,seen","locate,seen"].includes(keys)&&[...q.values()].every(v=>/^[0-9a-f]{24}$/.test(v))))
+      throw httpErr(400,"请核对读取选项。");
+    return settingChanges.view({check,draft:q.get("draft"),locate:q.get("locate"),seenVersion:q.get("seen"),brief:q.has("brief")});
+  }),
   "GET /api/nook/promises":ownerOperation((u,b,req)=>promiseBook.get(req,u.searchParams)),
   "POST /api/nook/promises":ownerOperation(W("nook.promises","nook",(b,u,req)=>promiseBook.change(req,b),{confirm:true})),
   "GET /api/fun/social":ownerOperation(()=>socialStore.view()),
@@ -3725,7 +3738,7 @@ Object.assign(R,{
     return socialStore.change(b,()=>{
       if (authed(req)!==sid) throw httpErr(401,"登录已失效，未保存设置。");
       quietGuard("fun.social.set");
-    });
+    },settingChanges.capture);
   },{confirm:true})),
   "POST /api/fun/persona-compare":ownerOperation((u,b,req)=>personaCompare.compare(b,req)),
   "POST /api/fun/persona-compare/cancel":ownerOperation((u,b,req)=>personaCompare.cancel(b,req))

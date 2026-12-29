@@ -1,6 +1,7 @@
 // Owner-side settings and a read-only view. This module never emits a QQ
 // message, starts a model, writes an observation or projects private chats.
 import {createHash,randomBytes} from "node:crypto";
+import {socialSceneReader} from "./persona-evidence.mjs";
 import {growthView,planGrowth,confirmGrowth} from "./social-growth.mjs";
 import {
   blankSocialSettings,normalizedSettings,commitSocialConfig,readSocialConfig,
@@ -125,6 +126,8 @@ function loadInputs(dir,gw,rows,at) {
   const ctx={config,runtime,at,groups:groups||new Map(),ready:!!groups,
     reason:groups?"":"当前群授权尚未核实，稍后再读取。"};
   if(!groups?.size)return ctx;
+  const scene=socialSceneReader(dir,gate.scenes,at,gw.startedAt);
+  for(const g of groups.values())g.scene=scene("group:"+g.group.toLowerCase());
   const h=readSocialLeaf(dir,"humanlike.json");
   const f=readSocialLeaf(dir,"params.json");
   const lab=readSocialLeaf(dir,"conversation-lab.json");
@@ -220,11 +223,12 @@ export function createSocialStore({dir,gatewayStart,listGroups,aliases=()=>({}),
     ]);
     return {gw,rows};
   }
-  function project(ctx,summary=false) {
+  function project(ctx,summary=false,audit=false) {
     const answer={version:1,revision:ctx.config.doc.revision,now:ctx.at,ready:ctx.ready,
       reason:ctx.reason,runtime:ctx.runtime};
     const counts={members:0,enabled:0,active:0,relationship:0,preference:0,emotion:0};
     const eligible={relationship:0,preference:0,emotion:0};
+    const unsettled=new Set();
     const labels=summary?null:memberOptions(aliases());
     const groups=[];
     let unreadable=0;
@@ -239,14 +243,17 @@ export function createSocialStore({dir,gatewayStart,listGroups,aliases=()=>({}),
           try {data=loadState(dir,ctx,x);}
           catch {warning="这位成员的原记录无法核对，已暂停显示。";unreadable++;}
         }
-        const active=settings.enabled && !reason && !warning && ctx.runtime.applied;
+        const active=settings.enabled && !reason && !warning && ctx.runtime.applied && g.scene.state==="open";
         counts.members++;
         if(settings.enabled){
           counts.enabled++;
           if(active)counts.active++;
           for(const k of names)if(settings[k]) {
             counts[k]++;
-            if(!reason && !warning)eligible[k]++;
+            if(!reason && !warning){
+              if(g.scene.state==="open")eligible[k]++;
+              else if(g.scene.state==="pending")unsettled.add(k);
+            }
           }
         }
         if(summary)continue;
@@ -254,21 +261,37 @@ export function createSocialStore({dir,gatewayStart,listGroups,aliases=()=>({}),
         const matched=alias && sha(JSON.stringify(["default","agent:main:qqbot:group:"+x.group.toLowerCase(),alias.id]))===x.person;
         const options=reason || warning?blankSocialSettings():settings;
         const view=growthView({scope:scopeOf(x,row),state:data?.state||null,settings:options,now:ctx.at});
-        members.push({person:x.person,name:label(matched?alias.name:null,"群友 · "+x.person.slice(-6)),seenAt:x.at,
+        members.push({...(audit?{auditEpoch:row?.epoch}:{}),person:x.person,name:label(matched?alias.name:null,"群友 · "+x.person.slice(-6)),seenAt:x.at,
           configured:!!ctx.config.doc.members[x.person],stale:!!ctx.config.doc.members[x.person] && !row,
           unavailable:restrictions,blocked:!!(upper||warning),
           reason:reason||warning,settings,view,active,
           recordedAt:data?.recordedAt||null});
       }
-      if(!summary)groups.push({group:g.group,name:g.name,members});
+      if(!summary)groups.push({group:g.group,name:g.name,scene:g.scene,members});
     }
+    for(const k of unsettled)eligible[k]=null;
     return summary?{...answer,counts,eligible,unreadable}:{...answer,groups};
   }
   async function read(summary) {
     const {gw,rows}=await inputs();
     return safely(()=>project(loadInputs(dir,gw,rows,now()),summary));
   }
-  async function change(body,guard=()=>{}) {
+  // For owner history only. Do not expose generation identifiers over HTTP.
+  async function audit(force=false,accept=()=>true) {
+    const {gw,rows}=await inputs(force);
+    return safely(()=>{
+      const ctx=loadInputs(dir,gw,rows,now());
+      // Only inspect members referenced by a visible record.
+      for(const g of ctx.groups.values()){
+        g.members=g.members.filter(x=>{
+          const row=lookup(ctx,x);
+          return !!row&&accept(g.group,x.person,row.epoch);
+        });
+      }
+      return project(ctx,false,true);
+    });
+  }
+  async function change(body,guard=()=>{},committed) {
     const settings=validateRequest(body);
     const {group,person,revision,action}=body;
     const {gw,rows}=await inputs(true);
@@ -286,13 +309,18 @@ export function createSocialStore({dir,gatewayStart,listGroups,aliases=()=>({}),
         JSON.stringify({...current,enabled:false})===JSON.stringify(settings);
       if(reason && (action==="preview" || (action==="set" && !pause)))problem(403,reason);
       if(action==="preview")return simulate(ctx,x,settings,loadState(dir,ctx,x),body.event.text);
+      const originalEpoch=ctx.config.doc.members[person]?.epoch;
       const next=changed(dir,ctx,x,action,settings);
       const saved=commitSocialConfig(dir,ctx.config,next,guard);
       if(!saved)conflict();
+      const update=committed?.({kind:"social",key:group,person,epoch:next.members[person]?.epoch||originalEpoch,
+        before:current,after:settings,revision:next.revision,stamp:ctx.at,remove:action!=="set"});
       ctx.config=saved;
       ctx.runtime=socialReceipt(dir,saved,gw,now());
-      return project(ctx);
+      const reply=project(ctx);
+      if(update)reply.change=update;
+      return reply;
     });
   }
-  return {view:()=>read(false),summary:()=>read(true),change};
+  return {view:()=>read(false),summary:()=>read(true),change,audit};
 }

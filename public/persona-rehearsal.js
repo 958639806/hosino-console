@@ -1,6 +1,7 @@
-import { ic } from "./icons.js?v=2026.12.28.2";
-const rules=()=>import("./persona-rehearsal-rules.js?v=2026.12.28.2");
-const compareUi=()=>import("./persona-compare.js?v=2026.12.28.2");
+import { shelfBox, attachShelf } from "./trial-shelf.js?v=2026.12.29";
+import { ic } from "./icons.js?v=2026.12.29";
+const rules=()=>import("./persona-rehearsal-rules.js?v=2026.12.29");
+const compareUi=()=>import("./persona-compare.js?v=2026.12.29");
 
 const esc = value => String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const path = {
@@ -68,6 +69,7 @@ function scenarioForm(data,s) {
   return `<div class="pr-modes" role="group" aria-label="试聊方式">
     <button type="button" data-action="text">${ic("chat")}有人说话</button>
     <button type="button" data-action="idle">${ic("moon")}持续冷场</button></div>
+    ${shelfBox()}
     <div class="pr-fields">
       ${select("scope","试聊对象",scopes,s,"pr-wide")}
       <div class="pr-wide pr-message" data-when="text">
@@ -210,14 +212,15 @@ function runPanel(host,close,data,s,remember,jump,pair){
     Promise.resolve(close()).then(ok=>{if(ok&&pair.alive())jump(id,sub);});
   };
   const previous=stage?._onclose;
+  let detachShelf;
   const suspend=()=>{
-    expired=true;compare?.suspend();
+    expired=true;detachShelf?.();compare?.suspend();
     if(!compare)slot.textContent="登录已变化。请关闭后重新打开试聊。";
   };
   if(stage){
     stage.addEventListener("hosino:auth-suspend",suspend);
     stage._onclose=()=>{
-      disposed=true;
+      disposed=true;detachShelf?.();
       stage.removeEventListener("hosino:auth-suspend",suspend);
       compare?.dispose();
       previous?.();
@@ -309,7 +312,21 @@ function runPanel(host,close,data,s,remember,jump,pair){
     close.markSaved?.();
   };
   function draw(){
+    detachShelf?.();
     form.innerHTML=scenarioForm(data,s);
+    detachShelf=attachShelf(form,{
+      scenario:s,blank:data.engine.defaultCase,
+      valid:()=>!invalidPanel&&!typing&&current()&&!expired,
+      apply:values=>{
+        if(!current()||expired||typing)return;
+        Object.assign(s,data.engine.defaultCase(),values);
+        if(s.mode==="idle")showing=false;
+        draw();labelJump();
+        q(s.mode==="idle"?'[data-case="silence"]':'#pr-example')?.focus();
+      },
+      open:pair.shelf
+    });
+    pair.shelf=false;
     q("#pr-example").value=s.text;
     update();
   }
@@ -396,11 +413,12 @@ export function installRehearsal(el,{request,sheet,jump}){
     const actions=el.ownerDocument.createElement("div");
     actions.className="pr-actions";
     refresh.before(actions);
-    actions.innerHTML=`<button type="button" class="pr-launch" data-rehearse="home" title="拟人化试聊，比较当前草稿与已保存设置">${ic("play")}试一下</button>
+    actions.innerHTML=`<button type="button" class="pr-launch" data-rehearse="home" title="拟人化试聊，比较当前草稿与已保存设置">${ic("play")}试规则</button>
+      <button type="button" class="pr-launch sx-cases" data-rehearse="shelf" title="用内置或自存的例句试规则，无需调用模型">${ic("book")}样例夹</button>
       <button type="button" class="pr-launch xy-ab-direct" data-rehearse="compare" title="比较已保存设置和草稿的回复，生成时使用订阅">${ic("chat")}双版本试聊</button>`;
     actions.append(refresh);
   }
-  // Keep valid example fields only for this mounted page. There is no persistent draft store for trials.
+  // Keep valid example fields only for this mounted page. Only explicitly collected examples survive this page.
   let last=null;
   // A number input commits on blur. A new sticky save bar can otherwise move
   // the launch button between mousedown and mouseup and swallow this click.
@@ -439,14 +457,14 @@ export function installRehearsal(el,{request,sheet,jump}){
           if(!last&&s.scope!=="private")s.target="self";
           if(!last && origin==="humanlike" && el.querySelector('[data-hl-pane="private"]:not([hidden])'))s.scope="private";
           if(origin==="proactive"||(!last&&origin==="home"&&data.draft.h?.proactive?.mode==="heartbeat"))s.mode="idle";
-          if(origin==="lab"||origin==="feature"||origin==="compare")s.mode="text";
+          if(origin==="lab"||origin==="feature"||origin==="compare"||origin==="shelf")s.mode="text";
           if(origin==="feature")useExample(s,opener.dataset.trialFeature,data);
           if(!last && origin==="proactive" && data.draft.h?.proactive?.mode==="passive"){
             s.mode="text";s.text="周末又想去露营了。";s.target="ordinary";
           }
           runPanel(host,close,data,s,value=>last=value,jump,{
             request,editors,readEditors:()=>readers(el),revision:config.lab?.revision,
-            direct:origin==="compare",alive:()=>el.isConnected
+            direct:origin==="compare",shelf:origin==="shelf",alive:()=>el.isConnected
           });
           host.parentElement?.removeEventListener("hosino:auth-suspend",interrupted);
         }catch{

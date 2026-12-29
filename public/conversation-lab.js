@@ -1,5 +1,5 @@
-import { ic } from "./icons.js?v=2026.12.28.2";
-import { drawPortrait } from "./nook-cat.js?v=2026.12.28.2";
+import { ic } from "./icons.js?v=2026.12.29";
+import { drawPortrait } from "./nook-cat.js?v=2026.12.29";
 
 const endpoint = "/api/fun/conversation-lab";
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -51,7 +51,7 @@ const categories = [
 ];
 const categoryOf = key => categories.findIndex(([,items])=>items.includes(key));
 const keys = Object.keys(features);
-import { labEligibility } from "./rd/life.js?v=2026.12.28.2";
+import { labEligibility } from "./rd/life.js?v=2026.12.29";
 export { labEligibility };
 const groupOnly = new Set(["selective","audience"]);
 const configured = f => f.enabled && f.probability>0;
@@ -254,7 +254,7 @@ function groupPicker(sheet, data, draft, accept, target="") {
   },"conversation-groups");
 }
 
-export async function mountConversationLab(body, {request, toast, confirmDialog, sheet, onFeature, onReady}) {
+export async function mountConversationLab(body, {request, toast, confirmDialog, sheet, onFeature, onReady, restore}) {
   // V3 can redraw an expanded section in place. Keep its draft rather than starting a second editor.
   if (body.querySelector(".ql-lab")) return;
   const root = body.ownerDocument.createElement("section");
@@ -263,7 +263,23 @@ export async function mountConversationLab(body, {request, toast, confirmDialog,
   body.replaceChildren(root);
   const q = sel => root.querySelector(sel);
   let data, draft, tab = "behaviors", selected = "recall", busy = false, stale = false;
-  let expanded=false;
+  let expanded=false, changeLink="", restoreNote="";
+  function withChanges(d,source){
+    if(d?.kind!=="lab"||!d.patch||!Object.keys(d.patch).length||d.revision!==source.revision)return;
+    const next=structuredClone(source.settings);
+    const range=(v,min,max)=>Number.isInteger(v)&&v>=min&&v<=max;
+    for(const [name,v] of Object.entries(d.patch)){
+      const [behavior,field,...extra]=name.split(".");
+      if(!field){
+        if(name==="closingMinutes"&&range(v,1,120)||name==="emotionMinutes"&&range(v,5,1440)||name==="interruptMs"&&range(v,200,2500))next[name]=v;
+        else return;
+      }else if(!extra.length&&keys.includes(behavior)&&(
+         field==="enabled"&&typeof v==="boolean"||field==="probability"&&range(v,0,100)||field==="cooldownMin"&&range(v,0,1440)
+      ))next.features[behavior][field]=v;
+      else return;
+    }
+    return next;
+  }
   const filter={scope:"",behavior:""};
   const narrow=()=>root.clientWidth>0 && root.clientWidth<=690;
   const mounted = () => body.contains(root);
@@ -368,7 +384,13 @@ export async function mountConversationLab(body, {request, toast, confirmDialog,
     const added=[...next].filter(id=>!prior.has(id)).length,removed=[...prior].filter(id=>!next.has(id)).length;
     const deltas=[added?`新增 ${added} 个群`:"",removed?`移除 ${removed} 个群`:""].filter(Boolean);
     q("[data-pending]").textContent=stale?"需要同步":invalid?"有参数待修正":"尚未保存";
+    const edited=keys.filter(k=>!same(data.settings.features[k],draft.features[k]));
+    if(edited.length)deltas.push("调整 "+edited.length+" 项行为");
     q("[data-delta]").textContent=deltas.join(" · ");
+    const affected=new Map(data.groups.map(g=>[g.id.toUpperCase(),String(g.name||"").replace(/[a-f0-9]{24,}/ig,"").trim()]));
+    const labels=[...next].map((key,i)=>affected.get(key)||"已选群 "+(i+1));
+    q("[data-sx-groups]").textContent=labels.length?"群聊行为共用 · "+labels.slice(0,3).join("、")+(labels.length>3?" 等 "+labels.length+" 个群":""):"尚未选择群聊";
+    q("[data-sx-trial]").disabled=stale||invalid||busy;
     q('[data-ql="revert"]').textContent=stale?"放弃并同步":"放弃修改";
     q('[data-ql="save"]').textContent=stale?"同步核对":"保存设置";
     counts();
@@ -397,28 +419,52 @@ export async function mountConversationLab(body, {request, toast, confirmDialog,
         <div class="ql-master"><div class="ql-grow"><h3>QQ 聊天实验</h3><p data-summary></p></div>${toggle("enabled","实验室总开关",draft.enabled)}</div>
         <div data-eligibility class="ql-eligibility" role="status"><b data-count></b><b data-available></b><span data-reason></span></div>
         ${runtime(data)}
-        <button type="button" class="pr-launch ql-try" data-rehearse="lab">${ic("play")}试一下<span>对比已保存和草稿</span></button>
+        <div class="sx-lab-actions">
+          <button type="button" class="pr-launch ql-try" data-rehearse="lab">${ic("play")}试规则<span>不调用模型</span></button>
+          <button type="button" class="pr-launch ql-try" data-rehearse="compare">${ic("chat")}双版本试聊<span>点生成才用订阅</span></button>
+          <button type="button" class="pr-launch ql-try" data-rehearse="shelf">样例夹</button>
+        </div>
       </header>
       <div class="ql-scope"><div>${ic("user")}<div class="ql-grow"><b>主人私聊</b><small data-private-detail></small></div>${toggle("private","主人私聊",draft.private)}</div>
         <button type="button" data-ql="groups">${ic("group")}<div class="ql-grow"><b>QQ 群聊</b><small data-groups></small><small data-group-detail></small></div>${ic("chev")}</button></div>
+      <div class="sx-lab-scope"><div><b data-sx-groups></b><small>只想让某个群安静一会儿？在群会话中点「本群设置」。</small></div>
+        <a class="sx-history-link" href="#/changes${changeLink?"/"+changeLink:""}">${changeLink?"本次记录":"改动记录"}</a>
+      </div>
+      ${restoreNote?`<div class="sx-note" role="status">${esc(restoreNote)}</div>`:""}
       <div class="ql-bar">
         <div class="ql-tabs" role="group" aria-label="浏览实验室">${Object.entries(tabs).map(([k,t])=>`<button type="button" data-pane="${k}">${t}</button>`).join("")}</div>
         <button type="button" data-ql="refresh" aria-label="同步最新配置与记录" title="同步最新配置与记录">${ic("refresh")}</button>
       </div>
       <div class="ql-content"></div>
       <div class="savebar" hidden><div class="ql-grow" tabindex="-1" role="status"><b data-pending>尚未保存</b><span data-delta></span><p role="alert" class="ql-error"></p></div>
+        <button type="button" class="btn sx-trial" data-sx-trial data-rehearse="lab">试规则</button>
         <button type="button" class="btn" data-ql="revert">放弃修改</button><button type="button" class="btn primary" data-ql="save">保存设置</button>
     </div>`;
     drawPane(); sync();
   }
   function adopt(snapshot) {
-    data=snapshot; draft=structuredClone(data.settings); stale=false; draw();
+    data=snapshot; draft=structuredClone(data.settings); stale=false;
+    changeLink=/^[a-f0-9]{24}$/.test(snapshot.change?.id)?snapshot.change.id:"";
+    restoreNote=snapshot.change?.unavailable?"改动记录未能写入，请勿重复保存。":"";
+    if(restore){
+      const proposed=withChanges(restore,snapshot);
+      restore=null;
+      restoreNote=proposed?"已恢复行为草稿，开关范围保持当前设置。请逐项核对后再保存。":"范围或版本已变化，未回填草稿。请到改动记录重新核对。";
+      if(proposed){
+        draft=proposed;
+        selected=keys.find(k=>!same(draft.features[k],data.settings.features[k]))||selected;
+      }
+    }
+    draw();
   }
   function setBusy(on) {
     busy=on;
     root.setAttribute("aria-busy",String(on));
     root.querySelectorAll("button,input,select").forEach(b=>{ b.disabled=on; });
-    if(!on)flushSnapshot();
+    if(!on){
+      flushSnapshot();
+      if(mounted()&&data&&q("[data-sx-trial]"))sync();
+    }
   }
   function valid(focus = true) {
     const bad=q('[data-field][aria-invalid="true"]');
@@ -465,10 +511,18 @@ export async function mountConversationLab(body, {request, toast, confirmDialog,
       if(result.revision<=data.revision || !agreed){
         stale=true;sync();notice("返回的设置与刚才的修改不一致。已保留草稿，请同步核对。");return;
       }
-      adopt(result); toast("实验室设置已保存");
+      if(result.change){
+        const fresh=await load();
+        if(!mounted())return;
+        if(fresh.revision!==result.revision||!same(fresh.settings,result.settings)){
+          stale=true;sync();notice("最新读取与保存结果不一致，先同步核对。");return;
+        }
+        adopt({...fresh,change:result.change});
+      }else adopt(result);
+      toast("实验室设置已保存");
     } catch(e) {
-      if (e.status===409) { stale=true; sync(); }
-      notice(stale ? "别处已修改。点「同步核对」，当前改动会保留。放弃后将重新读取最新设置。" : message(e));
+      if (!e.status||e.status===409||e.status>=500) { stale=true; sync(); }
+      notice(stale ? "保存结果待确认。点「同步核对」，当前改动会保留。放弃后将重新读取最新设置。" : message(e));
     } finally { setBusy(false); }
   }
   function editPerson(p) {
@@ -632,7 +686,11 @@ export async function mountConversationLab(body, {request, toast, confirmDialog,
     try { const snapshot=await load(); if (mounted()) adopt(snapshot); }
     catch(e) {
       if (mounted()) root.innerHTML=`<div class="ql-empty" role="alert">${ic("warn")}<p>${esc(message(e))}</p>${button("retry","再试一次","refresh")}</div>`;
-    } finally { busy=false; flushSnapshot(); }
+    } finally {
+      busy=false;
+      flushSnapshot();
+      if(data&&mounted()&&q("[data-sx-trial]"))sync();
+    }
     if(data && mounted()){
       body._labNavigate=navigate;
       onReady?.();

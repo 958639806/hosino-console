@@ -7,7 +7,7 @@ import { renderHostHealth, mountServiceTrends } from "../../public/monitoring.js
 import * as shell from "../../public/rd/shell.js";
 
 const app = readFileSync(new URL("../../public/app.js", import.meta.url), "utf8");
-const overview = app.slice(app.indexOf("VIEWS.overview = "), app.indexOf("let sessCache ="));
+const overview = app.slice(app.indexOf("function startToday(v)"), app.indexOf("function agendaStatus(v)")) + app.slice(app.indexOf("VIEWS.overview = "), app.indexOf("let sessCache ="));
 const linkCards = app.slice(app.indexOf("function sessionDisplay("), app.indexOf("const fmtSgtHm"));
 
 export async function mountOverview(mem, firstHealth, { api = {}, renderers = {} } = {}) {
@@ -28,6 +28,7 @@ export async function mountOverview(mem, firstHealth, { api = {}, renderers = {}
   };
   vm.runInNewContext(linkCards + "\n" + overview, {
     hidden: () => false, agendaStatus: () => {},
+    CAN_COMPANION: false, deskSix: { visiting: () => ({}) },
     VIEWS: views, current: "overview", api: fixtures, notReady, renderHostHealth, mountServiceTrends,
     rawReq: async () => { throw Object.assign(new Error("unsupported"), { status: 404 }); },
     $: (selector, parent = root) => parent.querySelector(selector),

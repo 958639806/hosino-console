@@ -77,7 +77,7 @@ export function scenePlan(saved, draft, now) {
 }
 
 const scope = "只改本群，不影响其他群和私聊。原有开关、权限、退出名单、技术模式和限额仍然有效。";
-const mentionRule = "安静或仅点名时，可 @星野或直接回复她。网关配置了称呼后，也能直接叫她的名字。暂停主动搭话、主动早安和潜水贴图。未点名的普通消息不触发新回复，也不写入本轮长期记忆。";
+const mentionRule = "安静或仅点名时，可 @星野或直接回复她。网关配置了称呼后，也能直接叫她的名字。暂停主动搭话、主动早安和潜水贴图。相处手帐也会暂停使用和学习，已保存的设置保留。未点名的普通消息不触发新回复，也不写入本轮长期记忆。";
 const preview = plan => `<div class="gs-preview">
   <strong>${plan.changes.length ? "变更预览" : "当前设置"}</strong>
   ${plan.changes.map(([name, from, to]) => `<div class="gs-diff"><span>${name}</span><span>${from} → <b>${to}</b></span></div>`).join("")}
@@ -103,7 +103,7 @@ function fields(saved, draft, now) {
     <p class="gs-note">${scope}</p>`;
 }
 
-export function makeGroupScenes({read, sheet, confirm, esc, icon}) {
+export function makeGroupScenes({read, sheet, confirm, esc, icon, onMember}) {
   const pages = new WeakMap();
   const fetchState = async () => snapshot(await read("GET", PATH));
   const button = key => typeof key === "string" && KEY.test(key)
@@ -160,21 +160,38 @@ export function makeGroupScenes({read, sheet, confirm, esc, icon}) {
     }
   }
 
-  function open(key, page, state) {
+  function enter(key,page,options={}) {
+    if(typeof key!=="string" || !KEY.test(key) || !page?.isConnected)return;
+    let state=pages.get(page);
+    if(!state){state={seq:0};pages.set(page,state)}
+    return open(key,page,state,options);
+  }
+  function open(key, page, state, options={}) {
     if (!KEY.test(key)) return;
-    sheet(`<div class="gs-header"><h2 id="gs-title">群聊场景</h2>
+    return sheet(`<div class="gs-header"><h2 id="gs-title">群聊场景</h2>
       <button type="button" class="btn sm" data-gs-reload>${icon("refresh")}刷新</button></div>
       <div class="gs-group"><b data-gs-name></b><small>${shortId(key)} · UTC+8</small></div>
+      <div class="sx-range"><span>只改这个群的接话方式。多群共用的「少插话」在拟人化实验室。</span>
+      ${options.from && onMember?'<button type="button" class="btn sm" data-gs-member disabled>本群成员偏好</button>':""}</div>
       <fieldset data-gs-fields disabled></fieldset>
       <div class="gs-foot"><div role="status" data-gs-feedback></div>
-        <div class="gs-actions"><button type="button" class="btn" data-gs-cancel>取消</button>
+        <div class="gs-actions"><button type="button" class="btn sm" data-gs-record hidden>改动记录</button><button type="button" class="btn" data-gs-cancel>取消</button>
         <button type="button" class="btn primary" data-gs-save disabled>核对更改</button></div></div>`, (el, close) => {
       el.classList.add("gs-sheet");
       el.setAttribute("aria-labelledby","gs-title");
       const pick = name => el.querySelector(`[data-gs-${name}]`);
       const area = pick("fields"), refresh = pick("reload"), cancel = pick("cancel"), save = pick("save");
       let data, saved, draft, locked = true, pending = "", feedback = "", lastPreview = "", poll, pollGeneration = 0;
-      let justSaved = false, unverifiedTimer;
+      let justSaved = false, unverifiedTimer, wanted=options.restore, recordId="";
+      const members=pick("member"),record=pick("record");
+      if(members)members.onclick=async()=>{
+        if(pending||locked||!data?.items.has(key))return;
+        if(await close()!==false && page.isConnected)onMember({group:key,from:options.from});
+      };
+      if(record)record.onclick=async()=>{
+        if(!recordId||!justSaved||pending)return;
+        if(await close()!==false&&page.isConnected)location.hash="#/changes/"+recordId;
+      };
       const plan = () => scenePlan(saved, draft, nowOf(data));
       close.isBusy = () => pending === "save";
       close.isDirty = () => !!draft && !!plan().changes.length;
@@ -205,6 +222,8 @@ export function makeGroupScenes({read, sheet, confirm, esc, icon}) {
         }
         refresh.disabled = area.disabled = busy;
         cancel.disabled = close.isBusy();
+        if(members)members.disabled=busy||locked||!data?.items.has(key);
+        if(record)record.hidden=!recordId||!justSaved||locked||busy;
         save.disabled = busy || locked || !data?.ready || !summary?.changes.length;
         const editing = summary?.changes.length && data?.ready;
         const message = pending === "load" ? "正在读取群场景…" : feedback ||
@@ -258,6 +277,18 @@ export function makeGroupScenes({read, sheet, confirm, esc, icon}) {
         };
         data = next;
         saved = item.saved;
+        let note="";
+        if(wanted){
+          const d=wanted, p=d.patch;wanted=null;
+          if(!preserve&&data.ready&&d.group===key&&d.kind==="scene"&&d.revision===data.revision&&p&&
+             Object.keys(p).length&&Object.keys(p).every(k=>(
+               k==="mode"&&typeof p.mode==="string"&&Object.hasOwn(MODES,p.mode)||
+               k==="night"&&typeof p.night==="boolean"||
+               k==="quietMinutes"&&p.quietMinutes===0&&saved.quietUntil>nowOf(data)))){
+            Object.assign(draft,p);
+            note="已回填可恢复的草稿，请核对下方差异再保存。";
+          }else note="范围或版本有变化，未回填草稿。请返回改动记录重新核对。";
+        }
         pick("name").textContent = item.name || "本群";
         area.innerHTML = fields(saved, draft, nowOf(data));
         lastPreview = "";
@@ -265,7 +296,7 @@ export function makeGroupScenes({read, sheet, confirm, esc, icon}) {
         pick("quiet").value = draft.quietMinutes ?? "";
         close.markSaved();
         locked = false;
-        feedback = preserve && data.ready && close.isDirty() ? "已刷新，保留了你的改动。请重新核对变更预览。" : "";
+        feedback = note || (preserve && data.ready && close.isDirty() ? "已刷新，保留了你的改动。请重新核对变更预览。" : "");
       }
 
       async function load() {
@@ -325,7 +356,8 @@ export function makeGroupScenes({read, sheet, confirm, esc, icon}) {
           feedback = "正在保存并核对…";
           paintForm();
           if (payload.quietMinutes) unverifiedTimer = nowOf(data) + payload.quietMinutes * 60000;
-          const result = snapshot(await read("POST", PATH + "/set", payload));
+          const response = await read("POST", PATH + "/set", payload);
+          const result = snapshot(response);
           const fresh = await fetchState();
           publish(page, state, fresh);
           const submitted = result.items.get(key)?.saved;
@@ -342,6 +374,9 @@ export function makeGroupScenes({read, sheet, confirm, esc, icon}) {
           }
           accept(fresh, false);
           justSaved = true;
+          recordId=/^[a-f0-9]{24}$/.test(response.change?.id)?response.change.id:"";
+          if(response.change?.unavailable)feedback=gatewayStatus(data,true)+" 改动记录未能写入，请勿重复保存。";
+          try{options.onSaved?.()}catch{}
           cancel.textContent = "完成";
           watchReadback();
         } catch (err) {
@@ -365,5 +400,5 @@ export function makeGroupScenes({read, sheet, confirm, esc, icon}) {
       void load();
     }, "group-scenes");
   }
-  return { button, bind };
+  return { button, bind, open:enter };
 }

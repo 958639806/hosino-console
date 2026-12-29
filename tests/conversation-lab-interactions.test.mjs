@@ -120,8 +120,10 @@ test('mixed changes show additions/removals and canceled conflict never overwrit
  await click('[data-ql=groups]');await click('[data-ql=clear]');await click('[data-id="'+other+'"]');await click('[data-accept]');
  assert.match(q('[data-delta]').textContent,/新增 1 个群 · 移除 1 个群/);
  ++server.revision;server.settings.groups=[];await click('[data-ql=save]');assert.match(q('[data-ql=save]').textContent,/同步核对/);
+ assert.equal(q('[data-sx-trial]').disabled,true);
  sync(false);await click('[data-ql=save]');assert.deepEqual(server.settings.groups,[]);assert.match(q('[data-delta]').textContent,/移除 1 个群/);
- sync(true);await click('[data-ql=save]');assert.doesNotMatch(q('[data-delta]').textContent,/移除/);assert.match(q('[data-delta]').textContent,/新增/);
+ assert.equal(q('[data-sx-trial]').disabled,true);
+ sync(true);await click('[data-ql=save]');assert.equal(q('[data-sx-trial]').disabled,false);assert.doesNotMatch(q('[data-delta]').textContent,/移除/);assert.match(q('[data-delta]').textContent,/新增/);
  assert.equal(calls.filter(x=>x.method==='POST').length,1);await click('[data-ql=save]');assert.deepEqual(server.settings.groups,[other]);
 });
 test('late snapshots and invalid fields cannot swallow an unfinished edit, retry notifies the route after success only',async()=>{

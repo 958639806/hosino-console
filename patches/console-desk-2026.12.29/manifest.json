@@ -1,0 +1,152 @@
+{
+  "fromVersion": "v2026.12.28.2",
+  "toVersion": "v2026.12.29",
+  "source": "0eed3cbe6b4281a68b613f4ce6ec8e047118f450",
+  "patchSha256": "dd227d91c0f1485b7904b017e2c8dc24821f50c9927b4e04160292145ef01e11",
+  "files": {
+    "VERSION": {
+      "before": "5369e2c2fe29a1cf415f4d5cacb91d01b268da6f8dfbe0a62c2b1decca1cfeaa",
+      "after": "a88c76363b9db1e8bd246e068684269a9f9b922d00c376a92fbb23a7e2dd15e8"
+    },
+    "conversation-lab.mjs": {
+      "before": "92cbc36c11de89a520d9ab59fc83b3a287e1ef60decb0f4629b0fddb0b49bfed",
+      "after": "da49b92bfe3796d13bbe48401774c722891f4b43bdb0df0644a0fee986e33923"
+    },
+    "package-lock.json": {
+      "before": "d714eb73504d208d58d89871709b01ae9baf89b086ec8da3a383a5d9852cc176",
+      "after": "f51f6a32345c7045abaeaf6243cb2294e434622ceee5fb3c9d313f1c33ebaa84"
+    },
+    "package.json": {
+      "before": "14556f1ed5fb7180df67c06973be564cba9838488826c376afdb5b39a06508c2",
+      "after": "7ec01faf37799d9415e326eddd8ed719af7fedfceab00da0c414cf042fc26158"
+    },
+    "persona-evidence.mjs": {
+      "before": "c75ac68e6c0fe37a290f9c17579ee9b1f266ad1dfc708d75ec48f05cba1c075c",
+      "after": "a5edf01fb8b85ca6f65ee842dc4b10a5ff31c0daef5bfc652bb19d8ca0285a98"
+    },
+    "public/api.js": {
+      "before": "85401650ea5b31c83d377400db83f1870505009a8348057ac8c1bb597e95f4f8",
+      "after": "6260c9039eaf0b849346ca889f4023f226f3d24421b272158d4e239c4367437d"
+    },
+    "public/app.js": {
+      "before": "9729afd6476410eac7a3093512b39405273516bde836c465cc79b82a51367e0a",
+      "after": "a543a7173a4fed8134416ceb291aede22149fcaf6dc447e84e1ac7c7a65fb50d"
+    },
+    "public/companion.js": {
+      "before": "de37ab8f4ca6c9c3d64be3468a40dad06388209b76074d518c4b2e702165a1e1",
+      "after": "9f68938d59e7bc17f9f9f204366ad5f228297e775d4cba03583cdf0286277b54"
+    },
+    "public/conversation-lab.js": {
+      "before": "f889d5bff8e5519e44945edd2aae1d8bcba58591eca8faba67b6a604cc67c55d",
+      "after": "a0b802b9a8cd2831d7b0a5c1554e0a926fceb3ab8e11c4ff49fc0541a7193c12"
+    },
+    "public/desk-six.css": {
+      "before": null,
+      "after": "48e07f3ec27b95abb501757fd31a94f8d6429b39e05cea360629dab2c9228d44"
+    },
+    "public/desk-six.js": {
+      "before": null,
+      "after": "be43f61f3535cc6e2a5d73a35fa46673e9229869a3d8b535c1ce38330cbea83d"
+    },
+    "public/group-scenes.js": {
+      "before": "c5442ff45856727550416357be51146ddf147a461332c8314733f26181ec77a8",
+      "after": "e78129760fd96f3db38e5cfb1efdadbdcda80c1d3625bad40652b68522ec6f8a"
+    },
+    "public/index.html": {
+      "before": "a94295e650a19e17b34b9750d21d8c1ac334498f2b59c1d21dc35b9265682677",
+      "after": "41458256b2bee4c1465984d3f5f0061dffcb5ff5cb3f5bda706b417ea14888d3"
+    },
+    "public/memory-sky.js": {
+      "before": "ef09584fd96b3138dc0f9e25d414e6f460af9a092050ce9d5456d4abf3e85f1a",
+      "after": "fd3549082e3e5de1718e36a76d2d09aa62957c8c7a88a31f62b170f9e0943da4"
+    },
+    "public/monitoring.js": {
+      "before": "d73bfacb959dd43c95ac388b260e672f84cdabffefd778d6b276a6795bf787a7",
+      "after": "691530b5f269bc6b995913b117295e069460a2810459e141b83e194d01e907ab"
+    },
+    "public/nook.css": {
+      "before": "f36388ed3964ee412f2c5e47d2d2b8c26a235f84c73aaa40189bdbe562a8ee72",
+      "after": "b3d39249bf332b14c3e6b15b5fc6c3f43745916a4200b684ab0f7a9c349dc424"
+    },
+    "public/nook.js": {
+      "before": "9e4863782fd323928bcc09d66c7b18d70d7f5dc1ed6faaa99cbc9ffc6078e88e",
+      "after": "b075d0926066786483ed7a2d067df64dea2fd86478214117999178956a36e232"
+    },
+    "public/persona-compare.js": {
+      "before": "7a766a03d9c188136ef0437f7b4e7125750f1804c9dabb6dd9a444f39bea745b",
+      "after": "89f4e0c292585b8099c86dbe08ed3df0c76f4a693ed423bdc216b5e29032f70c"
+    },
+    "public/persona-rehearsal-rules.js": {
+      "before": "017e5c26b990d2e0623d283dc7ceb5b5941b60fe5e191e95cd55e839a6db3b4d",
+      "after": "1d6770eba6d536eeb1ad8c355d702b63c0604ac5607640094be39616ffdc897f"
+    },
+    "public/persona-rehearsal.js": {
+      "before": "c2f483c4de4a28a0345e489b5c2e3354403905b8819b219f3990483fd4d0a9ff",
+      "after": "b7a72ba2f763ab23edd88e6ad4a88f02236e2b9668f588c13baa14a487936015"
+    },
+    "public/promise-book.js": {
+      "before": "6ac3e271ae764a57c4adccbfc70d732f6cbaf51a382d0150b76891bd5ebc8bc4",
+      "after": "371a3b73b9e11fdbd0a6db88929376bd6ef906a2250c05043fe646deff44a42a"
+    },
+    "public/promise-summary.js": {
+      "before": "0f54936e7e3e561a9df0d070ee4979d2c2ba1289ac61403b5f548382f58dd26a",
+      "after": "4a22d6d459cc77338f0cf2d6e76f2f334502f692f36e8f97b7af07b079565ff4"
+    },
+    "public/purpose-search.js": {
+      "before": null,
+      "after": "b73bb82ad62e551b0797bc9d4d9b4c3a80b0d8638b98902dedcd07d091a112cf"
+    },
+    "public/rd/life.js": {
+      "before": "b8f81d18350f5179078567fbe5cc8485072201bfc35771a1a8c6c3c3e3d93252",
+      "after": "fd141c1434d078640768be6470f13a9cd0e2782dcd33f05f79544fb74b825283"
+    },
+    "public/rd/shell.js": {
+      "before": "ba4c41dff5be17175d7b6934847cd7fa9a2b3590b4b089e1f8b52d330b5ac7af",
+      "after": "83d3f97f71964b519106ce7e9a9118b654e9aa934c35e8747b05cf72fb66baa9"
+    },
+    "public/reply-trace.js": {
+      "before": "829662e73c267db3970155af25b28319bc21c51547b473a9e7946c895b210a56",
+      "after": "fe582ffb34775820f21e2b374c18eab038008295297a2e97e0120a2013570a6f"
+    },
+    "public/setting-changes.js": {
+      "before": null,
+      "after": "554f8b9ae157752d185a8c433fea4087102da5585d81013111d7c32e5d9b8f43"
+    },
+    "public/settings-health.js": {
+      "before": "8280f17ab770322e5572210b39d50b284b387dc48475551c346980ac173a8374",
+      "after": "030f63b10868beb811c82ae084494bcf6f440e354c2d95bd546257e764edd335"
+    },
+    "public/social-growth.js": {
+      "before": "a2f1a9328e2559be1c2d601df2a8439b5a04cb11cadf601e0983b1b9e8277ab7",
+      "after": "8b6aaa141973a514277994054f7458d7451946b51011611ca6a287071e21ecea"
+    },
+    "public/sw.js": {
+      "before": "fa57dc1480cb22349567eced4330de1e773a29a6cfbe2a09339afb6662e16ad3",
+      "after": "f53e23ec48945e7505f5246f8a3254fd07dbc2681806bbd5998da9be2a250ab3"
+    },
+    "public/trial-shelf.js": {
+      "before": null,
+      "after": "3c45fe2acccbdfbb668534836a28d45dc2e99c1db84bd33459f7ed919f645005"
+    },
+    "public/usage-detail.js": {
+      "before": "dfab825d670040465c3ce5e9732852bdf337141cdd14f35dfc005c55e4399d0d",
+      "after": "054f74d4d2262b16eb538ca3be369aab6d938906d04f62988df7f917d6eff97f"
+    },
+    "public/weekly-letter.js": {
+      "before": "70bdf55fd2ecd639a97c7c8acbeef87aee4d623f0175f870149fe16c72174a68",
+      "after": "9429331a9a79d91e04d099c8980720a5ac02f6e93417befb2730280ddb71a8a0"
+    },
+    "server.mjs": {
+      "before": "1641ec8cde3dba920e6c2b1b92a3995b091ffeb8f5c68eb5ab85de355cfac5ef",
+      "after": "5a41d4104db7fc6db712451ee9ebaa1db0d7b84c592bee4a5ffa25f1f10a13ff"
+    },
+    "setting-changes.mjs": {
+      "before": null,
+      "after": "ee311a3672ca28b8b9da7f82a46d9594a2bcdd3e3a9a346a14105ec468ad4d90"
+    },
+    "social-store.mjs": {
+      "before": "3562fc9448ff34ff4d4b9bb224eda5e1c5d595e1c5e15fc8b577022bf7a97cd6",
+      "after": "40ea1cc88669100fa73c90ab62aec2b1f7dbf0179d20e6244d578aee7002d709"
+    }
+  }
+}

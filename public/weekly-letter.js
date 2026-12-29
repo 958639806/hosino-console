@@ -1,5 +1,5 @@
-import { ic } from "./icons.js?v=2026.12.28.2";
-import { pixel } from "./nook-pixels.js?v=2026.12.28.2";
+import { ic } from "./icons.js?v=2026.12.29";
+import { pixel } from "./nook-pixels.js?v=2026.12.29";
 
 const api="/api/nook/letters";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));

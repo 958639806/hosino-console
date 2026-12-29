@@ -54,9 +54,11 @@ export function watchPromiseSummary({rawReq,alive=ongoing,document:doc=globalThi
   let active=true, timer, seq=0, last;
   const win=doc?.defaultView;
   const recovery=reminderRecovery(doc,()=>active && alive(),reload);
-  const show = data=>{
-    const key=JSON.stringify(data);
-    if (last!==key) { last=key; render(data); }
+  const show = (data,revision)=>{
+    // The same count can represent a different set of due appointments.
+    const rev=Number.isSafeInteger(revision)&&revision>=0?revision:null;
+    const key=JSON.stringify([rev,data]);
+    if (last!==key) { last=key; render(data,rev); }
   };
   function stop() {
     if(!active) return;
@@ -81,7 +83,7 @@ export function watchPromiseSummary({rawReq,alive=ongoing,document:doc=globalThi
     if(!active || token!==seq || !alive() || !visible(doc)) return;
     if(data)recovery.reset();
     else recovery.failed(error);
-    show(data?.summary || null);
+    show(data?.summary || null,data?.revision);
     if(data && active && token===seq && alive()) { timer=setTimeout(reload,wait(data));timer.unref?.(); }
   }
   doc?.addEventListener("visibilitychange",reload);

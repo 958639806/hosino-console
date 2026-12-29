@@ -1,0 +1,222 @@
+[
+  {
+    "term": "回复性能",
+    "key": "reply-performance",
+    "set": "queries"
+  },
+  {
+    "term": "设置生效检查",
+    "key": "settings-health",
+    "set": "queries"
+  },
+  {
+    "term": "拟人化实验室",
+    "key": "persona#conversation-lab",
+    "set": "queries"
+  },
+  {
+    "term": "相处手帐",
+    "key": "social",
+    "set": "queries"
+  },
+  {
+    "term": "窗边花园",
+    "key": "nook/garden",
+    "set": "queries"
+  },
+  {
+    "term": "双版本试聊",
+    "key": "try-pair",
+    "set": "queries"
+  },
+  {
+    "term": "约定簿",
+    "key": "nook/promises",
+    "set": "queries"
+  },
+  {
+    "term": "主动搭话",
+    "key": "persona#proactive",
+    "set": "queries"
+  },
+  {
+    "term": "为什么没回复",
+    "key": "why-route",
+    "set": "queries"
+  },
+  {
+    "term": "怎么没回",
+    "key": "why-route",
+    "set": "queries"
+  },
+  {
+    "term": "别主动说话",
+    "key": "persona#proactive",
+    "set": "queries"
+  },
+  {
+    "term": "少插嘴",
+    "key": "persona#conversation-lab/selective",
+    "set": "queries"
+  },
+  {
+    "term": "这个群只在叫她时回",
+    "key": "groups#overview",
+    "set": "queries"
+  },
+  {
+    "term": "让她少追问",
+    "key": "social",
+    "set": "queries"
+  },
+  {
+    "term": "不要开玩笑",
+    "key": "social",
+    "set": "queries"
+  },
+  {
+    "term": "刚才改了什么",
+    "key": "changes",
+    "set": "queries"
+  },
+  {
+    "term": "保存生效了吗",
+    "key": "settings-health",
+    "set": "queries"
+  },
+  {
+    "term": "改声音",
+    "key": "voice#tts/voice",
+    "set": "queries"
+  },
+  {
+    "term": "内存满了",
+    "key": "overview",
+    "set": "queries"
+  },
+  {
+    "term": "QQ 回复慢",
+    "key": "reply-performance",
+    "set": "queries"
+  },
+  {
+    "term": "回复慢",
+    "key": "reply-performance",
+    "set": "queries"
+  },
+  {
+    "term": "发语音",
+    "key": "voice#rules",
+    "set": "queries"
+  },
+  {
+    "term": "看花",
+    "key": "nook/garden",
+    "set": "queries"
+  },
+  {
+    "term": "记得提醒我",
+    "key": "nook/promises",
+    "set": "queries"
+  },
+  {
+    "term": "换模型",
+    "key": "sessions",
+    "set": "queries"
+  },
+  {
+    "term": "切换模型",
+    "key": "sessions",
+    "set": "queries"
+  },
+  {
+    "term": "不回消息",
+    "key": "why-route",
+    "set": "queries"
+  },
+  {
+    "term": "群里太吵",
+    "key": "groups#overview",
+    "set": "queries"
+  },
+  {
+    "term": "时不时插话",
+    "key": "persona#conversation-lab/selective",
+    "set": "additional"
+  },
+  {
+    "term": "群友嫌她抢答",
+    "key": "persona#conversation-lab/selective",
+    "set": "additional"
+  },
+  {
+    "term": "只在有人艾特的时候回",
+    "key": "groups#overview",
+    "set": "additional"
+  },
+  {
+    "term": "这个群静一下",
+    "key": "groups#overview",
+    "set": "additional"
+  },
+  {
+    "term": "怎么看配置有没有用",
+    "key": "settings-health",
+    "set": "additional"
+  },
+  {
+    "term": "上一次修改",
+    "key": "changes",
+    "set": "additional"
+  },
+  {
+    "term": "怎么没理我",
+    "key": "why-route",
+    "set": "additional"
+  },
+  {
+    "term": "首段要等多久",
+    "key": "reply-performance",
+    "set": "additional"
+  },
+  {
+    "term": "别一直问下去",
+    "key": "social",
+    "set": "additional"
+  },
+  {
+    "term": "换个音色",
+    "key": "voice#tts/voice",
+    "set": "additional"
+  },
+  {
+    "term": "这群关思考",
+    "key": "sessions",
+    "set": "additional"
+  },
+  {
+    "term": "花开了吗",
+    "key": "nook/garden",
+    "set": "additional"
+  },
+  {
+    "term": "不要再调侃",
+    "key": "social",
+    "set": "additional"
+  },
+  {
+    "term": "还有什么待办",
+    "key": "nook/promises",
+    "set": "additional"
+  },
+  {
+    "term": "能不能别主动了",
+    "key": "persona#proactive",
+    "set": "additional"
+  },
+  {
+    "term": "内存占用情况",
+    "key": "overview",
+    "set": "additional"
+  }
+]

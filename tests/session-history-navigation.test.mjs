@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
+import * as deskSix from "../public/desk-six.js";
 import { createHistoryWindow } from "../history-window.mjs";
 import { parseHTML } from "linkedom";
 
@@ -70,7 +71,7 @@ async function mount(mid) {
   const api = { history: fake.history, sessions: async () => { sessionCalls++; return { sessions: [] }; } };
   const noop = () => {}, hash = "#/sessions/demo";
   const context = vm.createContext({
-    document, msgs, api, key: "demo", sess: { chatType: "group" }, v: document.body, abortB,
+    deskSix, CAN_COMPANION: false, document, msgs, api, key: "demo", sess: { chatType: "group" }, v: document.body, abortB,
     Date: { now: () => now }, location: { hash }, sessionStorage: {
       getItem: () => mid != null ? JSON.stringify({ href: hash, mid }) : null, removeItem: noop,
     },
@@ -138,8 +139,8 @@ test("unavailable search ID shows the latest page with a notice and no false hig
 
 test("a second search in the open conversation jumps without waiting for a hash change", async () => {
   const h = await mount("m90"), location = { hash: "#/sessions/demo" }, pending = new Map();
-  const go = vm.runInNewContext(navigate + "\n" + between(app, "    const go = async x => {", "    q.oninput =") + "\ngo;", {
-    close: async () => true, clearTimeout, tmr: null, seq: 0, V3: null,
+  const go = vm.runInNewContext(navigate + "\n" + between(app, "  function select(x,extra){", "  return openFinder(") + "\nselect;", {
+    permitted: () => true, V3: null,
     location, $: () => h.msgs, sessionStorage: { setItem: (k, v) => pending.set(k, v) },
   });
   await go({ href: location.hash, mid: "m120" });

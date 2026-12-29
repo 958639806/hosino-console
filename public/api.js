@@ -7,12 +7,13 @@ let authEpoch = 0;
 const notifyUnauthed = epoch => { if (epoch === authEpoch) onUnauthed(); };
 export const setUnauthedHandler = fn => { onUnauthed = fn; };
 
-async function req(method, path, body) {
+async function req(method, path, body, signal) {
   const epoch = authEpoch;
   let r;
   try {
     r = await fetch(path, {
       method, credentials: "include", cache: "no-store",
+      ...(typeof signal?.addEventListener === "function" ? {signal} : {}),
       headers: { ...CSRF, ...(body ? { "Content-Type": "application/json" } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
@@ -21,16 +22,16 @@ async function req(method, path, body) {
   if (r.status === 401 && path !== "/api/login") notifyUnauthed(epoch);
   if (!r.ok) throw new ApiError(data?.error || `请求失败（${r.status}）`, r.status, data?.code, data?.detail, data);
   if (path === "/api/login" || path === "/api/logout") ++authEpoch;
-  if (method==="POST" && epoch===authEpoch && ["/api/fun/params/set","/api/fun/humanlike/set","/api/fun/conversation-lab/set","/api/fun/conversation-lab/person","/api/fun/humanlike/c2c/resume","/api/fun/group-scenes/set","/api/fun/voice-tts/set","/api/fun/opinions/set","/api/fun/social","/api/stickers/params/set"].includes(path)) {
+  if (method==="POST" && epoch===authEpoch && body?.action!=="preview" && ["/api/fun/params/set","/api/fun/humanlike/set","/api/fun/conversation-lab/set","/api/fun/conversation-lab/person","/api/fun/humanlike/c2c/resume","/api/fun/group-scenes/set","/api/fun/voice-tts/set","/api/fun/opinions/set","/api/fun/social","/api/stickers/params/set"].includes(path)) {
     globalThis.document?.querySelector?.(".v3page[data-t=persona]")?.dispatchEvent(new Event("xy-settings-saved"));
     globalThis.document?.dispatchEvent?.(new Event("xy-settings-saved"));
   }
   return data;
 }
-const get = (p, q) => req("GET", p + (q ? "?" + new URLSearchParams(Object.entries(q).filter(([, v]) => v != null && v !== "")) : ""));
+const get = (p, q, signal) => req("GET", p + (q ? "?" + new URLSearchParams(Object.entries(q).filter(([, v]) => v != null && v !== "")) : ""), undefined, signal);
 const post = (p, b) => req("POST", p, b || {});
 // 给独立适配层（cred-adapter.js）用的原始请求：同样带 X-HS:1 和统一错误
-export const rawReq = (method, path, body) => req(method, path, body);
+export const rawReq = (method, path, body, signal) => req(method, path, body, signal);
 
 const personaUpdate = (path, params, before) => post(path, {
   params, confirm: true,
@@ -123,7 +124,7 @@ export const api = {
   login: password => post("/api/login", { password }),
   logout: () => post("/api/logout"),
   overview: () => get("/api/overview"),
-  sessions: (offset = 0, q) => get("/api/sessions", { offset, q }), // 每条含 alias / displayName / gatewayDisplayName
+  sessions: (offset = 0, q, signal) => get("/api/sessions", { offset, q }, signal), // 每条含 alias / displayName / gatewayDisplayName
   // before / after 排除游标，around 按 ID 精确查找并包含命中的消息。
   history: (key, limit = 60, before, { around, after } = {}) => get("/api/history", { key, limit: Math.max(1, Math.min(200, limit)), before, around, after }),
   send: (key, message, deliver = false, attachments, requestId) => post("/api/send", { key, message, deliver, requestId, ...(attachments?.length ? { attachments } : {}) }),
@@ -134,7 +135,7 @@ export const api = {
   usageOpenaiApi: () => get("/api/usage/openai-api"), // 2026.11.10.1：只在 /api/usage 没带 openai-api 条目时才用
   channels: () => get("/api/channels"),
   plugins: () => get("/api/plugins"),
-  skills: () => get("/api/skills"),
+  skills: signal => get("/api/skills", null, signal),
   cron: () => get("/api/cron"),
   logs: (limit = 200, level) => get("/api/logs", { limit, level }), // level：TRACE/DEBUG/INFO/WARN/ERROR/FATAL，返回该级别及以上
   // v2.8 记忆管理（POST 全部带 confirm:true）
@@ -148,7 +149,7 @@ export const api = {
   memDelete: (id, reason, dryRun) => post("/api/mem/delete", { id, ...(reason ? { reason: String(reason).slice(0, 300) } : {}), ...(dryRun ? { dryRun: true } : {}), confirm: true }),
   memRestore: file => post("/api/mem/restore", { file, confirm: true }),
   memBackups: () => get("/api/mem/backups"),
-  config: () => get("/api/config"),
+  config: signal => get("/api/config", null, signal),
 
   // ---------- v2（对接 API.md「v2」章节；危险操作带 confirm:true） ----------
   cronStatus: () => get("/api/cron/status"),
@@ -220,7 +221,7 @@ export const api = {
   profile: id => get("/api/profiles/" + encodeURIComponent(String(id).toLowerCase())),
   profileSet: (id, name, note) => post("/api/profiles/set", { id: String(id).toLowerCase(), name: String(name ?? "").slice(0, 40), note: String(note ?? "").slice(0, 4000) }),
   // v2.4 全文搜索（网关 sessions.search）
-  search: (q, limit = 10, sessionKey) => get("/api/search", { q: String(q).slice(0, 4096), limit: Math.max(1, Math.min(25, limit)), sessionKey }),
+  search: (q, limit = 10, sessionKey, signal) => get("/api/search", { q: String(q).slice(0, 4096), limit: Math.max(1, Math.min(25, limit)), sessionKey }, signal),
   // v2.4 会话分组：set 有 id 时整体替换 name/sessionKeys；一个会话只属于一个组
   groups: () => get("/api/groups"),
   groupSet: (g) => post("/api/groups/set", { ...(g.id ? { id: g.id } : {}), name: String(g.name ?? "").slice(0, 40), sessionKeys: g.sessionKeys || [], ...(g.order != null ? { order: g.order } : {}) }),

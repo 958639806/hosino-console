@@ -1,5 +1,5 @@
-import {ic} from "../icons.js?v=2026.12.28.2";
-import {dayKey,when} from "./conversation.js?v=2026.12.28.2";
+import {ic} from "../icons.js?v=2026.12.29";
+import {dayKey,when} from "./conversation.js?v=2026.12.29";
 const esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const array=x=>Array.isArray(x)?x:[];
 const count=x=>Number.isSafeInteger(x)&&x>=0;

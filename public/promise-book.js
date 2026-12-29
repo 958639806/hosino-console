@@ -1,6 +1,6 @@
-import { ic } from "./icons.js?v=2026.12.28.2";
-import { pixel } from "./nook-pixels.js?v=2026.12.28.2";
-import { reminderRecovery } from "./promise-summary.js?v=2026.12.28.2";
+import { ic } from "./icons.js?v=2026.12.29";
+import { pixel } from "./nook-pixels.js?v=2026.12.29";
+import { reminderRecovery } from "./promise-summary.js?v=2026.12.29";
 
 const api = "/api/nook/promises";
 const MIN=60_000, DAY=86_400_000, OFFSET=480*MIN;

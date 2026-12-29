@@ -1,37 +1,40 @@
-import { hbPanel, hbModeHint, hbLogSummary, bindHeartbeat, morningGuide } from "./heartbeat-view.js?v=2026.12.28.2";
-import { installRehearsal, exposeHumanDraft } from "./persona-rehearsal.js?v=2026.12.28.2";
-import * as xyChat from "./rd/conversation.js?v=2026.12.28.2";
-import * as xy from "./rd/life.js?v=2026.12.28.2";
-import {chartHTML,bindChart} from "./rd/charts.js?v=2026.12.28.2";
-import * as rd from "./rd/shell.js?v=2026.12.28.2";
-import {latency,readDraft,saveDraft,scheduleDraft,clearDrafts,hasDrafts,guardComposition} from "./rd/signals.js?v=2026.12.28.2";
-import { voicePreviewPanel, bindVoicePreview } from "./voice-preview.js?v=2026.12.28.2";
-import { modelCollapse, modelSummary, modelBodyId } from "./model-collapse.js?v=2026.12.28.2";
-import { openUsageDetailPage } from "./usage-detail.js?v=2026.12.28.2";
-import { renderServerStatusCard } from "./server-status-card.js?v=2026.12.28.2";
-import { renderSub2apiStatusCard } from "./sub2api-status-card.js?v=2026.12.28.2";
-import { todayMoodLine, watchMood } from "./today-mood.js?v=2026.12.28.2";
+import * as deskSix from "./desk-six.js?v=2026.12.29";
+import { openFinder } from "./purpose-search.js?v=2026.12.29";
+import { clearTrialShelf } from "./trial-shelf.js?v=2026.12.29";
+import { hbPanel, hbModeHint, hbLogSummary, bindHeartbeat, morningGuide } from "./heartbeat-view.js?v=2026.12.29";
+import { installRehearsal, exposeHumanDraft } from "./persona-rehearsal.js?v=2026.12.29";
+import * as xyChat from "./rd/conversation.js?v=2026.12.29";
+import * as xy from "./rd/life.js?v=2026.12.29";
+import {chartHTML,bindChart} from "./rd/charts.js?v=2026.12.29";
+import * as rd from "./rd/shell.js?v=2026.12.29";
+import {latency,readDraft,saveDraft,scheduleDraft,clearDrafts,hasDrafts,guardComposition} from "./rd/signals.js?v=2026.12.29";
+import { voicePreviewPanel, bindVoicePreview } from "./voice-preview.js?v=2026.12.29";
+import { modelCollapse, modelSummary, modelBodyId } from "./model-collapse.js?v=2026.12.29";
+import { openUsageDetailPage } from "./usage-detail.js?v=2026.12.29";
+import { renderServerStatusCard } from "./server-status-card.js?v=2026.12.29";
+import { renderSub2apiStatusCard } from "./sub2api-status-card.js?v=2026.12.29";
+import { todayMoodLine, watchMood } from "./today-mood.js?v=2026.12.29";
 
-import { api, setUnauthedHandler, notReady, mediaOf, rawReq } from "./api.js?v=2026.12.28.2";
-import { canShowQqWhy, showQqWhy } from "./qq-why.js?v=2026.12.28.2";
-import { watchPromiseSummary } from "./promise-summary.js?v=2026.12.28.2";
-import { showReplyTrace } from "./reply-trace.js?v=2026.12.28.2";
-import { renderHostHealth, renderLinkHistory, mountServiceTrends } from "./monitoring.js?v=2026.12.28.2";
-import { makeCred } from "./cred-adapter.js?v=2026.12.28.2";
+import { api, setUnauthedHandler, notReady, mediaOf, rawReq } from "./api.js?v=2026.12.29";
+import { canShowQqWhy, showQqWhy } from "./qq-why.js?v=2026.12.29";
+import { watchPromiseSummary } from "./promise-summary.js?v=2026.12.29";
+import { showReplyTrace } from "./reply-trace.js?v=2026.12.29";
+import { renderHostHealth, renderLinkHistory, mountServiceTrends } from "./monitoring.js?v=2026.12.29";
+import { makeCred } from "./cred-adapter.js?v=2026.12.29";
 const cred = makeCred(rawReq);
-import { makeGroupScenes } from "./group-scenes.js?v=2026.12.28.2";
-import { makeMemSearch, makeMemoryTrail, mountMemoryLookup, ALL as MS_ALL, pickDefaultScope } from "./memsearch-adapter.js?v=2026.12.28.2";
+import { makeGroupScenes } from "./group-scenes.js?v=2026.12.29";
+import { makeMemSearch, makeMemoryTrail, mountMemoryLookup, ALL as MS_ALL, pickDefaultScope } from "./memsearch-adapter.js?v=2026.12.29";
 const memSearch = makeMemSearch(rawReq), memoryTrail = makeMemoryTrail();
-import { md } from "./md.js?v=2026.12.28.2";
-import { pluginCenter } from "./plugin-center.js?v=2026.12.28.2";
-import { ic, fileIcon } from "./icons.js?v=2026.12.28.2";
+import { md } from "./md.js?v=2026.12.29";
+import { pluginCenter } from "./plugin-center.js?v=2026.12.29";
+import { ic, fileIcon } from "./icons.js?v=2026.12.29";
 
 // ---------- 小工具 ----------
 const $ = (s, el = document) => el.querySelector(s);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const h = (strs, ...vals) => strs.reduce((a, s, i) => a + s + (i < vals.length ? (vals[i]?.__raw ?? esc(vals[i])) : ""), "");
 const raw = s => ({ __raw: s });
-const groupScenes = makeGroupScenes({ read: rawReq, sheet, confirm: confirmDialog, esc, icon: ic });
+const groupScenes = makeGroupScenes({ read: rawReq, sheet, confirm: confirmDialog, esc, icon: ic, onMember: options=>deskSix.toMember({...options,ok:()=>CAN_COMPANION&&!!$("#view .chathead [data-x=sx-scene]")}) });
 const bytes = n => { if (n == null || isNaN(n)) return "—"; const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toFixed(n < 10 && i ? 1 : 0) + " " + u[i]; };
 const dur = s => { if (s == null) return "—"; s = Math.floor(s); const d = Math.floor(s / 86400), hh = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return d ? `${d} 天 ${hh} 小时` : hh ? `${hh} 小时 ${m} 分` : m ? `${m} 分钟` : `${s} 秒`; };
 const toMs = t => t == null ? null : typeof t === "number" ? (t < 1e12 ? t * 1000 : t) : Date.parse(t);
@@ -61,6 +64,7 @@ const stateOf = o => {
 
 // 图标：见 icons.js（星野·线标草稿）
 const ROUTES = [
+  ["changes","改动记录","clock"],
   ["reply-performance","回复性能","pulse"],["settings-health","设置生效检查","gear"],["social","相处手帐","heart"],
   ["overview", "概览", "home"], ["sessions", "会话", "chat"], ["models", "模型与用量", "model"], ["channels", "渠道", "channel"],
   ["plugins", "插件与技能", "plug"], ["cron", "定时任务", "clock"], ["approvals", "审批与配对", "shield"], ["tools", "工具与扩展", "wrench"],
@@ -110,7 +114,7 @@ function inlineRename(el, x, after) {
   let done = false;
   const finish = async save => { if (done) return; done = true;
     const v = inp.value.trim();
-    if (save && v !== old) { const ok = await act(() => api.setAlias(x.key, v), v ? `已改名为「${v}」` : "已清除别名"); if (ok) { if (v) ALIAS[x.key] = v; else delete ALIAS[x.key]; x.alias = v || null; searchIdx = null; } }
+    if (save && v !== old) { const ok = await act(() => api.setAlias(x.key, v), v ? `已改名为「${v}」` : "已清除别名"); if (ok) { if (v) ALIAS[x.key] = v; else delete ALIAS[x.key]; x.alias = v || null;  } }
     after(); };
   inp.onkeydown = e => { if (e.key === "Enter" && !e.isComposing && e.keyCode!==229) { e.preventDefault(); finish(true); } if (e.key === "Escape") finish(false); };
   inp.onblur = () => finish(true);
@@ -123,7 +127,7 @@ const TABS0 = ["overview", "sessions", "hoshino", "models"];
 let CAN_CLI = true;
 const cliAllowed = me => me?.isOwner != null ? !!me.isOwner : me?.role != null ? me.role === "owner" : true;
 let CAN_COMPANION = false;
-const hidden = k => k === "companion" ? !CAN_COMPANION : ["cli","nook","sky"].includes(k) && !CAN_CLI;
+const hidden = k => ["changes","companion"].includes(k) ? !CAN_COMPANION : ["cli","nook","sky"].includes(k) && !CAN_CLI;
 const TABS = new Proxy([], { get: (_, k) => { const a = TABS0.filter(x => !hidden(x)); const v = a[k]; return typeof v === "function" ? v.bind(a) : v; } });
 
 // ---------- 主题 ----------
@@ -159,12 +163,12 @@ function shell() {
   app.innerHTML = rd.navigation(hidden);
   // 注意：#app 是常驻节点，shell() 每次登录/过期重登都会再跑一遍；监听只能绑一次，否则「更多」会叠出多层
   if (!app.dataset.bound) { app.dataset.bound = "1";
-  app.addEventListener("click", e => { const a = e.target.closest("[data-act]"); if (!a) return; const act = a.dataset.act; if (act === "theme") toggleTheme(); if (act === "logout") logout(); if (act === "search") searchSheet(); if (act === "newsess") newSessionSheet(); });
+  app.addEventListener("click", e => { const a = e.target.closest("[data-act]"); if (!a) return; const act = a.dataset.act; if (act === "theme") toggleTheme(); if (act === "logout") logout(); if (act === "search") searchSheet(a.dataset.findMode); if (act === "newsess") newSessionSheet(); });
   }
   renderChrome();
 }
 function renderChrome() {
-  const area = current==="reply-performance"?"sessions":current==="social"||current==="settings-health"?"persona":current;
+  const area = current==="reply-performance"?"sessions":current==="social"||current==="settings-health"||current==="changes"?"persona":current;
   rd.highlight(area, location.hash.split("#")[2] || "");
 }
 function top(title, sub, extra = "") { const back = current && current !== "more" && !TABS.includes(current) ? `<a class="iconbtn back" href="#/more" aria-label="返回更多">${ic("back")}</a>` : ""; return `<header class="top">${back}<h1>${esc(title)}${sub ? `<span class="sub">${esc(sub)}</span>` : ""}</h1>${extra}<button class="iconbtn" data-act="search" aria-label="全局搜索">${ic("search")}</button><button class="iconbtn" data-act="theme" aria-label="切换深浅色">${ic(isDark() ? "sun" : "moon")}</button></header>`; }
@@ -253,6 +257,7 @@ function restoreSuspendedUi() {
   $("#view")?._resumeNook?.();
   $("#view")?._resumeSky?.();
   $("#view")?._resumeMood?.();
+  if(saved.current==="overview"&&$("#view"))startToday($("#view"));
   if(["overview","hoshino"].includes(saved.current) && $("#view")) agendaStatus($("#view"));
   syncChatLayout();
   for (const node of document.querySelectorAll(authOverlays)) node._authSuspended = false;
@@ -275,6 +280,8 @@ async function logout() {
 
 // ---------- 登录 ----------
 function showLogin({ preserve = true } = {}) {
+  deskSix.clearVisits();
+  if(!preserve)clearTrialShelf();
   if (!preserve) { memoryTrail.clear(); CP_MSCACHE.clear(); }
   vvStop();
   if(!preserve) for(const ref of faceRetries.keys()) discardFaceRetry(ref);
@@ -292,8 +299,8 @@ function showLogin({ preserve = true } = {}) {
     content.append(...app.childNodes);
     for (const node of document.querySelectorAll(authOverlays)) {
       node._authSuspended = true;
-      if (["reply-trace","qq-why","persona-rehearsal"].includes(node.dataset.sheet)) node.dispatchEvent(new Event("hosino:auth-suspend"));
-      overlays.append(node);
+      if (["reply-trace","qq-why","persona-rehearsal","search"].includes(node.dataset.sheet)) node.dispatchEvent(new Event("hosino:auth-suspend"));
+      if (node.isConnected) overlays.append(node);
     }
   } else if (!preserve) {
     $("#view")?._releaseNook?.();
@@ -322,6 +329,36 @@ function showLogin({ preserve = true } = {}) {
 }
 
 // ---------- 路由 ----------
+// Preserve the original cascade position of each deferred stylesheet.
+// Insert them once when leaving the overview, remove failed links for retry.
+const sxStyles=new WeakMap();
+async function loadPageStyles(){
+  const slots=document.querySelectorAll("template[data-sx-css]");
+  await Promise.all(Array.from(slots,slot=>{
+    const existing=sxStyles.get(slot);
+    if(existing)return existing;
+    const flight=new Promise((resolve,reject)=>{
+      const link=slot.content.querySelector("link").cloneNode(true);
+      link.addEventListener("load",()=>{slot.remove();resolve()},{once:true});
+      link.addEventListener("error",()=>{
+        link.remove();sxStyles.delete(slot);
+        reject(new Error("样式未能加载。请检查连接后重试。"));
+      },{once:true});
+      slot.before(link);
+    });
+    sxStyles.set(slot,flight);return flight;
+  }));
+}
+function sxTodayTarget(){
+  const target=document.querySelector("#view .sx-today");
+  target?.focus({preventScroll:true});target?.scrollIntoView({block:"center"});
+}
+function sxMemoryTarget(){
+  const alert=document.querySelector("#view .st-attention:not([hidden])");
+  if(alert){alert.click();return}
+  const details=document.querySelector("#view .st-check");
+  if(details){details.open=true;details.querySelector("summary")?.focus({preventScroll:true});details.scrollIntoView({block:"center"})}
+}
 async function route() {
   const generation = ++routeGeneration;
   v3stamp();
@@ -335,7 +372,24 @@ async function route() {
   if (v3pageHash && h !== v3pageHash && !v3skip && v3dirty() && (v3parse(v3pageHash).name !== p.name || (document.querySelector("#view [data-letter-dirty]") || deskDirty()))) {
     const ok = await confirmDialog({ title: "还有改动没保存", body: "确定离开吗？没保存的改动会丢掉。", ok: "离开", danger: true });
     if (generation !== routeGeneration) return;
-    if (!ok) { history.replaceState(history.state, "", v3pageHash); return; }
+    if (!ok) { deskSix.stopVisit(); history.replaceState(history.state, "", v3pageHash); return; }
+  }
+  if(p.name!=="overview"){
+    try{await loadPageStyles()}catch{
+      if(generation!==routeGeneration||!$(".shell",app))return;
+      if(v3pageHash&&v3pageHash!==h){
+        history.replaceState(history.state,"",v3pageHash);
+        toast("样式暂时无法加载，请检查连接后再打开。");
+      }else {
+        const v=$("#view");
+        if(v){
+          v.innerHTML='<section class="view"><p role="status">网页样式暂时未能加载，请检查连接。</p><button type="button" class="btn" data-sx-css-retry>重新加载</button> <a href="#/overview">返回概览</a></section>';
+          v.querySelector("[data-sx-css-retry]").onclick=route;
+        }
+      }
+      return;
+    }
+    if(generation!==routeGeneration||!$(".shell",app))return;
   }
   v3skip = false;
   if (V3 && document.contains(V3.el) && v3parse(v3pageHash).name !== p.name) v3saveScroll();
@@ -343,7 +397,7 @@ async function route() {
   if (p.name !== (V3?.k) || !document.contains(V3?.el)) {
     const closed = await v3closeAll();
     if (generation !== routeGeneration) return;
-    if (!closed) { history.replaceState(history.state, "", v3pageHash); return; }
+    if (!closed) { deskSix.stopVisit(); history.replaceState(history.state, "", v3pageHash); return; }
   }
   if (Object.hasOwn(TOPIC,p.name) && !p.rest) { const redraw = h === v3pageHash; current = p.name; renderChrome(); if(!V3?.el?.isConnected||V3.k!==p.name)clearTimers(); v3pageHash = h; return v3topic(TOPIC[p.name], p.sec, { redraw }); }
   const al = v3alias(p.name, p.rest);
@@ -355,13 +409,18 @@ async function route() {
 async function routeBase(generation) {
   clearTimers();
   const [, name = "overview", ...rest] = location.hash.replace(/^#/, "").split("#")[0].split("/");
-  const r = Object.hasOwn(VIEWS,name) ? name : "overview"; current = r; document.title=(routeTitle(r)||"星野")+" · 星野控制台"; renderChrome();
+  const r = Object.hasOwn(VIEWS,name)&&!(name==="changes"&&!CAN_COMPANION) ? name : "overview"; current = r; document.title=(routeTitle(r)||"星野")+" · 星野控制台"; renderChrome();
   const v = replaceView(); if (!v) return;
   v.innerHTML = `<div class="view">${top(routeTitle(r))}<div class="grid g2"><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div></div></div>`;
   try { await VIEWS[r](v, decodeURIComponent(rest.join("/"))); }
   catch (e) { if (e.status === 401 || generation !== routeGeneration || !v.isConnected) return; v.innerHTML = `<div class="view">${top(routeTitle(r))}<div class="card empty"><span class="empty-ic">${ic("sad")}</span>出了点小状况：${esc(e.message)}<br><br><button class="btn" data-retry>再试一次</button></div></div>`; }
   if (generation !== routeGeneration || !v.isConnected) return;
-  window.scrollTo(0, 0);
+  if(r!=="changes"||!rest.length)window.scrollTo(0, 0);
+  if(r==="overview"){
+    const pending=deskSix.visiting();
+    if(pending.memory)sxMemoryTarget();
+    if(pending.focusToday)sxTodayTarget();
+  }
   const rb = v.querySelector("[data-retry]"); if (rb) rb.onclick = route;
 }
 const routeTitle = r => r === "more" ? "更多" : ROUTES.find(x => x[0] === r)?.[1] || "";
@@ -383,7 +442,7 @@ function deskStyle(href) {
 }
 function disposeDesk(v) {
   if(!v) return;
-  v._endDesk?.(); v._endAgenda?.();
+  v._endDesk?.(); v._endAgenda?.();v._endQueue?.();v._endQueue=null;
 }
 async function openDesk(v, module, style, extra={}) {
   let closed=false, cleanup;
@@ -393,7 +452,7 @@ async function openDesk(v, module, style, extra={}) {
     closed=true;
     if(typeof cleanup==="function")cleanup();
   };
-  const [feature]=await Promise.all([module,deskStyle(style)]);
+  const [feature]=await Promise.all([module,style?deskStyle(style):undefined]);
   if(!alive())return;
   v.replaceChildren();
   const ctx={api,rawReq,esc,ic,alive,toast:message=>{if(alive())toast(message);},
@@ -403,13 +462,22 @@ async function openDesk(v, module, style, extra={}) {
   cleanup=await feature.mount(v,ctx);
   if(closed&&typeof cleanup==="function")cleanup();
 }
+function startToday(v){
+  if(!CAN_COMPANION||!v.isConnected)return;
+  v._endQueue?.();
+  v.querySelector(".sx-today")?.remove();
+  v._endQueue=deskSix.mountQueue(v,{request:rawReq,ic,hasAgenda:!hidden("nook"),onOpen:href=>routeToPage({href}),
+    onPause(){v._endAgenda?.();const badge=v.querySelector("[data-ten-alert]");if(badge){badge.hidden=true;badge.textContent=""}},
+    onResume(){agendaStatus(v)}});
+}
 function agendaStatus(v) {
   if(hidden("nook"))return;
   const badge = v.querySelector("[data-ten-alert]");
   const detail = v.querySelector('[data-life="appointment"]');
   if (!badge && !detail) return;
-  const stop=watchPromiseSummary({rawReq,alive:()=>v.isConnected,document:v.ownerDocument},data=>{
+  const stop=watchPromiseSummary({rawReq,alive:()=>v.isConnected,document:v.ownerDocument},(data,revision)=>{
     if(!v.isConnected)return;
+    v.querySelector(".sx-today")?._summary?.(data,revision);
     if (badge) {
       badge.hidden=!data?.alert;
       badge.textContent=data?.alert?`${data.alert} 项提醒`:"";
@@ -419,10 +487,12 @@ function agendaStatus(v) {
   });
   v._endAgenda=()=>{stop?.();v._endAgenda=null;};
 }
-VIEWS["reply-performance"]=v=>openDesk(v,import("./reply-performance.js?v=2026.12.28.2"),"./reply-performance.css?v=2026.12.28.2");
-VIEWS["settings-health"]=v=>openDesk(v,import("./settings-health.js?v=2026.12.28.2"),"./settings-health.css?v=2026.12.28.2");
-VIEWS.social=(v,sub)=>openDesk(v,import("./social-growth.js?v=2026.12.28.2"),"./social-growth.css?v=2026.12.28.2",
-  {groupKey:/^[0-9a-f]{32}$/i.test(sub) ? sub : undefined});
+VIEWS["reply-performance"]=v=>openDesk(v,import("./reply-performance.js?v=2026.12.29"),"./reply-performance.css?v=2026.12.29");
+VIEWS["settings-health"]=v=>openDesk(v,import("./settings-health.js?v=2026.12.29"),"./settings-health.css?v=2026.12.29");
+VIEWS.changes=(v,sub)=>openDesk(v,import("./setting-changes.js?v=2026.12.29"),null,
+  {focus:sub,openScene:groupScenes.open});
+VIEWS.social=(v,sub)=>openDesk(v,import("./social-growth.js?v=2026.12.29"),"./social-growth.css?v=2026.12.29",
+  {...deskSix.visiting(),groupKey:sub?(/^[0-9a-f]{32}$/i.test(sub)?sub:"invalid"):undefined,requirePick:true});
 
 function companionEntry() {
   const link = hidden("companion") ? "" : `<a href="#/companion" aria-label="前往星野电话，选择通话模式">星野电话${ic("chev")}</a>`;
@@ -457,7 +527,7 @@ VIEWS.companion = async (v, sub) => {
   const controller = new AbortController(), { signal } = controller;
   v._releaseCompanion = () => controller.abort();
   const [{ mountCompanion }, { createCallAudio }] = await Promise.all([
-    import("./companion.js?v=2026.12.28.2"), import("./call-audio.js?v=2026.12.28.2"),
+    import("./companion.js?v=2026.12.29"), import("./call-audio.js?v=2026.12.29"),
   ]);
   if (!v.isConnected || signal.aborted) return;
   const request = companionRequest(signal);
@@ -469,7 +539,7 @@ VIEWS.companion = async (v, sub) => {
 };
 VIEWS.sky = async (v, sub) => {
   if (hidden("sky")) return paint(v, top("记忆星空") + '<div class="card empty">只有主人可以打开记忆星空。</div>');
-  const { mountMemorySky } = await import("./memory-sky.js?v=2026.12.28.2");
+  const { mountMemorySky } = await import("./memory-sky.js?v=2026.12.29");
   if (v.isConnected) await mountMemorySky(v,{
     request:rawReq, toast, confirmDialog, sub,
     draft:memoryTrail.page("sky",history.state?.i),
@@ -488,14 +558,14 @@ VIEWS.nook = async (v, sub="") => {
     const draftText=appointmentDraft;
     appointmentDraft="";
     document.title="约定簿 · 星野控制台";
-    return openDesk(v,import("./promise-book.js?v=2026.12.28.2"),"./promise-book.css?v=2026.12.28.2",{draftText});
+    return openDesk(v,import("./promise-book.js?v=2026.12.29"),"./promise-book.css?v=2026.12.29",{draftText});
   }
   if (sub==="letters" || sub.startsWith("letters/")) {
-    const { mountWeeklyLetter } = await import("./weekly-letter.js?v=2026.12.28.2");
+    const { mountWeeklyLetter } = await import("./weekly-letter.js?v=2026.12.29");
     if (v.isConnected) await mountWeeklyLetter(v, { request:rawReq, confirm:confirmDialog, toast, sub });
     return;
   }
-  const { mountNook } = await import("./nook.js?v=2026.12.28.2");
+  const { mountNook } = await import("./nook.js?v=2026.12.29");
   if (v.isConnected) await mountNook(v, { request: rawReq, sheet, toast, isDark, sub, watchPromiseSummary });
 };
 
@@ -657,12 +727,15 @@ VIEWS.overview = async v => {
   const sunroom=home.querySelector(".xy-sunroom");
   sunroom?.insertAdjacentHTML("afterend",`<nav class="hs-desk-nav" aria-label="常用工具">
     <a href="#/reply-performance">${ic("pulse")}<span>回复性能</span></a>
-    <a href="#/settings-health">${ic("gear")}<span>设置生效检查</span></a>
+    <a href="#/settings-health">${ic("gear")}<span><i class="sx-wide">设置</i>生效检查</span></a>
+    ${CAN_COMPANION?`<a href="#/changes">${ic("clock")}<span>改动记录</span></a>`:""}
     ${hidden("nook")?"":`<a href="#/nook/promises">${ic("book")}<span>约定簿</span><b data-ten-alert hidden></b></a>`}
   </nav>`);
-  agendaStatus(v);
+
   const loadTrends = mountServiceTrends(home, { request: rawReq });
   loadTrends();
+  startToday(v);
+  agendaStatus(v);
   viewInterval(v, loadTrends, 5 * 60e3);
   let recentBusy=false, pendingBusy=false;
   async function refreshRecent(){
@@ -898,16 +971,17 @@ function paintChatRows(root,html,previous,next,historyKey,ctx) {
   root._visibleTools=ctx.visibleTools;
 }
 
-async function cxSessionList() {
-  const first = await api.sessions();
+async function cxSessionList(signal) {
+  const first = await api.sessions(0,undefined,signal);
   const rows = first.sessions || [], total = first.totalCount;
   if (Number.isFinite(total) ? rows.length >= total : rows.length < 200) return first;
   const byKey = new Map(rows.map(x => [x.key, x]));
   let offset = rows.length, partial = false;
   while (offset && (!Number.isFinite(total) || offset < total)) {
     let page;
-    try { page = (await api.sessions(offset)).sessions || []; }
-    catch (e) { if (e.status === 401) throw e; partial = true; break; }
+    if(signal?.aborted)throw new DOMException("已取消","AbortError");
+    try { page = (await api.sessions(offset,undefined,signal)).sessions || []; }
+    catch (e) { if (e.status === 401 || signal?.aborted) throw e; partial = true; break; }
     if (!page.length) break;
     const oldSize = byKey.size;
     for (const row of page) if (!byKey.has(row.key)) byKey.set(row.key, row);
@@ -936,7 +1010,7 @@ VIEWS.sessions = async (v, key) => {
   for (const x of list) { const g = groupOf(x); (byG.has(g) ? byG.get(g) : byG.get(null)).push(x); }
   const secs = [...GROUPS.map(g => ({ g, items: byG.get(g.id) })), { g: null, items: byG.get(null) }].filter(o => o.g || o.items.length);
   const listHtml = list.length || GROUPS.length ? `<div class="sesslist grouped">
-    <div class="rd-find"><label>${ic("search")}<input type="search" data-find-session placeholder="搜索会话、分组或模型" aria-label="筛选会话" autocomplete="off"></label><button type="button" data-act="search" aria-label="搜索历史消息" title="搜索历史消息">${ic("chat")}</button></div>
+    <div class="rd-find"><label>${ic("search")}<input type="search" data-find-session placeholder="搜索会话、分组或模型" aria-label="筛选会话" autocomplete="off"></label><button type="button" data-act="search" data-find-mode="messages" aria-label="搜索历史消息" title="搜索历史消息">${ic("chat")}</button></div>
     <a class="hs-desk-session" href="#/reply-performance">${ic("pulse")}<span>回复性能</span><small>群聊用时与瓶颈</small>${ic("chev")}</a>
     <div class="rd-empty" data-find-empty hidden>没有匹配的会话</div>${secs.map(({ g, items }) => `<details class="grp" data-gid="${esc(g?.id || "")}" ${col.has(g?.id || "_") ? "" : "open"}><summary><span class="gname">${esc(g ? g.name : GROUPS.length ? "未分组" : "全部会话")}</span><span class="gcount">${items.length}</span>${g ? `<button type="button" class="gmenu iconbtn" data-gmenu="${esc(g.id)}" aria-label="分组操作">${ic("more")}</button>` : ""}</summary><div class="list">${items.length ? items.map(rowHtml).join("") : `<div class="gempty faint">还没有会话，去会话设置里把它移进来吧</div>`}</div></details>`).join("")}<button type="button" class="newgroup" data-newgroup>${ic("plus")} 新建分组</button></div>` : `<div class="card empty"><span class="empty-ic">${ic("paw")}</span>还没有会话呢</div>`;
   if (!key) {
@@ -946,10 +1020,12 @@ VIEWS.sessions = async (v, key) => {
     return;
   }
   const sess = list.find(x => x.key === key) || (s.sessions || []).find(x => x.key === key) || { key };
+  const quickGroup=CAN_COMPANION && list.concat(s.sessions||[]).some(row=>row===sess)?deskSix.canEditGroup(sess):"";
   const root = paint(v, `<div class="split rd-chat-grid"><div class="chatpane">
     <div class="chat">
       <div class="chathead"><a class="iconbtn" href="${esc(cxFrom())}" data-cxback aria-label="返回">${ic("back")}</a>
         <div class="grow"><div class="cx-bc">会话${GROUPS.find(g => g.id === groupOf(sess)) ? " › " + esc(GROUPS.find(g => g.id === groupOf(sess)).name) : ""}</div><div class="t"><span class="nm">${esc(sessName(sess))}</span></div><div class="sub" title="${esc(rawId(sess))}">${esc([sess.chatType === "group" ? "群聊" : sess.chatType === "direct" ? "私聊" : "", cxProviderModel(sess.modelProvider, sess.model), sess.thinkingLevel && "思考 " + sess.thinkingLevel].filter(Boolean).join(" · "))}</div></div>
+        ${quickGroup?`<button type="button" class="sx-chat-scene" data-x="sx-scene" aria-label="本群设置" title="本群设置" aria-haspopup="dialog">${ic("group")}<span>本群设置</span></button>`:""}
         <button type="button" class="iconbtn" data-x="tune" aria-label="模型和思考" title="模型和思考">${ic("tune")}</button>
         <button type="button" class="iconbtn" data-x="menu" aria-label="会话菜单" aria-haspopup="dialog">${ic("more")}</button></div>
       <div class="msgs" id="msgs"><div class="skel"></div></div>
@@ -1031,7 +1107,13 @@ VIEWS.sessions = async (v, key) => {
     }
     const cp = e.target.closest("[data-copy]");
     if (cp) { const ok = await copyText(cp.closest(".codewrap")?.querySelector("code")?.textContent || ""); toast(ok ? "已复制" : "复制没成功，可以长按选中后再复制"); if (ok) { const sp = cp.querySelector("span"); sp.textContent = "已复制 ✓"; cp.classList.add("done"); setTimeout(() => { sp.textContent = "复制"; cp.classList.remove("done"); }, 1800); } return; }
-    const pf = e.target.closest("[data-prof]"); if (pf) return profileSheet(pf.dataset.prof, () => { lastSig = ""; loadHist(true); }, isGroup ? key : null);
+    const pf = e.target.closest("[data-prof]");
+    if(pf){
+      const source=pf.closest(".msg[data-mi]")||pf.closest("section.mg")?.querySelector(".msg[data-mi]");
+      const row=source?lastMs[Number(source.dataset.mi)]:null;
+      const member=quickGroup&&memberOfChat(sess,row);
+      return profileSheet(pf.dataset.prof, () => { lastSig = ""; loadHist(true); }, isGroup ? key : null, member);
+    }
     const ob = e.target.closest("[data-older], [data-newer], [data-latest]");
     if (!ob || ob.disabled) return;
     ob.disabled = true;
@@ -1136,6 +1218,8 @@ VIEWS.sessions = async (v, key) => {
     }
   };
   let jump = null; try { jump = JSON.parse(sessionStorage.getItem("hs-before") || "null"); } catch {} sessionStorage.removeItem("hs-before");
+  const backToMember=deskSix.jumpBack(location.hash);
+  if(backToMember && !jump)jump=backToMember;
   if (jump && jump.href === location.hash && jump.mid != null) await msgs._jumpToMessage(jump.mid);
   else await loadHist();
   viewInterval(v, () => poll(), 4000);
@@ -1205,7 +1289,7 @@ VIEWS.sessions = async (v, key) => {
     } catch (x) { toast(x.message); }
     finally { abortB.disabled = false; }
   };
-  root.addEventListener("click", e => { const b = e.target.closest("[data-x]"); if (!b) return; if (b.dataset.x === "menu") chatMenu(sess, s.defaults); if (b.dataset.x === "tune") openSessionModels(sess,s.defaults); });
+  root.addEventListener("click", e => { const b = e.target.closest("[data-x]"); if (!b) return; if (b.dataset.x==="sx-scene"&&quickGroup&&CAN_COMPANION)return groupScenes.open(quickGroup,v,{from:key}); if (b.dataset.x === "menu") chatMenu(sess, s.defaults); if (b.dataset.x === "tune") openSessionModels(sess,s.defaults); });
   root.querySelector("[data-cxback]")?.addEventListener("click", e => { e.preventDefault(); const to = cxFrom(); sessionStorage.removeItem("cx-from"); location.hash = to; });
   sessionStorage.setItem("cx-last", key);
   if (sessionStorage.getItem("cx-open-tune") === key) { sessionStorage.removeItem("cx-open-tune"); openSessionModels(sess, s.defaults); }
@@ -1714,7 +1798,7 @@ const cxItem = (k, icon, t, d = "", cls = "", dis = "") => `<button type="button
 async function cxRename(x, after) {
   const v = await promptSheet("改名", x.alias || aliasFor(x.key) || "", `给「${rawId(x)}」起个名字`); if (v == null) return;
   const nv = v.trim(), old = x.alias || aliasFor(x.key) || ""; if (nv === old) return;
-  if (await act(() => api.setAlias(x.key, nv), nv ? `已改名为「${nv}」` : "已清除别名")) { if (nv) ALIAS[x.key] = nv; else delete ALIAS[x.key]; x.alias = nv || null; searchIdx = null; after?.(); }
+  if (await act(() => api.setAlias(x.key, nv), nv ? `已改名为「${nv}」` : "已清除别名")) { if (nv) ALIAS[x.key] = nv; else delete ALIAS[x.key]; x.alias = nv || null;  after?.(); }
 }
 function cxGroupPick(x, after) {
   const cur = groupOf(x) || "";
@@ -1722,10 +1806,23 @@ function cxGroupPick(x, after) {
     el.addEventListener("click", async e => { const b = e.target.closest("[data-g]"); if (!b) return; await close(true); if (b.dataset.g === "__new") return groupEdit(null, async () => { await loadGroups(); cxGroupPick(x, after); }); moveToGroup(x.key, b.dataset.g || null, after); });
   }, "cxgroup");
 }
+function memberOfChat(sess,m) {
+  const group=CAN_COMPANION&&deskSix.canEditGroup(sess);
+  const id=senderId(m);
+  if(!group||!m||m.qqInbound!==true||!canShowQqWhy(sess.key,m)||!isOpenId(id)||isAnn(m)||isHb(m))return null;
+  if(m.senderId && String(m.senderId).toUpperCase()!==String(id).toUpperCase())return null;
+  const root=$("#view"),href=location.hash;
+  if(!root?.querySelector(".sx-chat-scene"))return null;
+  return {group,from:sess.key,id,mid:m.id,ok:()=>root.isConnected&&CAN_COMPANION&&location.hash===href};
+}
+function chooseMember(info) {
+  if(info&&info.ok())void deskSix.toMember(info);
+}
 function chatMenu(sess, defaults) {
   const grp = sess.chatType === "group" || qqTarget(sess.key)?.kind === "group";
   const gname = GROUPS.find(g => g.id === groupOf(sess))?.name || "未分组";
   sheet(`<h2>${esc(sessName(sess))}</h2><div class="cx-menu">
+    ${CAN_COMPANION&&deskSix.canEditGroup(sess)&&$("#view .sx-chat-scene")?cxItem("sx-scene",ic("group"),"本群设置","接话方式、夜间和临时安静"):""}
     ${cxItem("rename", ic("pencil"), "改名")}
     ${cxItem("tune", ic("tune"), "模型和思考", [cxProviderModel(sess.modelProvider, sess.model), sess.thinkingLevel && "思考 " + sess.thinkingLevel].filter(Boolean).join(" · "))}
     ${cxItem("group", "▤", "移到分组", "现在：" + gname)}
@@ -1735,6 +1832,7 @@ function chatMenu(sess, defaults) {
     ${cxItem("delete", ic("trash"), "删除会话", "要确认两次，删了不能恢复", "danger")}</div>`, (el, close) => {
     el.addEventListener("click", async e => {
       const b = e.target.closest("[data-m]"); if (!b) return; const k = b.dataset.m; await close(true);
+      if(k==="sx-scene")return $("#view .sx-chat-scene")?.click();
       if (k === "rename") return cxRename(sess, () => route());
       if (k === "tune") return openSessionModels(sess, defaults);
       if (k === "group") return cxGroupPick(sess, () => route());
@@ -1778,12 +1876,13 @@ async function cxRegen(m, key, after) {
   try { await api.regenerate(key, m.id, dlv); toast(dlv ? "正在重新生成，好了会同时发到 QQ" : "正在重新生成（只在控制台）"); after?.(); } catch (x) { toast(cxErr(x, "重新生成")); }
 }
 const cxPlain = m => textOf(m.content).replace(/^\s*-?\s*Attachment origins \(host metadata[^\n]*$/gim, "").trim();
-function msgMenu(m, { ta, isGroup, key, after }) {
+function msgMenu(m, { ta, isGroup, key, sess, after }) {
   const txt = cxPlain(m), sid = senderId(m), isA = m.role === "assistant", isU = m.role === "user";
   const showRegen = CXF.chatRegenerate === true && (isA || isU) && !!m.id;
   const showRecall = CXF.chatRecall === true && (isA || (isU && isGroup));
   const showTiming = xyChat.traceable(m);
   const showWhy = isGroup && isU && !isAnn(m) && !isHb(m) && canShowQqWhy(key,m);
+  const member=showWhy&&memberOfChat(sess,m);
   const offerPromise = !hidden("nook") && (isU||isA) && !!txt && !isAnn(m) && !isHb(m);
   const mode = isA ? "self" : "admin";
   sheet(`<h2>消息操作</h2>${txt ? `<div class="cx-prev">${esc(txt.slice(0, 120))}${txt.length > 120 ? "…" : ""}</div>` : ""}<div class="cx-menu">
@@ -1793,6 +1892,7 @@ function msgMenu(m, { ta, isGroup, key, after }) {
     ${showTiming ? cxItem("reply-trace", ic("clock"), "查看回复过程", "用时、工具、QQ 回执和模型用量") : ""}
     ${showWhy ? cxItem("qq-why",ic("search"),"为什么没回复？","查看这条消息的处理与发送记录") : ""}
     ${offerPromise ? cxItem("make-promise",ic("book"),"记成约定","带到约定簿，确认后才保存") : ""}
+    ${member?cxItem("sx-member",ic("heart"),"本群成员偏好","仅对这位发言者 · 相处手帐"):""}
     ${isGroup && isU && isOpenId(sid) ? cxItem("prof", ic("user"), "看发言人资料", senderLabel(m)) : ""}
     ${showRegen ? cxItem("regenerate", "⟳", "重新生成", "默认只在控制台，可选同时发到 QQ") : ""}
     ${showRecall ? `<div class="cx-rc" id="cxrc"><div class="cx-rcst faint" id="cxrcst">正在查能不能撤回…</div>
@@ -1824,7 +1924,8 @@ function msgMenu(m, { ta, isGroup, key, after }) {
         return;
       }
       if (k === "tools") { if (m.tools.length === 1) { const tk = "t" + (++TOOLSEQ); TOOLS.set(tk, m.tools[0]); return toolSheet(tk); } return sheet(`<h2>工具详情</h2><div class="cx-menu">${m.tools.map(t => { const tk = "t" + (++TOOLSEQ); TOOLS.set(tk, t); return `<button type="button" class="cx-mi ${t.isError ? "danger" : ""}" data-tool="${tk}"><span class="cx-mic">${t.isError ? "✕" : t.status === "pending" ? "…" : "✓"}</span><span class="grow"><b class="mono">${esc(String(t.name || "").replace(/^mcp__[^_]+__/, ""))}</b><small>${esc(tdur(t.durationMs))}</small></span></button>`; }).join("")}</div>`, (el2, c2) => el2.addEventListener("click", async ev => { const tb = ev.target.closest("[data-tool]"); if (tb) { await c2(true); toolSheet(tb.dataset.tool); } })); }
-      if (k === "prof") return profileSheet(sid, null, isGroup ? key : null);
+      if (k === "sx-member") return chooseMember(member);
+      if (k === "prof") return profileSheet(sid, null, isGroup ? key : null, member);
       if (k === "regenerate") return cxRegen(m, key, after);
       if (k === "recall-self" || k === "recall-admin") return cxRecall(m, k.slice(7), key, after);
     });
@@ -4889,11 +4990,12 @@ function taskIndex(){
    ["models#accounts","账号与凭据","lock","模型与用量 · 登录状态和连通测试","凭据管理 凭证 oauth 账号测试 渠道测试 凭据与测试"],
    ["reply-performance","回复性能","pulse","会话 · 群聊速度、慢回复与阶段分布","慢消息 平均 P50 P95 瓶颈 排队 速度"],
    ["settings-health","设置生效检查","gear","性格与对话 · 查看设置是否已读取、触发或送达","保存 网关 已读取 配置生效 验证 开关"],
+   ["changes","改动记录","clock","设置范围、版本和改动前后的差异","撤销 修改记录 还原 变更 旧版本 生效进度"],
    ["social","相处手帐","heart","性格与对话 · 按群、成员管理聊天习惯","关系成长 熟悉度 个人偏好 学习 情绪延续 相处手账"],
    ["nook/promises","约定簿","book","星野日常 · 记录约定与到期提醒","承诺 约定 提醒 改期 到期 待办"],
    ["nook/garden","窗边花园","paw","星野的小窝 · 养植物和装饰房间","浇水 小窝养成 家具 房间装扮"],
    ["sessions","会话","chat","打开群聊，点收到的消息菜单查看回复判断","为什么没回复 沉默 回复判断 没反应"],
-   ["persona#conversation-lab","拟人化实验室","sparkle","性格与对话 · 聊天实验室的行为、关系和最近触发","聊天实验室 行为概率 QQ 聊天实验 拟人化试聊 试一下 预演 双版本试聊 订阅试聊 对比回复"],
+   ["persona#conversation-lab","拟人化实验室","sparkle","性格与对话 · 聊天实验室的行为、关系和最近触发","聊天实验室 行为概率 QQ 聊天实验 拟人化试聊"],
    ["persona#conversation-lab/groups","实验室选群","group","性格与对话 › 拟人化实验室 · QQ 群聊","群聊生效 群聊范围 开启群聊 选群"],
    ["persona#humanlike/c2c","私聊陪伴","user","性格与对话 › 拟人化 · 私聊总开关与子项","主人私聊"],
    ["persona#humanlike/c2cMerge","连发合并","chat","拟人化 › 私聊陪伴 · 一起回复连续发来的消息","私聊合并 连发消息"],
@@ -4935,6 +5037,13 @@ function taskIndex(){
   }
   for(const {key,title,blurb} of HLX)add("persona#humanlike/"+key,title,"people","性格与对话 › 拟人化 › 日常状态 · "+blurb);
   const result=[...items.values()];
+  const action=(tool,t,d,q,icon,href)=>result.unshift({kind:"页面",tool,t,d,q,icon,href});
+  if(CAN_COMPANION)action("today-tasks","今日待办","概览 · 约定提醒、内存告警和等待读取的设置","今天要处理的事 代办","clock","#/overview");
+  action("why-route","为什么没回复？","会话 · 收到的群消息旁点「…」","不回 沉默 处理记录 处理情况 回执","search","#/sessions");
+  action("try-cases","试聊样例夹","内置场景与自存例句 · 离线试规则","试一下 试一句 试聊 样本 模拟 例子 预演","book","#/persona");
+  action("try-pair","双版本试聊","对比已保存和草稿，点生成才用订阅","订阅试聊 对比回复 回答比较","chat","#/persona");
+  if(CAN_COMPANION&&document.querySelector("#view .sx-chat-scene"))
+    action("quick-scene","本群设置","只调整这个群","本群 临时安静 这个群","group",location.hash);
   const tune=document.querySelector('#view .chathead [data-x="tune"]');
   if(tune && !tune.disabled)result.unshift({kind:"页面",t:"模型和思考",d:"调整当前会话，保留正在输入的草稿",q:"切换模型 模型切换 思考档位 思考强度 关闭思考 推理强度",href:location.hash,icon:"tune",openTune:tune});
   return result;
@@ -4951,16 +5060,14 @@ function localMatches(index,query) {
   return index.map(x=>({x,rank:rank(x)})).filter(x=>x.rank>=0).sort((a,b)=>b.rank-a.rank).map(v=>v.x);
 }
 
-let searchIdx = null;
-async function buildIndex() {
-  await loadAliases();
-  const [s, sk, cfg] = await Promise.all([cxSessionList().catch(() => null), api.skills().catch(() => null), api.config().catch(() => null)]);
-  const out = [];
-  for (const x of s?.sessions || []) out.push({ kind: "会话", t: sessName(x), d: [rawId(x), x.channel, x.model].filter(Boolean).join(" · "), q: [x.key, x.label, x.displayName, aliasFor(x.key)].filter(Boolean).join(" "), href: "#/sessions/" + encodeURIComponent(x.key), icon: "chat" });
+async function buildIndex(signal) {
+  const [sk,cfg]=await Promise.all([api.skills(signal),api.config(signal)]);
+  const out=[];
   for (const x of asArr(sk?.skills ?? sk)) out.push({ kind: "技能", t: (x.emoji ? x.emoji + " " : "") + (x.name || x.id), d: x.description === "••" ? "" : x.description || "", skill: x.name || x.id, icon: "plug" });
   const walk=(o,p=[])=>{
     if(!o||typeof o!=="object"||p.length>=6)return;
     for(const [k,v] of Object.entries(o)){
+      if(out.length>=1500)return;
       const path=[...p,k];
       out.push({kind:"配置",t:path.join("."),d:"网关配置 › 完整配置（只读）",href:"#/system#config",cfg:path,icon:"gear"});
       walk(v,path);
@@ -5496,8 +5603,11 @@ VIEWS.behavior = async v => {
 };
 
 // ---------- v2.4 个人档案 ----------
-async function profileSheet(id, after, sessKey) {
+async function profileSheet(id, after, sessKey, member) {
+  const openedFrom=location.hash,epoch=deskSix.visitEpoch();
   let d, it = null; try { d = await api.profile(id); if (sessKey) it = await api.interactions(sessKey).then(r => (r.people || []).find(p => String(p.id).toLowerCase() === String(id).toLowerCase())).catch(() => null); } catch (x) { return toast(notReady(x) ? "档案功能后台还没开放" : x.message); }
+  if(openedFrom!==location.hash||epoch!==deskSix.visitEpoch())return;
+  if(member&&(String(member.id).toUpperCase()!==String(id).toUpperCase()||!member.ok()))member=null;
   const p = d.profile || {};
   sheet(`<h2>${qqFace(d.qqAvatarRef,aliasFor(id) || p.name || d.lastSeenName,null,"profile")}${esc(aliasFor(id) || p.name || d.lastSeenName || shortId(id))}</h2>
     <div class="faint mono" style="font-size:12px;overflow-wrap:anywhere">${esc(String(id).toLowerCase())}</div>
@@ -5505,7 +5615,9 @@ async function profileSheet(id, after, sessKey) {
     <form id="pf"><label class="field"><span>称呼</span><input class="input" name="name" maxlength="40" value="${esc(p.name || "")}" placeholder="比如：小葵"></label>
     <label class="field"><span>备注</span><textarea class="input" name="note" rows="6" maxlength="4000" style="height:auto;padding:10px 13px" placeholder="喜好、生日、聊过的事…只存在控制台，不会进星野的上下文">${esc(p.note || "")}</textarea></label>
     <div class="faint" style="font-size:12px;margin:-4px 0 12px">档案只保存在控制台里，星野看不到。两项都清空就会删掉这份档案。</div>
+    ${member?`<button class="btn sx-member-entry" type="button" data-sx-member>${ic("heart")}本群成员偏好</button>`:""}
     <div style="display:flex;gap:10px"><button type="button" class="btn" data-close style="flex:1">关闭</button><button class="btn primary" style="flex:2">保存</button></div></form>`, (el, close) => {
+    el.querySelector("[data-sx-member]")?.addEventListener("click",async()=>{if(await close())chooseMember(member)});
     el.querySelector("[data-close]").onclick = close; el.querySelector("[data-close2]")?.addEventListener("click", close);
     el.querySelector("#pf").onsubmit = async e => {
       e.preventDefault(); const f = new FormData(e.target), name = String(f.get("name")).trim(), note = String(f.get("note")).trim();
@@ -5553,53 +5665,62 @@ function groupMenu(g, after) {
   });
 }
 const hl = (t, q) => { const e = esc(t); if (!q) return e; const qe = esc(q).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); return e.replace(new RegExp(qe, "gi"), m => `<mark>${m}</mark>`); };
-function searchSheet() {
-  sheet(`<div class="search">${ic("search")}<input class="input" id="gq" type="search" placeholder="查找功能、设置、会话和消息…" autocomplete="off"></div><div id="gr" class="gres"></div>`, async (el, close) => {
-    const q = el.querySelector("#gq"), box = el.querySelector("#gr"); setTimeout(() => q.focus(), 60);
-    box.innerHTML = `<div class="faint" style="padding:16px 4px">正在准备索引…</div>`;
-    const pages=taskIndex(),ownerState=[CAN_CLI,CAN_COMPANION].join(":");
-    let sel=0,hits=[],localIndex=pages;
-    let srv = null, seq = 0, tmr;
-    const sessHit = x => ({ kind: "会话", t: sessName(x), d: [rawId(x), x.channel, x.model].filter(Boolean).join(" · "), href: "#/sessions/" + encodeURIComponent(x.key), icon: "chat" });
+function searchSheet(initial="tasks") {
+  const pages=taskIndex(),ownerState=[CAN_CLI,CAN_COMPANION].join(":"),epoch=deskSix.visitEpoch();
+  const permitted=()=>!!$(".shell",app)&&epoch===deskSix.visitEpoch()&&ownerState===[CAN_CLI,CAN_COMPANION].join(":");
+    const sessHit = x => {
+      const model=(provider,id)=>!id?"":!provider||String(id).includes("/")?String(id):provider+"/"+id;
+      const configured=model(x.modelProvider,x.model),active=model(x.activeModelProvider,x.activeModel);
+      const name=sessName(x),title=x.gatewayDisplayName;
+      const sameModel=active===configured||x.activeModel===x.model&&(!x.modelProvider||!x.activeModelProvider);
+      const locations=[x.key,x.label,x.alias,x.displayName,title,x.modelProvider,x.activeModelProvider,x.model,x.activeModel,configured,active];
+      return {kind:"会话",t:name,d:[rawId(x),x.channel,configured,active&&!sameModel?"当前 "+active:""].filter(Boolean).join(" · "),
+        q:locations.filter(Boolean).join(" "),href:"#/sessions/"+encodeURIComponent(x.key),icon:"chat"};
+    };
     const msgHit = r => { const sx = (sessCache?.sessions || []).find(y => y.key === r.sessionKey); const g = GROUPS.find(x => x.id === r.groupId);
       return { mid: r.messageId, kind: "消息", t: String(r.snippet || "").replace(/\s+/g, " ").slice(0, 140), d: [r.alias || r.displayName || (sx ? sessName(sx) : r.sessionKey), g?.name, r.role === "assistant" ? "星野" : r.role === "user" ? "用户" : r.role, r.timestamp ? fmtTime(r.timestamp) : ""].filter(Boolean).join(" · "), href: "#/sessions/" + encodeURIComponent(r.sessionKey), icon: "chat", msg: true }; };
-    const fetchSrv = s => { clearTimeout(tmr); const my = ++seq; if (!s) { srv = null; return; } tmr = setTimeout(async () => {
-      const [a, b] = await Promise.allSettled([api.sessions(0, s), s.length >= 2 ? api.search(s, 15) : Promise.resolve({ results: [] })]);
-      if (my !== seq) return; srv = [...(a.status === "fulfilled" ? (a.value.sessions || []).map(sessHit) : []), ...(b.status === "fulfilled" ? (b.value.results || []).map(msgHit) : [])];
-      if (b.status === "fulfilled" && b.value.truncated) srv.push({ kind: "提示", t: "结果太多，只显示前 15 条，换个更具体的词试试", d: "", icon: "search", none: true }); draw(); }, 260); };
-    const draw = () => {
-      const s = q.value.trim().toLowerCase();
-      const local=localMatches(localIndex,s);
-      const found = new Set(srv?.filter(x => x.kind === "会话").map(x => x.href));
-      const tasks=local.filter(x=>x.kind==="页面");
-      const other=local.filter(x=>x.kind!=="页面" && (x.kind!=="会话"||!found.has(x.href)));
-      hits=(s?[...tasks.slice(0,9),...other.filter(x=>x.kind==="配置"&&x.t.toLowerCase()===s),...(srv||[]),...tasks.slice(9),...other.filter(x=>x.kind!=="配置"||x.t.toLowerCase()!==s)]:local).slice(0,40);
-      sel = Math.min(sel, Math.max(0, hits.length - 1));
-      box.innerHTML = hits.length ? hits.map((x, i) => `<button class="row" data-i="${i}" ${i === sel ? 'aria-selected="true"' : ""}>${ic(x.icon)}<div class="grow"><div class="t ${x.msg ? "snip" : ""}" style="font-weight:500">${x.msg ? hl(x.t, q.value.trim()) : esc(x.t)}</div>${x.d ? `<div class="d">${esc(x.d)}</div>` : ""}</div><span class="pill">${x.kind}</span></button>`).join("") : `<div class="empty">没有找到「${esc(q.value)}」</div>`;
-    };
-    const go = async x => {
-      if(!x||x.none||!await close(true))return;
-      clearTimeout(tmr);++seq;
-      if (x.skill) { location.hash = "#/plugins"; setTimeout(() => skillSheet(x.skill, searchIdx.find(y => y.skill === x.skill)), 400); return; }
+  function select(x,extra){
+    if(!permitted())return;
+    if(x.tool==="try-pair"||x.tool==="try-cases"){
+      const openTrial=x.tool==="try-pair"?"compare":"shelf";
+      const here=document.querySelector(`#view .pr-actions [data-rehearse="${openTrial}"]`);
+      if(here)return here.click();
+      if(location.hash==="#/persona")return toast("等性格页加载完成后再试。");
+      return deskSix.moveTo("#/persona",{openTrial});
+    }
+    if(x.tool==="quick-scene")return document.querySelector("#view .sx-chat-scene")?.click();
+    if(x.tool==="why-route"){
+      const here=document.querySelector("#view .sx-chat-scene");
+      if(!here)routeToPage(x);
+      return toast("在群会话里点收到的消息旁的「…」，选择「为什么没回复？」");
+    }
+    if(x.href==="#/social"&&CAN_COMPANION&&document.querySelector("#view .sx-chat-scene")){
+      const from=(()=>{try{return decodeURIComponent(location.hash.slice("#/sessions/".length))}catch{return ""}})();
+      const group=deskSix.groupOfSession(from);
+      if(group)return deskSix.toMember({group,from,ok:permitted});
+    }
+    if(x.tool==="today-tasks"){
+      if(current==="overview")return sxTodayTarget();
+      deskSix.moveTo("#/overview",{focusToday:true});return;
+    }
+    if(x.href==="#/overview"&&x.t==="内存预警"){
+      if(current==="overview")return sxMemoryTarget();
+      deskSix.moveTo("#/overview",{memory:true});return;
+    }
+    if(x.skill){
+      location.hash="#/plugins";
+      setTimeout(()=>{if(permitted()&&location.hash==="#/plugins")skillSheet(x.skill,extra?.find(y=>y.skill===x.skill))},400);
+      return;
+    }
       if (x.mid != null) {
         const jump = x.href === location.hash && $("#msgs")?._jumpToMessage;
         if (jump) return jump(x.mid);
         sessionStorage.setItem("hs-before", JSON.stringify({ href: x.href, mid: x.mid }));
       }
       routeToPage(x);
-    };
-    q.oninput = () => { sel = 0; srv = null; fetchSrv(q.value.trim()); draw(); };
-    q.onkeydown = e => { if (e.key === "ArrowDown") { sel = Math.min(sel + 1, hits.length - 1); draw(); e.preventDefault(); } if (e.key === "ArrowUp") { sel = Math.max(sel - 1, 0); draw(); e.preventDefault(); } if (e.key === "Enter" && !e.isComposing && e.keyCode!==229) go(hits[sel]); };
-    box.onclick = e => { const b = e.target.closest("[data-i]"); if (b) go(hits[+b.dataset.i]); };
-    draw();
-    const apply=rows=>{
-      if(!el.isConnected||ownerState!==[CAN_CLI,CAN_COMPANION].join(":"))return;
-      searchIdx=rows;localIndex=[...pages,...rows];draw();
-    };
-    if(searchIdx)apply(searchIdx);
-    else void buildIndex().then(apply).catch(()=>{});
-    if(!GROUPS.length)void loadGroups().catch(()=>{});
-  }, "search");
+  }
+  return openFinder({sheet,esc,highlight:hl,api,buildExtra:buildIndex,sessionList:cxSessionList,pages,match:localMatches,trackViewport,select,
+    sessionHit:sessHit,messageHit:msgHit,permitted,initial,canAdmin:CAN_COMPANION});
 }
 document.addEventListener("keydown", e => {
   if ((e.key === "k" && (e.metaKey || e.ctrlKey)) || (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName))) { if ($(".shell") && !$(".sheet")) { e.preventDefault(); searchSheet(); } }
@@ -5615,13 +5736,13 @@ document.addEventListener("keydown", e => {
   addEventListener("touchstart", e => { y0 = scrollY <= 0 && !$(".sheet") && $(".shell") && !e.target.closest(".msgs,.logs,textarea") ? e.touches[0].clientY : null; dy = 0; }, { passive: true });
   addEventListener("touchmove", e => { if (y0 == null) return; dy = Math.max(0, e.touches[0].clientY - y0); const d = Math.min(dy * 0.5, 80); ind.style.transform = `translate(-50%, ${d - 50}px) rotate(${dy * 2}deg)`; ind.style.opacity = Math.min(1, dy / 120); ind.classList.toggle("ready", dy > 140); }, { passive: true });
   addEventListener("touchend", async () => { if (y0 == null) return; const go = dy > 140; y0 = null;
-    if (go) { ind.classList.add("spin"); ind.style.transform = "translate(-50%, 20px)"; searchIdx = null; await route(); toast("已刷新"); }
+    if (go) { ind.classList.add("spin"); ind.style.transform = "translate(-50%, 20px)";  await route(); toast("已刷新"); }
     ind.classList.remove("spin", "ready"); ind.style.transform = ""; ind.style.opacity = 0; });
 })();
 
 // ---- 6 PWA ----
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
-  addEventListener("load", () => navigator.serviceWorker.register("/sw.js?v=2026.12.28.2").catch(() => {}));
+  addEventListener("load", () => navigator.serviceWorker.register("/sw.js?v=2026.12.29").catch(() => {}));
 }
 
 
@@ -6185,7 +6306,7 @@ function v3ResolveLab(owner,body,nav) {
 }
 async function v3ConversationLab(body) {
   const owner=V3;
-  const { mountConversationLab } = await import("./conversation-lab.js?v=2026.12.28.2");
+  const { mountConversationLab } = await import("./conversation-lab.js?v=2026.12.29");
   if (owner!==V3||!body.isConnected)return;
   const onReady=()=>{
     if(owner!==V3||!body.isConnected)return;
@@ -6200,7 +6321,7 @@ async function v3ConversationLab(body) {
     v3WritePlace("#/persona#conversation-lab"+(key?"/"+key:""));
     v3GroupReturn(owner.el,owner.k);
   };
-  await mountConversationLab(body,{request:rawReq,toast,confirmDialog,sheet,onFeature,onReady});
+  await mountConversationLab(body,{request:rawReq,toast,confirmDialog,sheet,onFeature,onReady,restore:deskSix.visiting().restore});
 }
 const V3T = [
   ["persona", "性格与对话", "people", "聊天、主动搭话与相处方式", [
@@ -6524,6 +6645,14 @@ async function v3topic(T, sec, opts = {}) {
     el.querySelector(".v3head").append(tray);
     watchPersonaDrafts(el,v,T);
     installRehearsal(el,{request:rawReq,sheet,jump:(id,sub)=>v3goSec(id,true,sub)});
+    const trialVisit=deskSix.visiting(location.hash,false).openTrial;
+    if(trialVisit&&["compare","shelf","lab"].includes(trialVisit)){
+      deskSix.stopVisit();
+      queueMicrotask(()=>{
+        if(!el.isConnected||V3?.el!==el||location.hash!=="#/persona")return;
+        el.querySelector(`.pr-actions [data-rehearse="${trialVisit}"]`)?.click();
+      });
+    }
     xy.personaBoard(el,{api,sceneButton:groupScenes.button,bindScenes:groupScenes.bind,read:rawReq,confirm:confirmDialog,notify:toast,dirty:v3dirty,jump:(id,sub)=>v3goSec(id,true,sub),changed:reloadSection});
     // Only read-only summaries. Never replace an editable section or its draft here.
     el.addEventListener("xy-settings-saved",()=>{
@@ -6784,7 +6913,7 @@ async function v4Overview(body) {
     const voiceMode = !V && !missing.includes("语音") ? "模型决定" : V?.enabled===false && (vc?vc.enabled!==false:V.defaultEnabled===true)?"已暂停":"";
     const stickerMode = P?.enabled===false && (sc?sc.enabled!==false:P.defaultEnabled===true)?"已暂停":"";
     const digestMode = !groupSettings?"":dc===null?"多个会话":!dc?"未列出":!dg.enabled&&dc.enabled?"已暂停":"";
-    return `<div class="v4grow" data-overview-group="${k}" tabindex="-1"><div class="v4gn"><b>${esc(nm)}</b><span class="faint mono fs">${esc(shortId(k.slice(6)))}</span>${groupScenes.button(k)}</div><div class="v4tags">
+    return `<div class="v4grow" data-overview-group="${k}" tabindex="-1"><div class="v4gn"><b>${esc(nm)}</b><span class="faint mono fs">${esc(shortId(k.slice(6)))}</span>${groupScenes.button(k)}${CAN_COMPANION&&/^group:[a-f0-9]{32}$/.test(k)?`<a href="#/social/${k.slice(6)}" class="sx-group-pref" aria-label="${esc(nm)}的群友偏好">${ic("user")}群友偏好</a>`:""}</div><div class="v4tags">
       ${tag(vOn,"语音","#/voice#rules","发语音规则 › 按群",voiceMode)}
       ${tag(sOn,"表情","#/stickers#params","发表情参数 › 按群",stickerMode)}
       ${tag(group.basicOn,"常规拟人化","#/persona#humanlike","常规拟人化 › 按群设置",group.basicWord)}
@@ -6881,7 +7010,7 @@ async function boot() {
   await ensureFeatures().catch(() => {});
   const ownerChanged = CAN_COMPANION !== (me.isOwner === true);
   CAN_COMPANION = me.isOwner === true;
-  if (ownerChanged || cliAllowed(me)!==CAN_CLI) searchIdx = null;
+
   const suspendedView=suspendedUi?.content?.querySelector("#view");
   const resumable=!suspendedView?._endDesk || (suspendedView?._pauseNook && suspendedView?._resumeNook);
   if (suspendedUi && suspendedUi.current !== "companion" && resumable && !ownerChanged && cliAllowed(me) === suspendedUi.canCli) { CAN_CLI = cliAllowed(me); restoreSuspendedUi(); return; }

@@ -47,6 +47,7 @@ function fixture(t) {
   };
   const deps = {
     path, fs, createPersonaEvidence, FUN_DIR:dir, httpErr:fail,
+    settingChanges: { capture: () => undefined },
     GW:"test", gwHello:{server:{pid:100}},
     readPersonaGatewayStart: async (gw,pid) => {
       assert.equal(pid,100);

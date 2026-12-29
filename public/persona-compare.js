@@ -1,5 +1,5 @@
-import {ic} from "./icons.js?v=2026.12.28.2";
-import {behaviorNames} from "./persona-rehearsal-rules.js?v=2026.12.28.2";
+import {ic} from "./icons.js?v=2026.12.29";
+import {behaviorNames} from "./persona-rehearsal-rules.js?v=2026.12.29";
 
 // The two drafts live in their original editors. Keep the judge local until the
 // owner explicitly requests a pair. Never serialize editor or runtime objects.

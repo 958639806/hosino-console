@@ -48,7 +48,7 @@ function item(r,id,opened) {
 }
 function shell() {
   return '<section class="sh-center view" aria-labelledby="sh-title">'+
-    '<header class="sh-head"><div><a href="#/persona">性格与对话</a><h1 id="sh-title">设置生效检查</h1></div>'+
+    '<header class="sh-head"><div><a href="#/persona">性格与对话</a><h1 id="sh-title">设置生效检查</h1><a class="sx-history-link" href="#/changes">查看改动记录和恢复草稿</a></div>'+
     '<button type="button" class="sh-button" data-sh-refresh>重新核对</button></header>'+
     '<p class="sh-guide">保存后，网关读到了吗？展开各项查看本次运行的记录。时间按 UTC+8 显示。</p>'+
     '<p data-sh-live role="status" aria-live="polite"></p><div data-sh-page></div></section>';

@@ -103,6 +103,30 @@ function observeScene(sc,prefs,t,start){
   const applied=valid && prefs ? sc.exists===(prefs.updatedAt>0) && sc.updatedAt===prefs.updatedAt && observedAt>=prefs.updatedAt : null;
   return {ready:!!valid,observedAt,applied,reason:!start||!observedAt?"not_ready":!fresh?"stale":!valid?"invalid":applied?"ready":"pending"};
 }
+// The social observer has its own acknowledgement. It only uses settings
+// in normal / friends mode. Reconcile the independent, current scene scan.
+export function socialSceneReader(dir,scan,t,startedAt) {
+  const pending=()=>({state:"pending",until:0});
+  try{
+    const prefs=preferences(dir);
+    const checked=observeScene(scan,prefs,t,stamp(startedAt,t));
+    if(checked.applied!==true)return pending;
+    const allowed=new Set(scan.supportedGroups);
+    const hour=3600000, day=24*hour;
+    const elapsed=(t+8*hour)%day;
+    const night=elapsed<8*hour||elapsed>=23*hour;
+    const shift=(elapsed<8*hour?8:elapsed<23*hour?23:32)*hour-elapsed;
+    return key=>{
+      if(!allowed.has(key))return pending();
+      const row=prefs.groups[key]||DEFAULT;
+      const state=row.mode==="mention"?"mention":row.quietUntil>t?"quiet":row.night&&night?"night":"open";
+      // Never assume that crossing a time boundary authorized a later call.
+      const until=Math.min(checked.observedAt+12*60000+1,
+        state==="quiet"?row.quietUntil:row.night&&state!=="mention"?t+shift:Infinity);
+      return {state,until};
+    };
+  }catch{return pending}
+}
 function sample(hb,legacy,t,start,minutes){
   const row=hb?.version===1?hb:{};
   const scannedAt=stamp(row.scannedAt,t), checkedAt=stamp(row.checkedAt,t);
@@ -153,11 +177,11 @@ export function createPersonaEvidence({dir,gatewayStart,listGroups,now=Date.now}
     for(const {key} of available)if(prefs.groups[key])groups[key]=prefs.groups[key];
     return {...prefs,groups,available,now:t,...status};
   }
-  async function scenes(){
-    const x=await inputs();
+  async function scenes(force=false){
+    const x=await inputs(force);
     return view(x,preferences(dir));
   }
-  async function save(b,assertCurrent=()=>{}){
+  async function save(b,assertCurrent=()=>{},committed){
     if(!only(b,["confirm","revision","key","mode","night","quietMinutes"]) ||
        b.confirm!==true || typeof b.key!=="string" || !GROUP.test(b.key) ||
        typeof b.revision!=="string" || !/^[0-9a-f]{64}$/.test(b.revision) ||
@@ -178,7 +202,8 @@ export function createPersonaEvidence({dir,gatewayStart,listGroups,now=Date.now}
     const groups={...old.groups,[b.key]:row};
     if(equal(row,DEFAULT))delete groups[b.key];
     const saved=replaceOne(dir,old.revision,{version:1,updatedAt:Math.max(x.t,old.updatedAt+1),groups});
-    return {...view(x,saved),ok:true,changed:true};
+    const change=committed?.({kind:"scene",key:b.key,before:previous,after:row,revision:saved.revision,stamp:x.t});
+    return {...view(x,saved),ok:true,changed:true,...(change?{change}:{})};
   }
   async function runtime(base,h){
     const x=await inputs();

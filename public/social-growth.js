@@ -1,4 +1,4 @@
-import { ic } from "./icons.js?v=2026.12.28.2";
+import { ic } from "./icons.js?v=2026.12.29";
 
 const endpoint = "/api/fun/social";
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c =>
@@ -72,7 +72,7 @@ function names(list, fallback) {
 function readStatus(data) {
   if (!data.ready) return ["warn", "等待授权", text(data.reason,"暂时无法核实已授权的群，请稍后刷新。")];
   const rt=data.runtime;
-  if (rt?.connected!==true) return ["warn","网关未接入","可保存设置和试演。网关接入前，群聊不会使用这些设置。"];
+  if (rt?.connected!==true) return ["warn","暂未确认读取","网关未接入、刚重启或读取记录过期时，都可能出现这种情况。可以先试演，稍后刷新确认。"];
   if (rt.applied!==true || rt.revision!==data.revision)
     return ["warn","等待读取","网关还没有确认读到这次设置。稍后刷新可核对进度。"];
   return ["ok","网关已读取", (time(rt.readAt)?date(rt.readAt)+" 读取。":"")+"实际采用要看这位成员的后续对话。"];
@@ -287,6 +287,8 @@ export async function mount(host,ctx) {
   mounts.get(host)?.();
   let disposed=false, state=null, viewTime=0, loadN=0, previewN=0, timer;
   let groupKey="", personId="", draft=null, pending=null, busy="", feedback="", failed=false;
+  let editLink="",restored=ctx.restore;
+  const fromChat=typeof ctx.fromChat==="string"&&/^#\/sessions\/[^#?\s]+$/.test(ctx.fromChat)?ctx.fromChat:"";
   let stale=false, opened=false, trial={line:"",wait:false,result:null};
   const live=()=>!disposed && (typeof ctx.alive!=="function"||ctx.alive());
   const now=()=>state.now+Math.max(0,Date.now()-viewTime);
@@ -309,7 +311,7 @@ export async function mount(host,ctx) {
     trial.result=null;
   }
   function freshPage(g,p) {
-    groupKey=g;personId=p;
+    groupKey=g;personId=p;editLink="";
     draft=settings(member()?.settings);
     trial={line:"",wait:false,result:null};
     pending=null;opened=false;feedback="";failed=false;
@@ -323,8 +325,27 @@ export async function mount(host,ctx) {
     if (first) {
       const incoming=typeof ctx.groupKey==="string"?ctx.groupKey.replace(/^(agent:main:qqbot:(default:)?)?group:/i,"").toUpperCase():"";
       const g=(ctx.groupKey||ctx.personId)?next.groups.find(g=>g.group===incoming):next.groups.find(g=>g.members.length)||next.groups[0];
-      const who=ctx.personId ? g?.members.find(m=>m.person===ctx.personId):g?.members[0];
+      const who=ctx.personId ? g?.members.find(m=>m.person===ctx.personId):(ctx.requirePick||ctx.requestedMember||ctx.groupKey?null:g?.members[0]);
       freshPage(g?.group||"",who?.person||"");
+      if(ctx.requestedMember&&!who)inform("没有找到可核对的同群成员，请按群和成员手动选择。");
+      if(restored){
+        const d=restored;restored=null;
+        const proposed=settings(draft), patch=d.patch;
+        if(d.kind==="social"&&proposed&&who&&!who.blocked&&!who.stale&&!who.reason&&who.configured&&d.group===groupKey&&d.person===personId&&
+           d.revision===state.revision&&patch&&Object.keys(patch).length&&
+           Object.keys(patch).every(k=>k==="emotionMinutes"||Object.hasOwn(preferences,k))){
+          for(const [k,val] of Object.entries(patch)){
+            if(k==="emotionMinutes")proposed.emotionMinutes=val;
+            else proposed.overrides[k]=val;
+          }
+          if(settings(proposed)){
+            draft=proposed;
+            inform("已回填这位群友的草稿，未修改开关。核对后再保存。");
+            return;
+          }
+        }
+        inform("当前范围或版本与记录不一致，未回填草稿。",true);
+      }
     } else {
       const current=group(),who=member();
       freshPage(current?.group||"",who?.person||"");
@@ -352,16 +373,106 @@ export async function mount(host,ctx) {
     if (live()&&ticket===loadN) {busy="";render(initial?null:"refresh");}
   }
   function cancelTimer() {clearTimeout(timer);timer=undefined;}
+  // Re-read independently of the save flow. Switching tabs must never post a
+  // draft or silently rebase it over a newer revision for the same member.
+  let resume,waitingForResume=false;
+  function stopResume(){
+    resume?.abort();
+    resume=null;
+  }
+  function visibility(){
+    stopResume();
+    if(host.ownerDocument?.hidden){cancelTimer();waitingForResume=true;return}
+    ticker();
+    if(waitingForResume)void recheck();
+  }
+  async function recheck(){
+    if(!live()||host.ownerDocument?.hidden||busy||pending)return;
+    waitingForResume=false;
+    if(stale||!state)return;
+    const controller=resume=new AbortController(),base=state,ticket=loadN;
+    const current=()=>live()&&state===base&&ticket===loadN&&resume===controller&&
+      !controller.signal.aborted&&!host.ownerDocument?.hidden;
+    const badge=host.querySelector("[data-sx-scene-badge]");
+    if(badge){badge.classList.remove("sg-active");badge.textContent="核对中"}
+    try{
+      const response=await ctx.rawReq("GET",endpoint,undefined,controller.signal);
+      if(!current()||busy||stale)return;
+      if(pending){waitingForResume=true;return}
+      const next=checkData(response);
+      if(next.revision<base.revision)throw Error("older");
+      const m=member(), g=next.groups.find(x=>x.group===groupKey);
+      const same=g?.members.find(x=>x.person===personId);
+      const lost=!!m&&(!same||same.blocked||same.stale||m.configured&&!same.configured);
+      if(!next.ready||lost){
+        adopt(next,false);
+        inform("群或成员状态有变化，请重新核对。",true);
+      }else if(dirty()&&(next.revision!==base.revision||
+         JSON.stringify(settings(same?.settings))!==JSON.stringify(settings(m?.settings)))){
+        stale=true;invalidate();
+        inform("其他页面更新了设置。已保留草稿，需刷新核对。",true);
+      }else{
+        const preserve=dirty();
+        state=next;viewTime=Date.now();
+        if(!preserve)draft=settings(member()?.settings);
+        if(!g){groupKey="";personId=""}
+        if(m&&!same)personId="";
+        invalidate();
+      }
+    }catch(e){
+      if(!current()||busy)return;
+      if(pending){waitingForResume=true;return}
+      invalidate();error(e,true);
+      if(state)stale=true;
+    }finally{
+      if(resume===controller){
+        resume=null;
+        if(live()&&!host.ownerDocument?.hidden&&loadN===ticket&&!busy&&!pending){
+          const focus=host.ownerDocument?.activeElement;
+          render(focus&&host.contains(focus)?focus.dataset?.key||focus.dataset?.action:null);
+        }
+      }
+    }
+  }
+  function sceneInfo(g,clock) {
+    const scene=g?.scene;
+    if(!scene){
+      const loaded=member()?.active===true&&readStatus(state)[0]==="ok";
+      return {message:(loaded?"手帐模块已就绪。":"")+"当前版本缺少本群场景，请到本群设置核对。",blocked:true,label:loaded?"待核对":"待生效",left:0};
+    }
+    const left=scene?.until-clock;
+    const sceneState=Number.isSafeInteger(scene?.until)&&left>0?scene.state:"pending";
+    const limit={mention:"仅点名",night:"夜间安静",quiet:"临时安静"};
+    const valid=Object.hasOwn(limit,sceneState);
+    const message=sceneState==="open"?"":valid
+     ?"本群处于「"+limit[sceneState]+"」，暂不使用或学习相处偏好。设置可以保存，恢复正常接话后再核对。"
+     :"群场景尚待核对。设置可以保存，稍后刷新查看当前是否可用。";
+    return {message,blocked:sceneState!=="open",label:valid?"本群暂缓":"待核对",left:sceneState==="pending"?0:left};
+  }
   function ticker() {
     cancelTimer();
     const m=member(), part=host.querySelector("[data-mood]");
-    if (!live() || !m || !part || host.ownerDocument?.hidden) return;
-    const clock=now();
-    part.innerHTML=moodBlock(m,clock);
-    const row=m.view?.mood;
-    if (moodInfo(row,clock)) {
+    if (!live() || host.ownerDocument?.hidden || !state) return;
+    const clock=now(),scene=sceneInfo(group(),clock);
+    const note=host.querySelector("[data-sx-scene-policy]");
+    const badge=host.querySelector("[data-sx-scene-badge]");
+    if(note&&scene.blocked&&!stale){
+      note.hidden=false;
+      if(note.textContent!==scene.message)note.textContent=scene.message;
+      if(badge){
+        badge.classList.remove("sg-active");
+        if(badge.textContent!==scene.label)badge.textContent=scene.label;
+      }
+    }
+    if (m&&part)part.innerHTML=moodBlock(m,clock);
+    const row=m?.view?.mood;
+    let next=scene.left>0?scene.left:Infinity;
+    if (part&&m&&moodInfo(row,clock)) {
       const left=row.until-clock, half=(row.until+row.at)/2-clock;
-      timer=setTimeout(ticker,Math.max(40, Math.min(left,(left%60000)||60000,half>0?half:60000,30000)));
+      next=Math.min(next,left,(left%60000)||60000,half>0?half:60000,30000);
+    }
+    if(Number.isFinite(next)){
+      timer=setTimeout(ticker,Math.max(40,next));
       timer?.unref?.();
     }
   }
@@ -410,14 +521,22 @@ export async function mount(host,ctx) {
     try {
       const reply=await ctx.rawReq("POST",endpoint,body);
       if (!live()||ticket!==loadN) return;
-      adopt(reply,false);
+      // Updated servers return a change marker. Confirm the committed version
+      // independently before clearing the editor after a confirmed save.
+      const check=reply?.change && body.action==="set" ? await ctx.rawReq("GET",endpoint) : reply;
+      if(!live()||ticket!==loadN)return;
+      if(reply?.change && body.action==="set" && (check?.revision!==reply?.revision||!verified(check?.groups?.find(g=>g.group===body.group)?.members?.find(p=>p.person===body.person),body))){
+        throw Object.assign(new Error("readback conflict"),{status:409});
+      }
+      adopt(check,false);
       const updated=member();
       if (state.revision<=original || !verified(updated,body)) {
         stale=true;
         inform("返回的状态与操作不一致。请先刷新核对。",true);
       } else {
         const ok=action==="set"?"设置已保存":action==="pause"?"手帐已暂停":controls[action][0]+"完成";
-        inform(ok+"。");ctx.toast?.(ok);
+        if(/^[a-f0-9]{24}$/.test(reply.change?.id))editLink=reply.change.id;
+        inform(ok+"。"+(reply.change?.unavailable?"改动记录未能写入，请勿重复保存。":""));ctx.toast?.(ok);
       }
     } catch(e) {if (!live()||ticket!==loadN) return;error(e,true);}
     if (live()&&ticket===loadN) {busy="";render(failed?"refresh":"notice");}
@@ -464,8 +583,10 @@ export async function mount(host,ctx) {
       ${selector("group","群聊",state.groups,"group",groupKey,names(state.groups,"群聊"),locked)}
       ${selector("member","群友",g?.members||[],"person",personId,names(g?.members||[],"群友"),locked)}
       </div>`:"";
+    const scene=sceneInfo(g,now());
     const intro=`<div class="sg-runtime sg-${tone}" role="status">
-      <strong>${ic(tone==="ok"?"checkCircle":"clock")}${title}</strong><span>${esc(explanation)}</span></div>${selectors}`;
+      <strong>${ic(tone==="ok"?"checkCircle":"clock")}${title}</strong><span>${esc(explanation)}</span></div>${selectors}
+      ${g?`<p class="sg-blocked" role="status" data-sx-scene-policy ${scene.blocked&&!stale?"":"hidden"}>${esc(scene.message)}</p>`:""}`;
     if (!m) {
       const msg=!state.ready?"暂时看不到相处记录":!state.groups.length?"还没有可选的群":
         !g?"请选择群聊":!g.members.length?"这个群还没有可选的成员":"请选择一位群友";
@@ -473,11 +594,13 @@ export async function mount(host,ctx) {
         <p>只有已获授权的群和实验室记录过的成员会出现在这里。</p>
         <a class="sg-button" href="#/persona#conversation-lab/groups">去看看实验室范围 ${ic("chev")}</a></section>`;
     }
-    const active=!!m.settings.enabled&&!m.blocked&&m.active===true&&tone==="ok";
-    const label=stale?"待核对":m.blocked||(m.settings.enabled&&m.reason)?"使用受限":m.stale?"待重建":m.configured===false?"未启用":!m.settings.enabled?"已暂停":active?"已就绪":"待生效";
+    const sceneRelevant=m.settings.enabled&&!m.blocked&&!m.reason&&!m.stale&&!stale;
+    const active=sceneRelevant&&!scene.blocked&&m.active===true&&tone==="ok";
+    const label=stale?"待核对":m.blocked||(m.settings.enabled&&m.reason)?"使用受限":m.stale?"待重建":m.configured===false?"未启用":!m.settings.enabled?"已暂停":scene.blocked?scene.label:active?"已就绪":"待生效";
     return `${intro}
       ${pending?confirmation(m):""}
-      <div class="sg-who"><b>${esc(personLabel())}</b><span class="sg-badge ${active?"sg-active":""}">${label}</span>
+      <div class="sg-who"><b>${esc(personLabel())}</b><span ${sceneRelevant?"data-sx-scene-badge":""} class="sg-badge ${active?"sg-active":""}">${label}</span>
+       ${!m.blocked?`<button type="button" class="sg-link sx-sg-try" data-action="try-first"${flag(locked)}>${ic("play")}试一句</button>`:""}
        ${m.settings.enabled&&!m.blocked?`<button type="button" class="sg-link" data-action="pause"${flag(locked||dirty())}>暂停手帐</button>`:""}</div>
       ${m.stale?`<div class="sg-blocked"><p>实验室中的成员资料已重置。旧记录未沿用，可忘记旧手帐，或在允许时从头设置。</p></div>`:""}
       ${m.blocked?`<div class="sg-blocked">
@@ -498,19 +621,22 @@ export async function mount(host,ctx) {
       </div>
       <div class="sg-footer" data-footer hidden><span role="status"></span>
       ${stale?`<button type="button" data-action="reload" class="sg-button"${flag(hold)}>重新核对</button>`:""}
+      ${!m.blocked?'<button type="button" data-action="try-first" class="sg-button">试一句</button>':""}
       <button type="button" data-action="cancel" class="sg-button">撤销</button>
       <button type="button" data-action="save" class="sg-button sg-primary">保存设置</button></div>`;
   }
   function render(focus) {
     if (!live()) return;
+    if(waitingForResume&&!busy&&!pending&&!host.ownerDocument?.hidden)
+      queueMicrotask(()=>{if(waitingForResume)void recheck()});
     const main=state ? content() : busy ? `<div class="sg-empty" role="status">正在打开相处手帐…</div>`:"";
     host.innerHTML=`<div class="sg-book">
       <header class="sg-top">
-        <a href="#/persona" class="sg-back" aria-label="返回性格与对话">${ic("back")}</a>
-        <div><h1>相处手帐</h1><p>同一位朋友，在不同群里分别记录。</p></div>
+        <a href="${esc(fromChat || (ctx.fromChanges?"#/changes":"#/persona"))}" class="sg-back" aria-label="${fromChat?"返回群会话":ctx.fromChanges?"返回改动记录":"返回性格与对话"}">${ic("back")}</a>
+        <div><h1>相处手帐</h1><p>仅对选定群里的这位成员生效。<a class="sx-history-link" href="#/changes">改动记录</a></p></div>
         <button type="button" data-action="refresh" class="sg-button"${flag(busy||pending)}>${ic("refresh")}刷新</button>
       </header>
-      ${feedback?`<div class="sg-feedback ${failed?"sg-error":""}" data-key="notice" tabindex="-1" role="${failed?"alert":"status"}">${esc(feedback)}${failed&&!state?' <a href="#/persona#conversation-lab">查看拟人化实验室</a>':""}</div>`:""}
+      ${feedback?`<div class="sg-feedback ${failed?"sg-error":""}" data-key="notice" tabindex="-1" role="${failed?"alert":"status"}">${esc(feedback)}${editLink&&!failed?` <a class="sx-history-link" href="#/changes/${editLink}">查看本次记录</a>`:""}${failed&&!state?' <a href="#/persona#conversation-lab">查看拟人化实验室</a>':""}</div>`:""}
       ${main}</div>`;
     sync();
     ticker();
@@ -543,7 +669,7 @@ export async function mount(host,ctx) {
       const list=groupSwap?state.groups:group()?.members;
       const item=/^\d+$/.test(el.value)?list?.[Number(el.value)]:null;
       if (!item || (groupSwap?item===group():item===member())) return;
-      return changeTarget({action:"pick",key,group:groupSwap?item.group:groupKey,person:groupSwap?item.members[0]?.person||"":item.person});
+      return changeTarget({action:"pick",key,group:groupSwap?item.group:groupKey,person:groupSwap?(ctx.requirePick||ctx.groupKey||ctx.personId?"":item.members[0]?.person||""):item.person});
     }
     if (!draft || stale || member().blocked) return;
     if (key==="line" || key==="emotionMinutes") return edited(e);
@@ -579,6 +705,13 @@ export async function mount(host,ctx) {
     }
     if (action==="refresh" || action==="reload") return changeTarget({action:"reload",key:"refresh"});
     if (stale || !member()) return;
+    if(action==="try-first"){
+      if(!member().blocked){
+        field("line")?.scrollIntoView?.({block:"center"});
+        field("line")?.focus?.({preventScroll:true});
+      }
+      return;
+    }
     if (action==="cancel") {
       draft=settings(member().settings); invalidate();inform("");render("enabled");
     } else if (action==="sample") {
@@ -603,13 +736,13 @@ export async function mount(host,ctx) {
   function toggled(e) {if (e.target?.matches?.(".sg-manage")) opened=e.target.open;}
   function cleanup() {
     if (disposed) return;
-    disposed=true;loadN++;invalidate();cancelTimer();
+    disposed=true;loadN++;invalidate();cancelTimer();stopResume();
     host.removeEventListener("click",clicked);
     host.removeEventListener("input",edited);
     host.removeEventListener("change",changed);
     host.removeEventListener("keydown",keys);
     host.removeEventListener("toggle",toggled,true);
-    host.ownerDocument?.removeEventListener("visibilitychange",ticker);
+    host.ownerDocument?.removeEventListener("visibilitychange",visibility);
     if (mounts.get(host)===cleanup) mounts.delete(host);
     if (host._socialDirty===dirty) delete host._socialDirty;
     state=null;draft=null;trial.line="";
@@ -621,7 +754,7 @@ export async function mount(host,ctx) {
   host.addEventListener("change",changed);
   host.addEventListener("keydown",keys);
   host.addEventListener("toggle",toggled,true);
-  host.ownerDocument?.addEventListener("visibilitychange",ticker);
+  host.ownerDocument?.addEventListener("visibilitychange",visibility);
   await load();
   return cleanup;
 }
